@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 355" role="img" aria-labelledby="title desc">
-  <title id="title">Time to lay out or build one frame</title>
-  <desc id="desc">Each bar shows the new time relative to the same workload before the changes. Raw medians are in microseconds.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 362" role="img" aria-labelledby="title desc">
+  <title id="title">Bifröst 0.1.0 CPU timings</title>
+  <desc id="desc">Median microseconds per iteration on one CPU core across nine runs. Layout only for rows, view construction through paint for labels and the studio.</desc>
   <style>
     :root {
       --bg: #101929;
@@ -16,44 +16,41 @@
     text {font-family: 'DejaVu Sans', sans-serif;}
     .code {font-family: 'DejaVu Sans Mono', monospace;}
   </style>
-  <rect width="1080" height="355" rx="16" fill="var(--bg)"/>
-  <g font-size="20" fill="var(--text-muted)">
-    <text x="36" y="46">Workload</text>
-    <text x="246" y="46">Time relative to baseline</text>
-    <text x="830" y="46" text-anchor="end">Before (µs)</text>
-    <text x="1038" y="46" text-anchor="end">After (µs)</text>
+  <rect width="1080" height="362" rx="16" fill="var(--bg)"/>
+  <g fill="var(--text-muted)" font-size="20">
+    <text x="36" y="45">CPU work</text>
+    <text x="247" y="45">Time per iteration (µs)</text>
+    <text x="1038" y="45" text-anchor="end">Median of 9 runs</text>
   </g>
-  <path d="M36 68H1040" stroke="var(--arrow)" opacity=".6"/>
-  <g transform="translate(0 109)" font-size="23" fill="var(--text)">
-    <text x="36" y="7">Rigid rows</text>
-    <rect x="246" y="-11" width="376" height="22" rx="4" fill="var(--bg-grid)"/>
-    <rect x="246" y="-11" width="264.5" height="22" rx="4" fill="var(--color-primary-stroke)"/>
-    <text x="700" y="7" text-anchor="end" font-size="19">70%</text>
-    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">3.422</text>
-    <text class="code" x="1038" y="7" text-anchor="end">2.407</text>
+  <path d="M36 65H1044" stroke="var(--arrow)" opacity=".5"/>
+  <path d="M247 87V304" stroke="var(--arrow)" opacity=".3"/>
+  <text x="247" y="335" fill="var(--text-muted)" font-size="18" text-anchor="middle">0</text>
+  <path d="M387 87V304" stroke="var(--arrow)" opacity=".3"/>
+  <text x="387" y="335" fill="var(--text-muted)" font-size="18" text-anchor="middle">10</text>
+  <path d="M527 87V304" stroke="var(--arrow)" opacity=".3"/>
+  <text x="527" y="335" fill="var(--text-muted)" font-size="18" text-anchor="middle">20</text>
+  <path d="M667 87V304" stroke="var(--arrow)" opacity=".3"/>
+  <text x="667" y="335" fill="var(--text-muted)" font-size="18" text-anchor="middle">30</text>
+  <path d="M807 87V304" stroke="var(--arrow)" opacity=".3"/>
+  <text x="807" y="335" fill="var(--text-muted)" font-size="18" text-anchor="middle">40</text>
+  <g transform="translate(0 109)" fill="var(--text)" font-size="23">
+    <text x="36" y="7">Fixed rows</text>
+    <rect x="247" y="-11" width="21.53" height="22" rx="4" fill="var(--color-primary-stroke)"/>
+    <text x="1038" y="7" class="code" text-anchor="end">1.538 µs</text>
   </g>
-  <g transform="translate(0 175)" font-size="23" fill="var(--text)">
+  <g transform="translate(0 167)" fill="var(--text)" font-size="23">
     <text x="36" y="7">Growing rows</text>
-    <rect x="246" y="-11" width="376" height="22" rx="4" fill="var(--bg-grid)"/>
-    <rect x="246" y="-11" width="303.8" height="22" rx="4" fill="var(--color-primary-stroke)"/>
-    <text x="700" y="7" text-anchor="end" font-size="19">81%</text>
-    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">5.237</text>
-    <text class="code" x="1038" y="7" text-anchor="end">4.232</text>
+    <rect x="247" y="-11" width="38.19" height="22" rx="4" fill="var(--color-primary-stroke)"/>
+    <text x="1038" y="7" class="code" text-anchor="end">2.728 µs</text>
   </g>
-  <g transform="translate(0 241)" font-size="23" fill="var(--text)">
-    <text x="36" y="7">Labels</text>
-    <rect x="246" y="-11" width="376" height="22" rx="4" fill="var(--bg-grid)"/>
-    <rect x="246" y="-11" width="209.6" height="22" rx="4" fill="var(--color-secondary-stroke)"/>
-    <text x="700" y="7" text-anchor="end" font-size="19">56%</text>
-    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">85.252</text>
-    <text class="code" x="1038" y="7" text-anchor="end">47.531</text>
+  <g transform="translate(0 225)" fill="var(--text)" font-size="23">
+    <text x="36" y="7">256 labels</text>
+    <rect x="247" y="-11" width="476.92" height="22" rx="4" fill="var(--color-secondary-stroke)"/>
+    <text x="1038" y="7" class="code" text-anchor="end">34.066 µs</text>
   </g>
-  <g transform="translate(0 307)" font-size="23" fill="var(--text)">
+  <g transform="translate(0 283)" fill="var(--text)" font-size="23">
     <text x="36" y="7">Color studio</text>
-    <rect x="246" y="-11" width="376" height="22" rx="4" fill="var(--bg-grid)"/>
-    <rect x="246" y="-11" width="315.7" height="22" rx="4" fill="var(--color-secondary-stroke)"/>
-    <text x="700" y="7" text-anchor="end" font-size="19">84%</text>
-    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">73.6</text>
-    <text class="code" x="1038" y="7" text-anchor="end">61.8</text>
+    <rect x="247" y="-11" width="589.40" height="22" rx="4" fill="var(--color-secondary-stroke)"/>
+    <text x="1038" y="7" class="code" text-anchor="end">42.1 µs</text>
   </g>
 </svg>

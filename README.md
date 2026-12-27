@@ -94,14 +94,14 @@ The D3D9 viewer needs [DXVK 3.x setup](docs/dxvk.md). The model stays on the GPU
 
 ## Performance
 
-On an Intel Core Ultra 9 386H, laying out 256 fixed rows took **2.41 µs** per iteration. Building and painting the color studio took **61.8 µs** for 52 nodes and 2,987 quads, with zero steady-state allocations through the tracked heap allocator. These are CPU timings. GPU work and presentation are measured [separately](docs/performance.md#offscreen-rendering).
+The row benchmarks time layout alone. The label and color studio benchmarks build a view, lay it out and paint it. These measurements use one CPU core on an Intel Core Ultra 9 386H running Linux. Use the [viewer benchmarks](docs/performance.md#offscreen-rendering) to include GPU work and presentation.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/figures/cpu.light@2x.png">
-  <img src="docs/figures/cpu@2x.png" width="100%" alt="Relative CPU times after optimization. Rigid rows 70%, growing rows 81%, labels 56% and color studio 84% of their respective baselines.">
+  <img src="docs/figures/cpu@2x.png" width="100%" alt="Bifröst 0.1.0 median CPU times. Fixed rows 1.538 µs, growing rows 2.728 µs, 256 labels 34.066 µs and color studio 42.1 µs.">
 </picture>
 
-The largest reduction was in the 256-label view. It reuses draw storage across frames and inserts each ID with one map lookup. See [method and reproduction commands](docs/performance.md#layout-and-paint) and [nine paired runs](docs/cpu.csv).
+[Run the v0.1.0 benchmarks](docs/performance.md#layout-and-paint) · [Download the nine runs](docs/cpu.csv)
 
 ## Platform support
 

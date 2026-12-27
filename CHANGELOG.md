@@ -10,15 +10,11 @@ First native desktop release. Linux and Windows use Vulkan. macOS uses Vulkan th
 - Choose direct mapped painting or a separate render thread. Embed the UI in an existing Vulkan render pass, or let the desktop package own presentation.
 - Draw sampled images and translucent panels. Backdrop blur samples the nearest image ancestor, with a maximum radius of eight logical pixels.
 
-### Performance and fixes
+### Integration
 
-- Reuse draw storage across frames. When a frame outgrows the caller's buffer, copy the existing quads once and continue without replaying paint callbacks.
-- Stop painting when a callback invalidates the view. Later callbacks and text drawing can no longer access state the application has released.
-- Skip redundant Vulkan pipeline binds between sampled images and keep Latin-1 text on the baked glyph path.
-- Skip flex distribution for rigid children, skip child measurement for fully sized boxes and avoid summing unused space for start alignment. See [paired CPU measurements](docs/performance.md#layout-and-paint).
-- Reuse the cursor width when a text field has no selection. Clamp ordinary negative border widths to zero while preserving the blur marker.
-- Share desktop startup and input dispatch across rendering modes. Keep teardown on the owning thread.
-- Derive Direct3D calling conventions from typed procedure signatures. The model example uses those bindings to create resources and draw through DXVK.
+- Use the [desktop loop](examples/counter/main.odin) for a standalone window, or [record into an existing Vulkan pass](docs/embedding.md#record-in-an-existing-pass).
+- Display Vulkan textures and D3D9 content through the [optional DXVK integration](docs/dxvk.md).
+- Measure [layout and painting](docs/performance.md#layout-and-paint) separately from presentation.
 
 ### Verification
 
