@@ -3,6 +3,7 @@ package bifrost
 import "core:unicode/utf8"
 import "edit"
 import "input"
+import "scene"
 import "text"
 
 // get returns a borrowed string that remains valid until the next clipboard call.
@@ -69,6 +70,10 @@ dispatch :: proc(ui: ^UI, event: Event) -> Result {
 	if event.kind == .Down || event.kind == .Blur || event.kind == .Key_Down && event.key == .Escape do ui.paged = 0
 	before := ui.state
 	result := input.dispatch(&ui.state, ui.targets[:], event)
+	if event.kind == .Down && event.button != .Primary && result.target == 0 &&
+	   before.pressed == 0 && before.aux == 0 && ui.state.hovered != 0 {
+		result = capture_ancestor(ui, event)
+	}
 	ui.releasing = before.pressed if event.kind == .Up && result.button == .Primary else 0
 	defer ui.releasing = 0
 	revealed := false
@@ -159,7 +164,23 @@ page :: proc(ui: ^UI, i: int, key: input.Key) -> bool {
 	return true
 }
 
-// Non-primary buttons reach only the captured element: no bubbling, click, edit or scroll.
+@(private)
+capture_ancestor :: proc(ui: ^UI, event: Event) -> Result {
+	// Only walk the hit child's ancestry. Searching every target under the
+	// pointer would let an unrelated control behind an overlay take the press.
+	i := ui.indices[ui.state.hovered]
+	for i = ui.nodes[i].parent; i >= 0; i = ui.nodes[i].parent {
+		s := &ui.items[i].style
+		if s.disabled do break
+		if !s.aux_buttons || !scene.contains(ui.nodes[i].bounds, event.x, event.y) do continue
+		ui.state.aux, ui.state.button = s.id, event.button
+		if s.focusable do ui.state.focused = s.id
+		return {target = s.id, button = event.button}
+	}
+	return {}
+}
+
+// Only the captured element receives auxiliary events.
 @(private)
 aux_event :: proc(ui: ^UI, result: Result, event: Event) {
 	i, ok := ui.indices[result.target]

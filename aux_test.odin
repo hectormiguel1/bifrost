@@ -493,3 +493,37 @@ aux_focused_escape_and_blur_keep_later_clicks :: proc(t: ^testing.T) {
 	aux_at(&v.ui, 11, .Up, .Primary)
 	testing.expect_value(t, v.btn.clicks, 2)
 }
+
+@(test)
+aux_capture_uses_nearest_eligible_ancestor :: proc(t: ^testing.T) {
+	ui := init_ui(t)
+	defer destroy(&ui)
+	outer, inner, child := Aux_Log{}, Aux_Log{}, Aux_Log{}
+	root := begin(&ui, 200, 160, {align = .Stretch})
+	area := div(root, {id = 1, aux_buttons = true, on_event = aux_on_event, user = &outer, align = .Stretch})
+	region := div(area, {id = 2, aux_buttons = true, on_event = aux_on_event, user = &inner, align = .Stretch})
+	button(region, 3, "plain", {height = 30, on_click = aux_on_click, user = &child})
+	div(region, {id = 4, height = 30, aux_buttons = true, on_event = aux_on_event, user = &child})
+	button(region, 5, "off", {height = 30, disabled = true})
+	finish(&ui)
+
+	press := Event{kind = .Down, x = 10, y = 10, button = .Secondary}
+	testing.expect_value(t, dispatch(&ui, press).target, u64(2))
+	testing.expect_value(t, ui.state.hovered, u64(3))
+	dispatch(&ui, {kind = .Up, x = 210, y = 180, button = .Secondary})
+	testing.expect_value(t, inner.events, 2)
+	testing.expect_value(t, inner.last.kind, input.Kind.Up)
+	testing.expect_value(t, outer.events, 0)
+	testing.expect_value(t, child.clicks, 0)
+
+	dispatch(&ui, {kind = .Down, x = 10, y = 10})
+	testing.expect_value(t, dispatch(&ui, press).target, u64(0))
+	testing.expect_value(t, ui.state.aux, u64(0))
+	dispatch(&ui, {kind = .Up, x = 10, y = 10})
+	testing.expect_value(t, child.clicks, 1)
+	press.y = 40
+	testing.expect_value(t, dispatch(&ui, press).target, u64(4))
+	dispatch(&ui, {kind = .Up, x = 10, y = 40, button = .Secondary})
+	press.y = 70
+	testing.expect_value(t, dispatch(&ui, press).target, u64(0))
+}

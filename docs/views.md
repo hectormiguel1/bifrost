@@ -67,7 +67,7 @@ Give each interactive element a unique nonzero ID. `ui.sub` derives a child ID f
 - Tab and Shift+Tab move focus. Press Enter or Space to activate a focused button. `ui.focus(&ctx, id)` reveals the target in vertical scroll containers. ID zero clears focus.
 - Escape routes to the previously focused element. Without focus, Escape invalidates the tree. `state.key_fallback` can direct key events to a container when focus is empty.
 - Page Up and Page Down move the focused scroll container by one viewport. Without focus, they use the last paged container or the one under the pointer.
-- Set `aux_buttons` for middle and secondary drags. The capturing element receives those events through `on_event` without bubbling or clicking. Drop held input on `.Blur`, invalidation, removal and disable. A programmatic focus change can also end the interaction without a blur callback.
+- Set `aux_buttons` for middle and secondary drags. If a child under the pointer has no auxiliary handler enabled, the nearest enabled ancestor with `aux_buttons` under the pointer can capture the press. The capturing element receives those events through `on_event` without bubbling or clicking. Drop held input on `.Blur`, invalidation, removal and disable. A programmatic focus change can also end the interaction without a blur callback.
 - A batch can contain several events. Guard one-shot actions and return true from `on_event` when the event is consumed. Never rebuild the view from a callback.
 
 ## Text and images

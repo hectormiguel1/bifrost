@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Middle and secondary presses over a child can now reach the nearest ancestor that opted into `aux_buttons`. This lets a context menu surround buttons and fields. An existing capture or a disabled target still blocks the press.
+
 ## 0.1.1 · 2026-12-27
 
 Added `released_from(ui)` for [drag controls](docs/views.md#input). During a primary button release it returns the ID that held the press, or zero if capture was lost. A drag can finish outside the control without treating an unrelated release as a commit.
