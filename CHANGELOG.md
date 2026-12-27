@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 · 2026-12-27
 
 Middle and secondary presses over a child can now reach the nearest ancestor that opted into `aux_buttons`. This lets a context menu surround buttons and fields. An existing capture or a disabled target still blocks the press.
 
