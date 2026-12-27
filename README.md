@@ -81,7 +81,6 @@ For a UI that must stay responsive while presentation waits, see [threaded rende
 | [Color studio](examples/studio/main.odin) | Pick a swatch, move a slider and copy the resulting hex color. |
 | [Vulkan viewer](examples/viewport/main.odin) | Drag the model or use the arrow keys. The model and controls share a graphics queue. |
 | [D3D9 viewer](examples/d3d9/main.odin) | Render the same geometry through DXVK and sample the resulting Vulkan image in the UI. |
-| [CPU benchmark](examples/bench/main.odin) | Time layout and label painting without a window or GPU. |
 
 ```sh
 odin run examples/studio -o:speed -out:build/studio
@@ -91,17 +90,6 @@ odin run examples/viewport -o:speed -out:build/viewport
 ![D3D9 viewer with a blue icosphere and Bifröst controls in one Vulkan window](docs/d3d9.png)
 
 The D3D9 viewer needs [DXVK 3.x setup](docs/dxvk.md). The model stays on the GPU. Bifröst draws the controls over it and presents once.
-
-## Performance
-
-The row benchmarks time layout alone. The label and color studio benchmarks build a view, lay it out and paint it. These measurements use one CPU core on an Intel Core Ultra 9 386H running Linux. Use the [viewer benchmarks](docs/performance.md#offscreen-rendering) to include GPU work and presentation.
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/figures/cpu.light@2x.png">
-  <img src="docs/figures/cpu@2x.png" width="100%" alt="Bifröst 0.1.0 median CPU times. Fixed rows 1.538 µs, growing rows 2.728 µs, 256 labels 34.066 µs and color studio 42.1 µs.">
-</picture>
-
-[Run the v0.1.0 benchmarks](docs/performance.md#layout-and-paint) · [Download the nine runs](docs/cpu.csv)
 
 ## Platform support
 

@@ -2,6 +2,11 @@
 
 ## Layout and paint
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="figures/cpu.light@2x.png">
+  <img src="figures/cpu@2x.png" width="100%" alt="Median CPU times for the four workloads listed in the table below.">
+</picture>
+
 The [CPU benchmark](../examples/bench/main.odin) measures two layouts and a label-heavy view. The [color studio](../examples/studio/main.odin) also exercises custom painting. These timings stop before GPU submission.
 
 | Workload | Median | Range across runs | Timed work |

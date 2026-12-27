@@ -14,8 +14,3 @@ First native desktop release. Linux and Windows use Vulkan. macOS uses Vulkan th
 
 - Use the [desktop loop](examples/counter/main.odin) for a standalone window, or [record into an existing Vulkan pass](docs/embedding.md#record-in-an-existing-pass).
 - Display Vulkan textures and D3D9 content through the [optional DXVK integration](docs/dxvk.md).
-- Measure [layout and painting](docs/performance.md#layout-and-paint) separately from presentation.
-
-### Verification
-
-The Linux x86-64 Intel Vulkan run passed 332 aggregate live tests with DXVK Native 3.2.1. All 332 also passed under AddressSanitizer. Unit coverage was 87.91% and combined coverage was 94.92% of executable lines. Windows x86 and x86-64 and macOS Intel and Apple Silicon compiled to objects. Native runs on those systems remain unverified.
