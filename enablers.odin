@@ -166,3 +166,9 @@ focused :: proc(ui: ^UI) -> u64 {
 captured :: proc(ui: ^UI, id: u64) -> bool {
 	return id != 0 && pressed(ui) == id
 }
+
+// Element that held the primary press before the primary .Up event currently
+// being dispatched, or zero outside a primary .Up callback.
+released_from :: proc(ui: ^UI) -> u64 {
+	return ui.releasing if ui != nil else 0
+}

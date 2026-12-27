@@ -69,6 +69,8 @@ dispatch :: proc(ui: ^UI, event: Event) -> Result {
 	if event.kind == .Down || event.kind == .Blur || event.kind == .Key_Down && event.key == .Escape do ui.paged = 0
 	before := ui.state
 	result := input.dispatch(&ui.state, ui.targets[:], event)
+	ui.releasing = before.pressed if event.kind == .Up && result.button == .Primary else 0
+	defer ui.releasing = 0
 	revealed := false
 	if ui.state.focused != 0 && ui.state.focused != before.focused {
 		revealed = reveal_focus(ui)

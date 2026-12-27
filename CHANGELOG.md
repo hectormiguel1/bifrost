@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 · 2026-12-27
+
+Added `released_from(ui)` for [drag controls](docs/views.md#input). During a primary button release it returns the ID that held the press, or zero if capture was lost. A drag can finish outside the control without treating an unrelated release as a commit.
+
 ## 0.1.0 · 2026-12-27
 
 First native desktop release. Linux and Windows use Vulkan. macOS uses Vulkan through MoltenVK. Native Metal, iOS and browser WebGPU support are [planned](README.md#planned-platforms).

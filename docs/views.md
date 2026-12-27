@@ -63,6 +63,7 @@ Import the checkout's `edit` package. Call `keep` on every build that still uses
 
 Give each interactive element a unique nonzero ID. `ui.sub` derives a child ID from a parent ID, a part name and an optional index. Read state with `hovered`, `pressed`, `focused` and `captured`.
 
+- During a primary `.Up` callback, `ui.released_from(&ctx)` returns the ID that held the press, even if the pointer moved outside its bounds. Use `ui.released_from(&ctx) == id` to decide whether a drag can commit. Capture has already cleared by then. An uncaptured release over the same element returns zero, as does a call outside primary release dispatch.
 - Tab and Shift+Tab move focus. Press Enter or Space to activate a focused button. `ui.focus(&ctx, id)` reveals the target in vertical scroll containers. ID zero clears focus.
 - Escape routes to the previously focused element. Without focus, Escape invalidates the tree. `state.key_fallback` can direct key events to a container when focus is empty.
 - Page Up and Page Down move the focused scroll container by one viewport. Without focus, they use the last paged container or the one under the pointer.

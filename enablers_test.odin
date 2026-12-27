@@ -330,3 +330,39 @@ sweep_and_destroy_run_all_drops_without_allocating :: proc(t: ^testing.T) {
 	testing.expect_value(t, drops, 150)
 	testing.expect_value(t, len(track.allocation_map), 0)
 }
+
+@(test)
+released_from_reports_prior_primary_capture :: proc(t: ^testing.T) {
+	Probe :: struct {
+		ui:   ^UI,
+		seen: [dynamic]u64,
+	}
+	on_ev :: proc(user: rawptr, id: u64, ev: Event) -> bool {
+		p := cast(^Probe)user
+		if ev.kind == .Up do append(&p.seen, released_from(p.ui))
+		return false
+	}
+	testing.expect_value(t, released_from(nil), u64(0))
+	ui := init_ui(t)
+	defer destroy(&ui)
+	probe := Probe{ui = &ui}
+	defer delete(probe.seen)
+	root := begin(&ui, 100, 40, {direction = .Row})
+	button(root, 1, "a", {width = 40, height = 40, on_event = on_ev, user = &probe})
+	button(root, 2, "b", {width = 40, height = 40, on_event = on_ev, user = &probe})
+	finish(&ui)
+	// Captured release inside button 1 reports 1.
+	dispatch(&ui, {kind = .Down, x = 5, y = 5})
+	dispatch(&ui, {kind = .Up, x = 5, y = 5})
+	testing.expect_value(t, released_from(&ui), u64(0))
+	// Captured release outside button 1 reports 1.
+	dispatch(&ui, {kind = .Down, x = 5, y = 5})
+	dispatch(&ui, {kind = .Up, x = 80, y = 5})
+	// Uncaptured hovered release over button 1 reports 0.
+	dispatch(&ui, {kind = .Move, x = 5, y = 5})
+	dispatch(&ui, {kind = .Up, x = 5, y = 5})
+	testing.expect_value(t, len(probe.seen), 3)
+	testing.expect_value(t, probe.seen[0], u64(1))
+	testing.expect_value(t, probe.seen[1], u64(1))
+	testing.expect_value(t, probe.seen[2], u64(0))
+}

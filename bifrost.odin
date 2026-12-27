@@ -96,6 +96,7 @@ UI :: struct {
 	stale:     bool,
 	close_requested: bool,
 	paged:     u64, // scroll container PageUp/PageDown keeps driving after focus is lost
+	releasing: u64, // primary pressed id before an .Up currently being dispatched
 	clipboard: Clipboard,
 	allocator: runtime.Allocator,
 	frame:     runtime.Arena,
