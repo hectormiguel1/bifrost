@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Compile real objects without invoking a cross-linker or running foreign binaries.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+odin=${ODIN:-odin}
+flags=(-vet -strict-style -build-mode:obj)
+tests=(-define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true)
+targets=(darwin_arm64 darwin_amd64 windows_amd64 windows_i386)
+if (( $# )); then targets=("$@"); fi
+for target in "${targets[@]}"; do
+    out="build/objects/$target"
+    mkdir -p "$out"
+    echo "Compiling $target"
+    args=("${flags[@]}" "-target:$target")
+    ext=o
+    if [[ "$target" == windows_* ]]; then
+        ext=obj
+        "$odin" test examples/dxvk_probe "${args[@]}" "${tests[@]}" -out:"$out/d3d11.$ext"
+        args+=(-define:GLFW_SHARED=true)
+        "$odin" test examples/d3d9 "${args[@]}" "${tests[@]}" -all-packages -out:"$out/d3d9.$ext"
+    fi
+    for name in counter studio viewport; do
+        "$odin" build "examples/$name" "${args[@]}" -out:"$out/$name.$ext"
+    done
+    "$odin" test tests "${args[@]}" "${tests[@]}" -all-packages -define:BIFROST_GPU=true \
+        -define:BIFROST_WSI=true -out:"$out/tests.$ext"
+done

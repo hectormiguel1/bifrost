@@ -1,0 +1,123 @@
+package desktop
+
+import "core:mem"
+import "core:sync"
+import "../scene"
+import vk "vendor:vulkan"
+
+INITIAL_QUADS :: 4096
+MAX_QUADS :: 1 << 20
+
+// Set while the middle slot holds a packet the consumer has not taken yet.
+@(private)
+PENDING :: u32(4)
+
+Packet :: struct {
+	storage:     []scene.Quad,
+	count:       int,
+	width:       f32,
+	height:      f32,
+	framebuffer: vk.Extent2D,
+}
+
+// Three slots: the producer writes one, the consumer reads one, and middle hands over the newest.
+Mailbox :: struct {
+	slots:     [3]Packet,
+	middle:    u32,
+	write:     u32,
+	read:      u32,
+	allocator: mem.Allocator,
+	// Font atlas snapshot. The producer alone writes it, under atlas_lock.
+	atlas_lock: sync.Mutex,
+	atlas:      []u8,
+	atlas_gen:  u64,
+}
+
+mailbox_init :: proc(m: ^Mailbox, capacity := INITIAL_QUADS, allocator := context.allocator) -> bool {
+	m.allocator = allocator
+	m.write, m.middle, m.read = 0, 1, 2
+	for i in 0 ..< len(m.slots) {
+		storage, err := make([]scene.Quad, capacity, allocator)
+		if err != nil {
+			mailbox_destroy(m)
+			return false
+		}
+		m.slots[i].storage = storage
+	}
+	return true
+}
+
+// Zero value safe: nil storage is skipped by delete on a nil slice.
+mailbox_destroy :: proc(m: ^Mailbox) {
+	for &slot in m.slots {
+		if slot.storage != nil do delete(slot.storage, m.allocator)
+	}
+	delete(m.atlas, m.allocator)
+	m^ = {}
+}
+
+mailbox_write :: proc(m: ^Mailbox) -> ^Packet {
+	return &m.slots[m.write]
+}
+
+mailbox_publish :: proc(m: ^Mailbox) {
+	old := sync.atomic_exchange(&m.middle, m.write | PENDING)
+	m.write = old & 3
+}
+
+mailbox_acquire :: proc(m: ^Mailbox) -> bool {
+	if sync.atomic_load(&m.middle) & PENDING == 0 do return false
+	old := sync.atomic_exchange(&m.middle, m.read)
+	m.read = old & 3
+	return true
+}
+
+// Main checks this before publishing so UI changes do not queue behind an unread frame.
+mailbox_pending :: proc(m: ^Mailbox) -> bool {
+	return sync.atomic_load(&m.middle) & PENDING != 0
+}
+
+mailbox_read :: proc(m: ^Mailbox) -> ^Packet {
+	return &m.slots[m.read]
+}
+
+// Snapshots pixels when gen changes. Call before publishing a packet laid out at gen:
+// the append-only atlas lets a newer snapshot serve older packets, never the reverse.
+mailbox_store_atlas :: proc(m: ^Mailbox, pixels: []u8, gen: u64) -> bool {
+	if gen == m.atlas_gen do return true
+	sync.mutex_guard(&m.atlas_lock)
+	if len(m.atlas) != len(pixels) {
+		atlas, err := make([]u8, len(pixels), m.allocator)
+		if err != nil do return false
+		delete(m.atlas, m.allocator)
+		m.atlas = atlas
+	}
+	copy(m.atlas, pixels)
+	m.atlas_gen = gen
+	return true
+}
+
+// Copies a snapshot newer than gen^ into the consumer's own buffer.
+mailbox_take_atlas :: proc(m: ^Mailbox, pixels: []u8, gen: ^u64) {
+	sync.mutex_guard(&m.atlas_lock)
+	if m.atlas_gen == gen^ do return
+	copy(pixels, m.atlas)
+	gen^ = m.atlas_gen
+}
+
+packet_store :: proc(m: ^Mailbox, p: ^Packet, quads: []scene.Quad) -> bool {
+	// Reject before touching quads: callers may pass a header longer than its backing array.
+	if len(quads) > MAX_QUADS do return false
+	if len(quads) > len(p.storage) {
+		size := min(max(2 * len(p.storage), len(quads)), MAX_QUADS)
+		storage, err := make([]scene.Quad, size, m.allocator)
+		if err != nil do return false
+		copy(storage, quads)
+		delete(p.storage, m.allocator)
+		p.storage = storage
+	} else if raw_data(quads) != raw_data(p.storage) {
+		copy(p.storage, quads)
+	}
+	p.count = len(quads)
+	return true
+}

@@ -1,0 +1,11 @@
+.support/
+build/
+*.pdb
+*.dSYM/
+*.exe
+*.o
+*.obj
+*.bin
+__pycache__/
+/bifrost
+/*_d3d9.log

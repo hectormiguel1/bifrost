@@ -1,0 +1,203 @@
+// Native event loop for standalone applications. Embedded views can import
+// bifrost and gpu directly without linking GLFW or creating another window.
+package desktop
+
+import "base:runtime"
+import "core:c"
+import "vendor:glfw"
+import vk "vendor:vulkan"
+import bifrost ".."
+import "../gpu"
+import "../host"
+import "../present"
+
+// Keep state referenced by root alive until close.
+Options :: struct {
+	title:         cstring,
+	width, height: int,
+	hidden:        bool,
+	root:          bifrost.Style,
+}
+
+View :: #type proc(root: bifrost.Element, model: rawptr)
+
+App :: struct {
+	host:        host.Host,
+	window:      glfw.WindowHandle,
+	using graphics: Graphics,
+	ui:          bifrost.UI,
+	root:        bifrost.Style,
+	events:      [dynamic]bifrost.Event,
+	callback_ctx: runtime.Context,
+	render:      ^Render, // nil for the synchronous mode
+	keys:        Key_Map, // key sent by each held physical key's press
+}
+
+// Window size in window units and framebuffer extent in pixels. ok=false while the window has no area.
+@(private)
+window_size :: proc(window: glfw.WindowHandle) -> (w, h: c.int, extent: vk.Extent2D, ok: bool) {
+	fw, fh: c.int
+	w, h = glfw.GetWindowSize(window)
+	fw, fh = glfw.GetFramebufferSize(window)
+	if min(w, h, fw, fh) <= 0 do return
+	return w, h, {u32(fw), u32(fh)}, true
+}
+
+// Dispatches queued events to the UI in arrival order, then empties the queue.
+@(private)
+drain :: proc(app: ^App) {
+	for event in app.events do bifrost.dispatch(&app.ui, event)
+	clear(&app.events)
+}
+
+// Keep app at a stable address. Call GLFW-facing procedures on the main thread.
+open :: proc(app: ^App, options: Options) -> (result: vk.Result) {
+	if app == nil || app.window != nil do return .ERROR_INITIALIZATION_FAILED
+	host.open(&app.host, options.title, options.width, options.height, !options.hidden) or_return
+	h := &app.host
+	result = attach(app, h.window, host.present_handles(h), options.root)
+	if result != .SUCCESS do host.close(h)
+	return
+}
+
+// Borrow a dedicated GLFW window and the host's Vulkan surface and queue.
+// Reserve the window user pointer and input callbacks for this app. The host
+// loads Vulkan instance procedures and keeps all arguments alive through close.
+// Leave presentation to this app until close. Other renderers can use gpu directly.
+attach :: proc(
+	app: ^App, window: glfw.WindowHandle, destination: present.Handles,
+	root := bifrost.Style{}, images: []vk.DescriptorImageInfo = nil,
+) -> vk.Result {
+	h := destination
+	if app == nil || app.window != nil || window == nil || h.instance == nil ||
+	   h.physical == nil || h.device == nil || h.queue == nil || h.surface == {} ||
+	   h.api == nil || (h.lock == nil) != (h.unlock == nil) ||
+	   h.resolve == nil || glfw.GetWindowUserPointer(window) != nil {
+		return .ERROR_INITIALIZATION_FAILED
+	}
+	if !bifrost.init(&app.ui) do return .ERROR_INITIALIZATION_FAILED
+	app.window, app.destination, app.images = window, destination, images
+	app.font_pixels, app.font_width, app.font_height = app.ui.font.pixels, app.ui.font.width, app.ui.font.height
+	app.root = root
+	app.events = make([dynamic]bifrost.Event, context.allocator)
+	app.callback_ctx = context
+	connect(app)
+	return .SUCCESS
+}
+
+@(private)
+release_target :: proc(app: ^App) {
+	// The presenter waits for pending submissions before freeing the command pool.
+	app.ui.quads = nil
+	graphics_release(&app.graphics)
+}
+
+close :: proc(app: ^App) {
+	if app == nil || app.window == nil do return
+	disconnect(app.window)
+	if app.render != nil do close_threaded(app)
+	release_target(app)
+	gpu.destroy(&app.renderer)
+	bifrost.destroy(&app.ui)
+	delete(app.events)
+	if app.host.glfw_owned do host.close(&app.host)
+	app^ = {}
+}
+
+// Borrow this window's Vulkan handles. The application retains their lifetime.
+handles :: proc(app: ^App) -> gpu.Handles {
+	if app == nil || app.window == nil do return {}
+	return present.gpu_handles(app.destination)
+}
+
+@(private)
+target :: proc(app: ^App, extent: vk.Extent2D) -> vk.Result {
+	if extent != app.requested do app.ui.quads = nil
+	return graphics_target(&app.graphics, extent)
+}
+
+// Between frames, replace a sampled view without rebuilding the pipeline.
+// Updates the descriptor slice borrowed at attach. On success the previous
+// view is no longer used by this app. Other users retire their own work.
+set_image :: proc(app: ^App, index: u32, image: vk.DescriptorImageInfo) -> vk.Result {
+	if app == nil || app.window == nil do return .ERROR_INITIALIZATION_FAILED
+	graphics_set_image(&app.graphics, index, image) or_return
+	bifrost.notify(&app.ui)
+	return .SUCCESS
+}
+
+// Dispatch one batch against the last tree. A callback that changes what the tree shows
+// calls bifrost.invalidate; later events of the batch then only track input. Callbacks
+// must guard repeat activation. notify only requests a frame and releases nothing; after
+// invalidate and the callback returns, its borrowed state may be freed, otherwise keep it
+// alive until the rebuild. The caller controls event pumping.
+frame :: proc(app: ^App, view: View, model: rawptr = nil) -> (result: vk.Result) {
+	if app == nil || app.window == nil || view == nil do return .ERROR_INITIALIZATION_FAILED
+	if app.render != nil do return publish(app, view, model)
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	drain(app)
+	w, h, extent, ok := window_size(app.window)
+	if !ok {
+		app.ui.dirty = false
+		return .NOT_READY
+	}
+	defer if result == .ERROR_OUT_OF_DATE_KHR {
+		release_target(app)
+		bifrost.notify(&app.ui)
+	}
+	target(app, extent) or_return
+	p := &app.presenter
+	cmd := present.begin(p) or_return
+	root := bifrost.begin(&app.ui, f32(w), f32(h), app.root, f32(p.extent.height) / f32(h))
+	view(root, model)
+	// present.begin waited for the preceding submission to retire.
+	output, mapped := gpu.map_stream(&app.renderer, 256)
+	if mapped != .SUCCESS {
+		// A smaller frame may still fit an existing or smaller stream.
+		output = nil
+	}
+	quads := bifrost.finish(&app.ui, output)
+	result = graphics_atlas(&app.graphics, app.ui.font.atlas_gen)
+	if result == .SUCCESS do result = gpu.record(&app.renderer, cmd, p.extent, f32(w), f32(h), quads)
+	if result != .SUCCESS {
+		release_target(app)
+		return
+	}
+	result = present.end(p)
+	#partial switch result {
+	case .SUCCESS:
+		app.suboptimal = {}
+	case .SUBOPTIMAL_KHR:
+		if graphics_suboptimal(&app.graphics, extent) {
+			bifrost.notify(&app.ui)
+		} else {
+			result = .SUCCESS // accepted: the frame was presented
+		}
+	}
+	return result
+}
+
+// Demand-driven by default. Call bifrost.notify(root.ui) in view for another frame.
+run :: proc(options: Options, view: View, model: rawptr = nil) -> vk.Result {
+	app: App
+	open(&app, options) or_return
+	defer close(&app)
+	for !app.ui.close_requested && !glfw.WindowShouldClose(app.window) {
+		if app.ui.dirty || len(app.events) != 0 {
+			glfw.PollEvents()
+		} else {
+			glfw.WaitEvents()
+		}
+		if glfw.WindowShouldClose(app.window) do break
+		if !app.ui.dirty && len(app.events) == 0 do continue
+		result := frame(&app, view, model)
+		#partial switch result {
+		case .SUCCESS, .SUBOPTIMAL_KHR, .ERROR_OUT_OF_DATE_KHR:
+		case .TIMEOUT, .NOT_READY:
+			glfw.WaitEventsTimeout(0.016)
+		case:
+			return result
+		}
+	}
+	return .SUCCESS
+}

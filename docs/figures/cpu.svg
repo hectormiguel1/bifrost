@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 355" role="img" aria-labelledby="title desc">
+  <title id="title">Time to lay out or build one frame</title>
+  <desc id="desc">Each bar shows the new time relative to the same workload before the changes. Raw medians are in microseconds.</desc>
+  <style>
+    :root {
+      --bg: #101929;
+      --text: #eef4ff;
+      --text-muted: #b2bfd7;
+      --arrow: #7285a5;
+      --bg-grid: #273851;
+      --color-primary-stroke: #77dafa;
+      --color-secondary-stroke: #62dfbd;
+      --color-tertiary-stroke: #b7a3ff;
+      --color-accent-stroke: #ffb66f;
+    }
+    text {font-family: 'DejaVu Sans', sans-serif;}
+    .code {font-family: 'DejaVu Sans Mono', monospace;}
+  </style>
+  <rect width="1080" height="355" rx="16" fill="var(--bg)"/>
+  <g font-size="20" fill="var(--text-muted)">
+    <text x="36" y="46">Workload</text>
+    <text x="246" y="46">Time relative to baseline</text>
+    <text x="830" y="46" text-anchor="end">Before (µs)</text>
+    <text x="1038" y="46" text-anchor="end">After (µs)</text>
+  </g>
+  <path d="M36 68H1040" stroke="var(--arrow)" opacity=".6"/>
+  <g transform="translate(0 109)" font-size="23" fill="var(--text)">
+    <text x="36" y="7">Rigid rows</text>
+    <rect x="246" y="-11" width="376" height="22" rx="4" fill="var(--bg-grid)"/>
+    <rect x="246" y="-11" width="221.1" height="22" rx="4" fill="var(--color-primary-stroke)"/>
+    <text x="700" y="7" text-anchor="end" font-size="19">59%</text>
+    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">3.698</text>
+    <text class="code" x="1038" y="7" text-anchor="end">2.175</text>
+  </g>
+  <g transform="translate(0 175)" font-size="23" fill="var(--text)">
+    <text x="36" y="7">Growing rows</text>
+    <rect x="246" y="-11" width="376" height="22" rx="4" fill="var(--bg-grid)"/>
+    <rect x="246" y="-11" width="238.0" height="22" rx="4" fill="var(--color-primary-stroke)"/>
+    <text x="700" y="7" text-anchor="end" font-size="19">63%</text>
+    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">5.269</text>
+    <text class="code" x="1038" y="7" text-anchor="end">3.335</text>
+  </g>
+  <g transform="translate(0 241)" font-size="23" fill="var(--text)">
+    <text x="36" y="7">Labels</text>
+    <rect x="246" y="-11" width="376" height="22" rx="4" fill="var(--bg-grid)"/>
+    <rect x="246" y="-11" width="362.1" height="22" rx="4" fill="var(--color-secondary-stroke)"/>
+    <text x="700" y="7" text-anchor="end" font-size="19">96%</text>
+    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">55.749</text>
+    <text class="code" x="1038" y="7" text-anchor="end">53.691</text>
+  </g>
+  <g transform="translate(0 307)" font-size="23" fill="var(--text)">
+    <text x="36" y="7">Color studio</text>
+    <rect x="246" y="-11" width="376" height="22" rx="4" fill="var(--bg-grid)"/>
+    <rect x="246" y="-11" width="372.1" height="22" rx="4" fill="var(--color-secondary-stroke)"/>
+    <text x="700" y="7" text-anchor="end" font-size="19">99%</text>
+    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">47.8</text>
+    <text class="code" x="1038" y="7" text-anchor="end">47.3</text>
+  </g>
+</svg>

@@ -1,0 +1,134 @@
+# Bifröst
+
+Bifröst is a Vulkan UI toolkit for Odin. Write a view as a procedure that reads your model. Bifröst lays out the elements, routes input by ID and turns the view into a list of quads. Open a window with `desktop.run` or draw into a render pass your engine already owns.
+
+[Quick start](#quick-start) · [Writing views](docs/views.md) · [Embedding](docs/embedding.md) · [Render thread](desktop/README.md) · [DXVK](docs/dxvk.md) · [Performance](docs/performance.md) · [Changelog](CHANGELOG.md)
+
+![Color studio built with Bifröst. The painted hills respond to the palette swatches and RGB sliders.](docs/studio.png)
+
+## Quick start
+
+Use Odin with its matching SDK. The tested compiler is `dev-2026-12-nightly:709b1cf`. On Linux, install GLFW 3, the Vulkan loader and a driver with swapchain support. Run these commands in the repository root with a display available.
+
+```sh
+mkdir -p build
+odin run examples/counter -o:speed -out:build/counter
+```
+
+Click **Increment** or press Tab and Enter. The number belongs to the application. Button ID `1` lets Bifröst keep keyboard focus when the label changes.
+
+```odin
+package main
+
+import "core:fmt"
+import "core:os"
+import ui "../.."
+import "../../desktop"
+
+increment :: proc(user: rawptr, id: u64) {
+	count := cast(^int)user
+	count^ += 1
+}
+
+view :: proc(root: ui.Element, model: rawptr) {
+	count := cast(^int)model
+	ui.label(root, fmt.tprintf("Count   %d", count^), {font_size = 30})
+	ui.button(root, 1, "Increment", {
+		bg = ui.rgb(0x4761dd), hover = ui.rgb(0x5874ef), radius = 8,
+		on_click = increment, user = model,
+	})
+}
+
+main :: proc() {
+	count := 0
+	result := desktop.run({
+		title = "Bifröst  /  Counter", width = 420, height = 260,
+		root = {bg = ui.rgb(0x141b28), align = .Center, justify = .Center, gap = 20},
+	}, view, &count)
+	if result != .SUCCESS {
+		fmt.eprintln("Could not run Bifröst", result)
+		os.exit(1)
+	}
+}
+```
+
+The snippet is the [complete counter](examples/counter/main.odin). Its imports assume a package two directories below the checkout root. For your own app, put the checkout beside the app directory and import `ui "../bifrost"` and `"../bifrost/desktop"`.
+
+## How a frame works
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/figures/frame.light@2x.png">
+  <img src="docs/figures/frame@2x.png" width="100%" alt="Dispatch events against the last tree, build the view, finish layout and paint, then record Vulkan commands. The finished tree receives the next events.">
+</picture>
+
+The desktop loop waits when idle. Call `ui.notify(root.ui)` in a view to animate continuously. When a callback removes a widget or changes what later clicks should target, call `ui.invalidate` before releasing its state. The [view guide](docs/views.md) covers callback lifetimes, text fields, scrolling and keyboard input.
+
+| What your app owns | Start with | You keep control of |
+| --- | --- | --- |
+| Only the model | [desktop.run](examples/counter/main.odin) | View and callbacks |
+| A GLFW window and Vulkan surface | [desktop.attach](docs/embedding.md#borrow-a-surface) | Event loop, device and surface lifetime |
+| A render pass and command buffer | [gpu.record](docs/embedding.md#record-in-an-existing-pass) | Synchronization, submission and presentation |
+| A custom renderer | [ui.finish](paint.odin) | Drawing the [quad stream](scene/scene.odin) |
+
+For a UI that must stay responsive while presentation waits, see [threaded rendering](desktop/README.md). The main thread handles input and layout. A three-slot mailbox gives the render thread the latest frame.
+
+## Examples
+
+| Package | Try it |
+| --- | --- |
+| [Color studio](examples/studio/main.odin) | Pick a swatch, move a slider and copy the resulting hex color. |
+| [Vulkan viewer](examples/viewport/main.odin) | Drag the model or use the arrow keys. The model and controls share a graphics queue. |
+| [D3D9 viewer](examples/d3d9/main.odin) | Render the same geometry through DXVK and sample the resulting Vulkan image in the UI. |
+| [CPU benchmark](examples/bench/main.odin) | Time layout and label painting without a window or GPU. |
+
+```sh
+odin run examples/studio -o:speed -out:build/studio
+odin run examples/viewport -o:speed -out:build/viewport
+```
+
+![D3D9 viewer with a blue icosphere and Bifröst controls in one Vulkan window](docs/d3d9.png)
+
+The D3D9 viewer needs [DXVK 3.x setup](docs/dxvk.md). The model stays on the GPU. Bifröst draws the controls over it and presents once.
+
+## Performance
+
+On an Intel Core Ultra 9 386H, laying out 256 fixed rows took **2.18 µs** per iteration. Building and painting the color studio took **47.3 µs** for 52 nodes and 2,987 quads, with zero steady-state allocations through the tracked heap allocator. These are CPU timings. GPU work and presentation are measured [separately](docs/performance.md#offscreen-rendering).
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/figures/cpu.light@2x.png">
+  <img src="docs/figures/cpu@2x.png" width="100%" alt="Relative CPU times after optimization. Rigid rows 59%, growing rows 63%, labels 96% and color studio 99% of their respective baselines.">
+</picture>
+
+The largest change was skipping flex distribution for rigid children. The color studio difference falls within timing variation. See [method and reproduction commands](docs/performance.md#layout-and-paint) and [nine paired runs](docs/cpu.csv).
+
+## Platform support
+
+| Target | Requirements and verification |
+| --- | --- |
+| Linux x86-64 | GLFW 3 and Vulkan. The full graphics suite ran on Intel Graphics with DXVK Native 3.2.1. |
+| Windows x86 and x86-64 | Windows SDK, Odin's GLFW library and a Vulkan driver. Use `.exe` output names. Object builds checked. |
+| macOS Intel and Apple Silicon | Xcode command line tools, GLFW and a Vulkan loader with MoltenVK. Object builds checked. |
+
+This pass did not run on native Windows or macOS. Desktop calls that use GLFW belong on the main thread. Complex text shaping, IME composition and accessibility bridges are still open.
+
+The SDK supplies `vendor:vulkan`, `vendor:glfw` and `vendor:stb/truetype`. If your SDK lacks the stb archives, build them in its `vendor/stb/src` directory with `sh build_stb.sh unix` on Linux, `sh build_stb.sh darwin` on macOS, or `build.bat` in a Windows developer prompt.
+
+## Verify a checkout
+
+```sh
+tools/verify.sh unit
+tools/verify.sh live
+tools/verify.sh full
+tools/check-platforms.sh
+```
+
+- `unit` runs strict checks and tests without a display. Set `ODIN` to select the compiler.
+- `live` adds GPU readback, presentation, resize and texture replacement. On Linux install Xvfb, xauth and mcookie. The script uses a private display.
+- `full` adds SPIR-V checks, Vulkan synchronization validation, AddressSanitizer, leak detection and two 80% coverage gates. Install SPIR-V Tools, the Khronos validation layer, Python 3 and GDB with Python support. See the [Intel hardware setup](docs/dxvk.md#intel-hardware-lane-opt-in) for the tested configuration and the lavapipe limitation.
+- `check-platforms.sh` compiles Windows and macOS objects. It does not link or run foreign binaries.
+
+For complete Linux coverage, install the [local DXVK library](docs/dxvk.md#linux-with-dxvk-native) and set `BIFROST_DXVK=1`. Otherwise check the log for skipped DXVK stages.
+
+## License
+
+Bifröst uses the [MIT license](LICENSE). The embedded Liberation Sans and Mono fonts use the [SIL Open Font License 1.1](text/LiberationSans-LICENSE.txt). DXVK is an optional dependency built separately.
