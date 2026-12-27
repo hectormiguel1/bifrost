@@ -27,33 +27,33 @@
   <g transform="translate(0 109)" font-size="23" fill="var(--text)">
     <text x="36" y="7">Rigid rows</text>
     <rect x="246" y="-11" width="376" height="22" rx="4" fill="var(--bg-grid)"/>
-    <rect x="246" y="-11" width="221.1" height="22" rx="4" fill="var(--color-primary-stroke)"/>
-    <text x="700" y="7" text-anchor="end" font-size="19">59%</text>
-    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">3.698</text>
-    <text class="code" x="1038" y="7" text-anchor="end">2.175</text>
+    <rect x="246" y="-11" width="264.5" height="22" rx="4" fill="var(--color-primary-stroke)"/>
+    <text x="700" y="7" text-anchor="end" font-size="19">70%</text>
+    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">3.422</text>
+    <text class="code" x="1038" y="7" text-anchor="end">2.407</text>
   </g>
   <g transform="translate(0 175)" font-size="23" fill="var(--text)">
     <text x="36" y="7">Growing rows</text>
     <rect x="246" y="-11" width="376" height="22" rx="4" fill="var(--bg-grid)"/>
-    <rect x="246" y="-11" width="238.0" height="22" rx="4" fill="var(--color-primary-stroke)"/>
-    <text x="700" y="7" text-anchor="end" font-size="19">63%</text>
-    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">5.269</text>
-    <text class="code" x="1038" y="7" text-anchor="end">3.335</text>
+    <rect x="246" y="-11" width="303.8" height="22" rx="4" fill="var(--color-primary-stroke)"/>
+    <text x="700" y="7" text-anchor="end" font-size="19">81%</text>
+    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">5.237</text>
+    <text class="code" x="1038" y="7" text-anchor="end">4.232</text>
   </g>
   <g transform="translate(0 241)" font-size="23" fill="var(--text)">
     <text x="36" y="7">Labels</text>
     <rect x="246" y="-11" width="376" height="22" rx="4" fill="var(--bg-grid)"/>
-    <rect x="246" y="-11" width="362.1" height="22" rx="4" fill="var(--color-secondary-stroke)"/>
-    <text x="700" y="7" text-anchor="end" font-size="19">96%</text>
-    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">55.749</text>
-    <text class="code" x="1038" y="7" text-anchor="end">53.691</text>
+    <rect x="246" y="-11" width="209.6" height="22" rx="4" fill="var(--color-secondary-stroke)"/>
+    <text x="700" y="7" text-anchor="end" font-size="19">56%</text>
+    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">85.252</text>
+    <text class="code" x="1038" y="7" text-anchor="end">47.531</text>
   </g>
   <g transform="translate(0 307)" font-size="23" fill="var(--text)">
     <text x="36" y="7">Color studio</text>
     <rect x="246" y="-11" width="376" height="22" rx="4" fill="var(--bg-grid)"/>
-    <rect x="246" y="-11" width="372.1" height="22" rx="4" fill="var(--color-secondary-stroke)"/>
-    <text x="700" y="7" text-anchor="end" font-size="19">99%</text>
-    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">47.8</text>
-    <text class="code" x="1038" y="7" text-anchor="end">47.3</text>
+    <rect x="246" y="-11" width="315.7" height="22" rx="4" fill="var(--color-secondary-stroke)"/>
+    <text x="700" y="7" text-anchor="end" font-size="19">84%</text>
+    <text class="code" x="830" y="7" text-anchor="end" fill="var(--text-muted)">73.6</text>
+    <text class="code" x="1038" y="7" text-anchor="end">61.8</text>
   </g>
 </svg>

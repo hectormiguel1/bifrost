@@ -282,12 +282,7 @@ line_height :: proc(font: ^Font, size: f32) -> f32 {
 // resolve maps a rune to a baked glyph index, FALLBACK when unavailable.
 @(private)
 resolve :: proc(adv: ^[NUM_GLYPHS]f32, r: rune) -> int {
-	if r >= 0 && r < NUM_GLYPHS {
-		idx := int(r)
-		if adv[idx] != 0 || idx == FALLBACK {
-			return idx
-		}
-	}
+	if r >= 0 && r < NUM_GLYPHS && adv[r] != 0 do return int(r)
 	return FALLBACK
 }
 
@@ -321,10 +316,7 @@ strike_glyphs :: proc(font: ^Font, face: int, target: f32) -> (glyphs: ^[NUM_GLY
 // bold and mono fall back to regular when the font has no such face. Runes past
 // Latin-1 use the CJK fallback, which may rasterize them into font.
 measure :: proc(font: ^Font, value: string, size: f32, bold := false, mono := false) -> (w, h: f32) {
-	if font == nil || !font.ready || size <= 0 {
-		return 0, 0
-	}
-	if len(value) == 0 {
+	if font == nil || !font.ready || size <= 0 || len(value) == 0 {
 		return 0, 0
 	}
 	ratio := size / BAKE_SIZE
@@ -404,7 +396,7 @@ walk :: proc(
 				continue
 			}
 			idx := resolve(adv, r)
-			g := strikes[idx]
+			g := &strikes[idx]
 			glyph := Glyph{
 				x  = pen_x + g.xoff * scale,
 				y  = baseline + g.yoff * scale,

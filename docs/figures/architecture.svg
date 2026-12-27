@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 442" role="img" aria-labelledby="title desc">
+  <title id="title">Where a Bifröst draw list goes</title>
+  <desc id="desc">Views use input, layout and text. The draw list goes to the desktop Vulkan presenter, to a Vulkan pass in your engine, or to your own renderer.</desc>
+  <style>
+    :root {
+      --bg: #101929;
+      --text: #eef4ff;
+      --text-muted: #b2bfd7;
+      --arrow: #7285a5;
+      --bg-grid: #273851;
+      --color-primary-stroke: #77dafa;
+      --color-secondary-stroke: #62dfbd;
+      --color-tertiary-stroke: #b7a3ff;
+      --color-accent-stroke: #ffb66f;
+    }
+    text {font-family: 'DejaVu Sans', sans-serif;}
+    .code {font-family: 'DejaVu Sans Mono', monospace;}
+  </style>
+  <rect width="1080" height="442" rx="16" fill="var(--bg)"/>
+  <g fill="var(--text)" text-anchor="middle">
+    <text x="540" y="48" font-size="26" font-weight="bold">Your view</text>
+    <text x="540" y="83" font-size="21" fill="var(--text-muted)">Input by ID   ·   Layout in logical pixels   ·   Glyph atlas</text>
+    <path d="M540 100v29m-7 -7l7 7 7 -7" fill="none" stroke="var(--arrow)" stroke-width="2.5"/>
+    <rect x="322" y="141" width="436" height="59" fill="var(--bg-grid)" rx="10"/>
+    <text x="540" y="178" class="code" font-size="22" fill="var(--color-secondary-stroke)">ui.finish → []scene.Quad</text>
+    <path d="M540 200v64m-7 -7l7 7 7 -7M540 227H201q-11 0 -11 11v26m-7 -7l7 7 7 -7M540 227H879q11 0 11 11v26m-7 -7l7 7 7 -7" fill="none" stroke="var(--arrow)" stroke-width="2.5"/>
+    <g transform="translate(190 302)">
+      <path d="M-19 -15H19V12H-19ZM-19 -5H19M-13 -10h1m5 0h1" fill="none" stroke="var(--color-primary-stroke)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+      <text y="53" font-weight="bold" font-size="24">Desktop window</text>
+      <text y="85" class="code" font-size="20" fill="var(--color-primary-stroke)">desktop.run</text>
+      <text y="115" font-size="19" fill="var(--text-muted)">Bifröst presents</text>
+    </g>
+    <g transform="translate(540 302)">
+      <path d="M-18 -9L0 -18L18 -9L0 0ZM-18 0L0 9L18 0M-18 9L0 18L18 9" fill="none" stroke="var(--color-tertiary-stroke)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+      <text y="53" font-weight="bold" font-size="24">Engine overlay</text>
+      <text y="85" class="code" font-size="20" fill="var(--color-tertiary-stroke)">gpu.record</text>
+      <text y="115" font-size="19" fill="var(--text-muted)">Your engine presents</text>
+    </g>
+    <g transform="translate(890 302)">
+      <path d="M-10 -10L-21 0L-10 10M10 -10L21 0L10 10M5 -15L-5 15" fill="none" stroke="var(--color-accent-stroke)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+      <text y="53" font-weight="bold" font-size="24">Custom renderer</text>
+      <text y="85" class="code" font-size="20" fill="var(--color-accent-stroke)">scene.Quad</text>
+      <text y="115" font-size="19" fill="var(--text-muted)">You draw the stream</text>
+    </g>
+  </g>
+</svg>

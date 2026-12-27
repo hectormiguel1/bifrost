@@ -15,6 +15,19 @@ Stale_Log :: struct {
 }
 
 @(private)
+stale_paint_invalidate :: proc(canvas: Canvas, user: rawptr) {
+	log := cast(^Stale_Log)user
+	log.clicks += 1
+	invalidate(log.ui)
+}
+
+@(private)
+stale_paint_count :: proc(canvas: Canvas, user: rawptr) {
+	log := cast(^Stale_Log)user
+	log.events += 1
+}
+
+@(private)
 stale_ui :: proc(t: ^testing.T) -> UI {
 	ui: UI
 	if !testing.expect(t, init(&ui), "UI init") { testing.fail_now(t) }
@@ -339,4 +352,29 @@ stale_next_begin_restores_dispatch_and_text_batches :: proc(t: ^testing.T) {
 	dispatch(&ui, Event{kind = .Down, x = bx, y = by})
 	dispatch(&ui, Event{kind = .Up, x = bx, y = by})
 	testing.expect_value(t, log.clicks, 1)
+}
+
+@(test)
+stale_paint_invalidate_stops_finish_and_next_frame_works :: proc(t: ^testing.T) {
+	ui := stale_ui(t)
+	defer destroy(&ui)
+	log := Stale_Log{ui = &ui}
+	root := begin(&ui, 200, 120)
+	label(root, "borrowed", Style{width = 80, height = 20, paint = stale_paint_invalidate, user = &log})
+	div(root, Style{width = 40, height = 30, paint = stale_paint_count, user = &log})
+	out := finish(&ui)
+	testing.expect_value(t, log.clicks, 1)
+	testing.expect_value(t, log.events, 0)
+	testing.expect_value(t, len(out), 0)
+	testing.expect(t, ui.stale, "paint did not invalidate")
+
+	// Rebuild with fresh borrowed data; normal paint and text resume.
+	log = Stale_Log{ui = &ui}
+	root = begin(&ui, 200, 120)
+	label(root, "fresh", Style{width = 80, height = 20})
+	div(root, Style{width = 40, height = 30, paint = stale_paint_count, user = &log})
+	out = finish(&ui)
+	testing.expect(t, !ui.stale, "next frame stayed stale")
+	testing.expect_value(t, log.events, 1)
+	testing.expect(t, len(out) > 0, "next frame emitted no text")
 }

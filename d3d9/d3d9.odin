@@ -82,6 +82,46 @@ config_fits :: proc(config: string, windows: bool) -> bool {
 	return !windows || len(config) < 260
 }
 
+// Set d.library as soon as loading succeeds so open can unwind later failures.
+@(private)
+load_create9 :: proc(d: ^Device) -> (create: proc "system" (u32) -> rawptr, failure: string) {
+	when ODIN_OS == .Linux {
+		// DXVK Native interprets the HWND according to its selected WSI backend.
+		driver := os.get_env("DXVK_WSI_DRIVER", context.temp_allocator)
+		if driver == "" {
+			if os.set_env("DXVK_WSI_DRIVER", "GLFW") != nil do return nil, "d3d9: DXVK_WSI_DRIVER unset"
+		} else if driver != "GLFW" {
+			return nil, "d3d9: DXVK_WSI_DRIVER must be GLFW"
+		}
+	}
+	when DXVK_STATIC {
+		d.library = DXVK_STATIC_SENTINEL
+		create = dxvk_static_create9
+	} else when ODIN_OS == .Linux {
+		if dxvk_library == nil {
+			lib, lib_ok := dynlib.load_library("libdxvk_d3d9.so.0")
+			if !lib_ok do return nil, "d3d9: library not found"
+			dxvk_library = lib
+		}
+		d.library = dxvk_library
+	} else {
+		lib, lib_ok := dynlib.load_library("d3d9.dll")
+		if !lib_ok do return nil, "d3d9: library not found"
+		d.library = lib
+	}
+	when ODIN_OS == .Linux {
+		// DXVK throws an uncaught dxvk::DxvkError through Direct3DCreate9 when Vulkan or its surface extensions
+		// are missing, so the process aborts. The extension list is empty in those cases and when GLFW is not initialized.
+		if len(glfw.GetRequiredInstanceExtensions()) == 0 do return nil, "d3d9: Vulkan unavailable"
+	}
+	when !DXVK_STATIC {
+		entry, found := dynlib.symbol_address(d.library, "Direct3DCreate9")
+		if !found do return nil, "d3d9: Direct3DCreate9 missing"
+		create = cast(proc "system" (u32) -> rawptr)entry
+	}
+	return create, ""
+}
+
 // Main thread only, with GLFW initialized: prefer host.acquire_glfw, and host.release_glfw after close.
 // Never calls glfw.Init or glfw.Terminate itself.
 // Resets GLFW window hints to defaults after creating the hidden 1x1 window (GLFW has no hint getter).
@@ -101,65 +141,8 @@ open :: proc(d: ^Device) -> (ok: bool) {
 	}
 
 	create: proc "system" (u32) -> rawptr
-	when ODIN_OS == .Linux {
-		// DXVK Native interprets the HWND according to its selected WSI backend.
-		driver := os.get_env("DXVK_WSI_DRIVER", context.temp_allocator)
-		if driver == "" {
-			if os.set_env("DXVK_WSI_DRIVER", "GLFW") != nil {
-				failure = "d3d9: DXVK_WSI_DRIVER unset"
-				return
-			}
-		} else if driver != "GLFW" {
-			failure = "d3d9: DXVK_WSI_DRIVER must be GLFW"
-			return
-		}
-		when DXVK_STATIC {
-			d.library = DXVK_STATIC_SENTINEL
-			create = dxvk_static_create9
-		} else {
-			if dxvk_library == nil {
-				lib, lib_ok := dynlib.load_library("libdxvk_d3d9.so.0")
-				if !lib_ok {
-					failure = "d3d9: library not found"
-					return
-				}
-				dxvk_library = lib
-			}
-			d.library = dxvk_library
-		}
-		// DXVK throws an uncaught dxvk::DxvkError through Direct3DCreate9 when Vulkan or its surface extensions
-		// are missing, so the process aborts. The extension list is empty in those cases and when GLFW is not initialized.
-		if len(glfw.GetRequiredInstanceExtensions()) == 0 {
-			failure = "d3d9: Vulkan unavailable"
-			return
-		}
-		when !DXVK_STATIC {
-			entry, found := dynlib.symbol_address(d.library, "Direct3DCreate9")
-			if !found {
-				failure = "d3d9: Direct3DCreate9 missing"
-				return
-			}
-			create = cast(proc "system" (u32) -> rawptr)entry
-		}
-	} else {
-		when DXVK_STATIC {
-			d.library = DXVK_STATIC_SENTINEL
-			create = dxvk_static_create9
-		} else {
-			lib, lib_ok := dynlib.load_library("d3d9.dll")
-			if !lib_ok {
-				failure = "d3d9: library not found"
-				return
-			}
-			d.library = lib
-			entry, found := dynlib.symbol_address(d.library, "Direct3DCreate9")
-			if !found {
-				failure = "d3d9: Direct3DCreate9 missing"
-				return
-			}
-			create = cast(proc "system" (u32) -> rawptr)entry
-		}
-	}
+	create, failure = load_create9(d)
+	if failure != "" do return
 	// DXVK reads DXVK_CONFIG inside Direct3DCreate9. Defrag off keeps the VkImage in place under
 	// open_sample's cached view. The variable stays set for the rest of the process.
 	user_config := os.get_env("DXVK_CONFIG", context.temp_allocator)

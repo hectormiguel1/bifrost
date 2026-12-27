@@ -20,10 +20,10 @@ The sample selects `DXVK_WSI_DRIVER=GLFW` when unset and rejects a conflicting s
 
 `BIFROST_GPU_ICD=/abs/path/intel_icd.x86_64.json tools/verify.sh full` runs the full gate on that Intel ICD. The script reruns itself inside a private nested KWin (`--virtual --xwayland`) with `env -i`, a private D-Bus and private XDG directories. Its own Xwayland serves the suites, and the normal headless checks and LeakSanitizer exit checks run unchanged. On the portable Xvfb lane, the caller selects the Vulkan driver. Earlier Mesa lavapipe runs passed the rendering tests but reported leaks. The full leak check passed on Intel hardware.
 
-- Linux and `full` only. Other values exit 2 before any session starts. The ICD must be an absolute path to an existing file, and `build/libdxvk_d3d9.so.0` must exist so the DXVK stages run. Required tools: `kwin_wayland`, `dbus-run-session`, `Xwayland`, `setsid`, `vulkaninfo`, `timeout`, `ps`, `awk`, `xauth`, `mcookie`, `ss`, `python3`.
+- Linux and `full` only. Other values exit 2 before any session starts. The ICD must be an absolute path to an existing file, and `build/libdxvk_d3d9.so.0` must exist so the DXVK stages run. The required tools are `kwin_wayland`, `dbus-run-session`, `Xwayland`, `setsid`, `vulkaninfo`, `timeout`, `ps`, `awk`, `xauth`, `mcookie`, `ss`, `python3`.
 - The session refuses (exit 1) when its display equals the caller's `DISPLAY`, or when `vulkaninfo` lists any device that is not Intel. A `vulkaninfo` query over 60 s, or a session still running after 2 h (six stage limits), fails with a message and the session's processes are stopped.
 - The exit status is the inner `verify.sh full` status. KWin's exit code is not used. A session that never starts or never runs the inner command fails.
-- Logs stay in `build/verify-hw-XXXXXX/`: `kwin-session.log`, `xwayland.log`, `vulkan-summary.txt`, `inner.status`. The suites write `build/*.log` as usual.
+- Logs stay in `build/verify-hw-XXXXXX/` as `kwin-session.log`, `xwayland.log`, `vulkan-summary.txt` and `inner.status`. The suites write `build/*.log` as usual.
 - Only Intel Vulkan on Linux is covered. macOS, Windows and other GPUs are not.
 
 ## Windows and Wine

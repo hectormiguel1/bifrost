@@ -77,13 +77,12 @@ compute :: proc(nodes: []Node, viewport: Rect) {
 	}
 	// Bottom-up: a node's children all have higher indices, so they are done.
 	#reverse for &node, i in nodes {
+		if i == 0 do break
 		node.scratch.basis = measure(nodes, &node)
-		if i > 0 {
-			assert(node.parent >= 0 && node.parent < i, "layout: parent must precede child")
-			parent := &nodes[node.parent]
-			node.scratch.next_sibling = parent.scratch.first_child
-			parent.scratch.first_child = i
-		}
+		assert(node.parent >= 0 && node.parent < i, "layout: parent must precede child")
+		parent := &nodes[node.parent]
+		node.scratch.next_sibling = parent.scratch.first_child
+		parent.scratch.first_child = i
 	}
 	nodes[0].bounds = viewport
 	for &node in nodes {

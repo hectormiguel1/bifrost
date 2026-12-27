@@ -362,6 +362,44 @@ direct_paint_and_spill :: proc(t: ^testing.T) {
 	}
 }
 
+@(private)
+Spill_Paint :: struct { calls: int, count: int }
+
+@(private)
+paint_many :: proc(c: Canvas, user: rawptr) {
+	p := cast(^Spill_Paint)user
+	p.calls += 1
+	for i in 0 ..< p.count {
+		quad(c, {f32(i), 0, 1, 1}, rgb(u32(i + 1)))
+	}
+}
+
+@(test)
+draw_buffer_reuse_spill_and_shrink :: proc(t: ^testing.T) {
+	ui := init_ui(t)
+	defer destroy(&ui)
+	COUNT :: 40
+	buffer: [COUNT]scene.Quad
+	paint_state := Spill_Paint{}
+	cases := [?]struct{count, capacity: int, direct: bool}{
+		{COUNT, 2, false}, {COUNT, COUNT, true}, {COUNT, 0, false}, {3, 0, false},
+	}
+	for test_case in cases {
+		paint_state.calls, paint_state.count = 0, test_case.count
+		root := begin(&ui, 50, 4)
+		div(root, Style{width = f32(test_case.count), height = 2, user = &paint_state, paint = paint_many})
+		quads := finish(&ui) if test_case.capacity == 0 else finish(&ui, buffer[:test_case.capacity])
+		if !testing.expect_value(t, len(quads), test_case.count) do return
+		testing.expect_value(t, paint_state.calls, 1)
+		testing.expect_value(t, raw_data(quads) == &buffer[0], test_case.direct)
+		testing.expect_value(t, len(ui.storage), test_case.count if !test_case.direct else 0)
+		for i in 0 ..< test_case.count {
+			testing.expect_value(t, quads[i].color, rgb(u32(i + 1)))
+			testing.expect_value(t, quads[i].bounds.x, f32(i))
+		}
+	}
+}
+
 @(test)
 mono_style_measures_and_paints :: proc(t: ^testing.T) {
 	ui := init_ui(t)

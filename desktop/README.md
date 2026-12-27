@@ -34,13 +34,13 @@ render_redraw    :: proc(r: ^Render) // present the current packet again
 
 `publish` dispatches queued events, lays out, paints and publishes one frame. It never waits for
 the render thread or the GPU. `pump` handles GLFW events, then publishes when input is queued or
-render asked for a repaint. A dirty UI alone waits while the pending frame is unread: render takes
+render asked for a repaint. A dirty UI alone waits while the pending frame is unread. Render takes
 it and posts an event, so main resumes without polling. `timeout < 0` sleeps until an event, `0`
 only polls, `> 0` sleeps at most that many seconds. `frame` on a threaded app is `publish`.
 
 `hooks.poll` runs on the render thread each time it wakes. Submit and drain your own I/O there.
 Return `0` to sleep until woken, or a duration that bounds only that sleep. A draw between polls can
-delay the next poll: a swapchain acquire waits up to 100 ms, and the GPU fence wait in `present.begin`
+delay the next poll. A swapchain acquire waits up to 100 ms, and the GPU fence wait in `present.begin`
 has no timeout.
 It runs while the window is idle or minimized, and at least once before `hooks.close`, even if
 close has already started (no frame is drawn after stop). `hooks.close` runs on the render thread
@@ -63,10 +63,10 @@ Neither side reads the other's mutable state. Main must not call `set_image` on 
 when the thread starts (at open or attach), so `context.logger`, `context.allocator` and a custom
 `context.temp_allocator` are used from both threads. They must be thread-safe and outlive `close`.
 A borrowed queue shared with other users needs `lock` and `unlock`. Never hold the queue lock when
-calling `close` or any sync `frame`: a frame takes that lock around its submit and present, and render
+calling `close` or any sync `frame`. A frame takes that lock around its submit and present, and render
 waits for the queue to go idle under it, so holding it deadlocks.
 
-Startup: main runs `host.open` (or the caller supplies a host), then starts the thread.
+Main runs `host.open` or the caller supplies a host, then starts the thread.
 The render thread creates the swapchain and renderer on the first frame.
 
 Frames pass through three slots. Main writes one, render reads one, and an atomic exchange swaps
@@ -76,20 +76,20 @@ returns `.ERROR_OUT_OF_HOST_MEMORY`.
 
 ## Errors, retry, resize, close
 
-- `TIMEOUT`, `NOT_READY`: the render thread retries the newest frame after 16 ms. Wakes and new
+- `TIMEOUT` and `NOT_READY` mean the render thread retries the newest frame after 16 ms. Wakes and new
   publishes do not shorten that retry deadline.
-- `SUBOPTIMAL_KHR`: the first report at an extent rebuilds the swapchain and draws again after
+- `SUBOPTIMAL_KHR` means the first report at an extent rebuilds the swapchain and draws again after
   16 ms. A repeat at the same extent is accepted as presented only if the built swapchain still
   matches what the surface would give now (`currentExtent`, or the requested size clamped to the
   surface limits when `currentExtent` is unbounded). Otherwise it rebuilds again. So a surface
-  that truly clamps rebuilds once, then is accepted; a stale swapchain is rebuilt. Sync mode
+  that truly clamps rebuilds once, then is accepted. A stale swapchain is rebuilt. Sync mode
   follows the same rule.
-- `ERROR_OUT_OF_DATE_KHR`: the swapchain is rebuilt, retried after 16 ms, and main is asked to
+- `ERROR_OUT_OF_DATE_KHR` means the swapchain is rebuilt, retried after 16 ms, and main is asked to
   repaint with fresh sizes.
 - Any other result is fatal. Drawing stops and the next `publish` or `pump` returns it. Call `close`.
-- Resize: each frame carries logical and framebuffer sizes. Render rebuilds when the framebuffer
+- On resize, each frame carries logical and framebuffer sizes. Render rebuilds when the framebuffer
   size changes. A zero size suspends presentation until a nonzero frame arrives.
-- Close: main disconnects callbacks, sets stop, and keeps pumping events until the render thread
+- On close, main disconnects callbacks, sets stop, and keeps pumping events until the render thread
   has retired GPU work and run `hooks.close`. It then joins the thread and only then closes the
   host. A hook that never returns, or a GPU wait the driver never completes, hangs `close`.
 
@@ -104,12 +104,12 @@ xvfb-run -a -s "-screen 0 1280x800x24 -noreset" odin test desktop -vet -strict-s
 	-sanitize:address -out:build/desktop
 ```
 
-Pixel readback tests exist only with `-define:BIFROST_X11=true` and need an X11 session; without
+Pixel readback tests exist only with `-define:BIFROST_X11=true` and need an X11 session. Without
 it they are not compiled, so a Wayland run does not report them as passing.
 
 One test thread because GLFW window tests must not run in parallel. `-noreset` keeps Xvfb alive
 after the last client disconnects, so the screen and window state survive between test
-processes; without it Xvfb resets on that disconnect.
+processes. Without it Xvfb resets on that disconnect.
 
 ## Limits
 

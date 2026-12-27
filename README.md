@@ -2,15 +2,17 @@
 
 Bifröst is a Vulkan UI toolkit for Odin. Write a view as a procedure that reads your model. Bifröst lays out the elements, routes input by ID and turns the view into a list of quads. Open a window with `desktop.run` or draw into a render pass your engine already owns.
 
-[Quick start](#quick-start) · [Writing views](docs/views.md) · [Embedding](docs/embedding.md) · [Render thread](desktop/README.md) · [DXVK](docs/dxvk.md) · [Performance](docs/performance.md) · [Changelog](CHANGELOG.md)
+[Quick start](#quick-start) · [Architecture](docs/architecture.md) · [Writing views](docs/views.md) · [Embedding](docs/embedding.md) · [Render thread](desktop/README.md) · [DXVK](docs/dxvk.md) · [Performance](docs/performance.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 ![Color studio built with Bifröst. The painted hills respond to the palette swatches and RGB sliders.](docs/studio.png)
 
 ## Quick start
 
-Use Odin with its matching SDK. The tested compiler is `dev-2026-12-nightly:709b1cf`. On Linux, install GLFW 3, the Vulkan loader and a driver with swapchain support. Run these commands in the repository root with a display available.
+Use Odin with its matching SDK. The tested compiler is `dev-2026-12-nightly:709b1cf`. On Linux, install GLFW 3, the Vulkan loader and a driver with swapchain support. Run the counter in a desktop session with a display available.
 
 ```sh
+git clone --branch v0.1.0 https://github.com/hectormiguel1/bifrost.git
+cd bifrost
 mkdir -p build
 odin run examples/counter -o:speed -out:build/counter
 ```
@@ -61,7 +63,7 @@ The snippet is the [complete counter](examples/counter/main.odin). Its imports a
   <img src="docs/figures/frame@2x.png" width="100%" alt="Dispatch events against the last tree, build the view, finish layout and paint, then record Vulkan commands. The finished tree receives the next events.">
 </picture>
 
-The desktop loop waits when idle. Call `ui.notify(root.ui)` in a view to animate continuously. When a callback removes a widget or changes what later clicks should target, call `ui.invalidate` before releasing its state. The [view guide](docs/views.md) covers callback lifetimes, text fields, scrolling and keyboard input.
+The [architecture guide](docs/architecture.md) explains which parts of the frame you can replace. The desktop loop waits when idle. Call `ui.notify(root.ui)` in a view to animate continuously. When a callback removes a widget or changes what later clicks should target, call `ui.invalidate` before releasing its state. The [view guide](docs/views.md) covers callback lifetimes, text fields, scrolling and keyboard input.
 
 | What your app owns | Start with | You keep control of |
 | --- | --- | --- |
@@ -92,14 +94,14 @@ The D3D9 viewer needs [DXVK 3.x setup](docs/dxvk.md). The model stays on the GPU
 
 ## Performance
 
-On an Intel Core Ultra 9 386H, laying out 256 fixed rows took **2.18 µs** per iteration. Building and painting the color studio took **47.3 µs** for 52 nodes and 2,987 quads, with zero steady-state allocations through the tracked heap allocator. These are CPU timings. GPU work and presentation are measured [separately](docs/performance.md#offscreen-rendering).
+On an Intel Core Ultra 9 386H, laying out 256 fixed rows took **2.41 µs** per iteration. Building and painting the color studio took **61.8 µs** for 52 nodes and 2,987 quads, with zero steady-state allocations through the tracked heap allocator. These are CPU timings. GPU work and presentation are measured [separately](docs/performance.md#offscreen-rendering).
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/figures/cpu.light@2x.png">
-  <img src="docs/figures/cpu@2x.png" width="100%" alt="Relative CPU times after optimization. Rigid rows 59%, growing rows 63%, labels 96% and color studio 99% of their respective baselines.">
+  <img src="docs/figures/cpu@2x.png" width="100%" alt="Relative CPU times after optimization. Rigid rows 70%, growing rows 81%, labels 56% and color studio 84% of their respective baselines.">
 </picture>
 
-The largest change was skipping flex distribution for rigid children. The color studio difference falls within timing variation. See [method and reproduction commands](docs/performance.md#layout-and-paint) and [nine paired runs](docs/cpu.csv).
+The largest reduction was in the 256-label view. It reuses draw storage across frames and inserts each ID with one map lookup. See [method and reproduction commands](docs/performance.md#layout-and-paint) and [nine paired runs](docs/cpu.csv).
 
 ## Platform support
 
@@ -109,9 +111,19 @@ The largest change was skipping flex distribution for rigid children. The color 
 | Windows x86 and x86-64 | Windows SDK, Odin's GLFW library and a Vulkan driver. Use `.exe` output names. Object builds checked. |
 | macOS Intel and Apple Silicon | Xcode command line tools, GLFW and a Vulkan loader with MoltenVK. Object builds checked. |
 
-This pass did not run on native Windows or macOS. Desktop calls that use GLFW belong on the main thread. Complex text shaping, IME composition and accessibility bridges are still open.
+Windows and macOS have compile coverage only. Make GLFW calls on the main thread. Text input supports single-line editing without complex shaping, IME composition or a platform accessibility bridge.
 
 The SDK supplies `vendor:vulkan`, `vendor:glfw` and `vendor:stb/truetype`. If your SDK lacks the stb archives, build them in its `vendor/stb/src` directory with `sh build_stb.sh unix` on Linux, `sh build_stb.sh darwin` on macOS, or `build.bat` in a Windows developer prompt.
+
+### Planned platforms
+
+Bifröst 0.1 uses Vulkan on desktop. On macOS it uses MoltenVK. Three additions are planned for future releases.
+
+- **Native Metal on macOS** will let applications draw into a Metal render pass.
+- **WebGPU in the browser** will pair an Odin WebAssembly build with a canvas and browser input.
+- **iOS** will need a UIKit host, touch input and support for the app lifecycle alongside Metal rendering.
+
+These targets are outside the 0.1 release. The goal is to reuse the same views, layout and draw lists across all three.
 
 ## Verify a checkout
 
@@ -128,6 +140,12 @@ tools/check-platforms.sh
 - `check-platforms.sh` compiles Windows and macOS objects. It does not link or run foreign binaries.
 
 For complete Linux coverage, install the [local DXVK library](docs/dxvk.md#linux-with-dxvk-native) and set `BIFROST_DXVK=1`. Otherwise check the log for skipped DXVK stages.
+
+## Development and contributions
+
+[Hector R.](https://github.com/hectormiguel1) designed Bifröst’s architecture, made the engineering decisions and guided development through review and feedback. Large language models generated the code under his direction.
+
+We welcome human-written, AI-assisted and AI-generated contributions, including bug reports, tests, documentation and code. The [contribution guide](CONTRIBUTING.md) explains how to report a problem, run checks and submit a change.
 
 ## License
 

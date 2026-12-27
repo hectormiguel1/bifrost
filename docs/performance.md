@@ -2,22 +2,22 @@
 
 ## Layout and paint
 
-The most expensive part of laying out a column of fixed rows was scanning the children to distribute space that none could use. The layout pass now records whether any child can flex while it computes the initial sizes. A rigid column skips distribution. Start alignment also skips the final sum of occupied space.
+A rigid column skips flex distribution. Start alignment also skips the final sum of occupied space. In the label benchmark, Bifröst reuses its draw buffer and registers each ID with a single map lookup. The table measures the combined effect of these and other changes to the CPU paths.
 
 Median CPU time per iteration across [nine pairs](cpu.csv), in microseconds. Lower is faster.
 
 | Workload | Before | After | What the loop includes |
 | --- | ---: | ---: | --- |
-| Rigid rows | 3.698 | 2.175 | Layout of 256 fixed-height children |
-| Growing rows | 5.269 | 3.335 | Same column with equal grow weights |
-| Labels | 55.749 | 53.691 | Build 256 labels with IDs, lay out and emit 2,304 quads |
-| Color studio | 47.8 | 47.3 | Build 52 nodes and paint 2,987 quads |
+| Rigid rows | 3.422 | 2.407 | Layout of 256 fixed-height children |
+| Growing rows | 5.237 | 4.232 | Same column with equal grow weights |
+| Labels | 85.252 | 47.531 | Build 256 labels with IDs, lay out and emit 2,304 quads |
+| Color studio | 73.6 | 61.8 | Build 52 nodes and paint 2,987 quads |
 
-The first two loops isolate layout. A label-heavy view spends much of its time measuring and painting text. The studio does more custom drawing, and its small timing change falls within the observed variation. No GPU submission, display pacing or shader time enters these measurements.
+The first two loops isolate layout. The label and studio workloads include view construction and painting. The studio also uses custom drawing. GPU submission, display pacing and shader time are outside these measurements.
 
-Both versions used Linux x86-64, an Intel Core Ultra 9 386H, CPU 0, Odin nightly `709b1cf` and `-o:speed`. Each pair ran the pre-optimization library and the revised library in separate processes, reversing their order on alternate pairs. The [benchmark](../examples/bench/main.odin) warms each workload once, then reports the mean of 2,000 iterations. The studio warms up for 60 frames and measures 5,000. Each studio run recorded zero steady-state allocations through the tracked heap allocator. The temporary arena resets each frame.
+Both versions ran on a shared host with Linux x86-64, an Intel Core Ultra 9 386H, CPU 0, Odin nightly `709b1cf` and `-o:speed`. Each pair ran the pre-optimization library and the revised library in separate processes, reversing their order on alternate pairs. The [benchmark](../examples/bench/main.odin) warms each workload once, then reports the mean of 2,000 iterations. The studio warms up for 60 frames and measures 5,000. Each studio run recorded zero steady-state allocations through the tracked heap allocator. The temporary arena resets each frame.
 
-Run the current version from the checkout root. The first program prints the workload, microseconds per iteration and a checksum. Expect checksums of 4000128, 6000192 and 4608000. The earlier measurements are historical data. This checkout contains the revised implementation.
+Run the current version from the checkout root. The first program prints the workload, microseconds per iteration and a checksum. Expect checksums of 4000128, 6000192 and 4608000. The baseline predates the first public release. The commands below reproduce the current workloads.
 
 ```sh
 mkdir -p build

@@ -368,6 +368,7 @@ record :: proc(
 	a.CmdBindVertexBuffers(cmd, 0, 1, &b.buffer, &offset)
 	a.CmdPushConstants(cmd, r.layout, {.VERTEX, .FRAGMENT}, 0, size_of(Frame), &params)
 	// Preserve paint order. Consecutive quads with one descriptor form a batch.
+	bound_pipeline: vk.Pipeline
 	for first := 0; first < len(quads); {
 		image := quads[first].image
 		end := len(quads)
@@ -379,7 +380,10 @@ record :: proc(
 		if image != 0 {
 			pipeline, layout, set = r.image_pipeline, r.image_layout, &r.images[image - 1]
 		}
-		a.CmdBindPipeline(cmd, .GRAPHICS, pipeline)
+		if bound_pipeline != pipeline {
+			a.CmdBindPipeline(cmd, .GRAPHICS, pipeline)
+			bound_pipeline = pipeline
+		}
 		a.CmdBindDescriptorSets(cmd, .GRAPHICS, layout, 0, 1, set, 0, nil)
 		a.CmdDraw(cmd, 4, u32(end - first), 0, u32(first))
 		first = end

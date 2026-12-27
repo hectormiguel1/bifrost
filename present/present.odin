@@ -90,13 +90,11 @@ init :: proc(p: ^Presenter, h: Handles, width, height: u32) -> (result: vk.Resul
 	}
 
 	supported: b32
-	result = support(h.physical, h.family, h.surface, &supported)
-	if result != .SUCCESS do return
+	support(h.physical, h.family, h.surface, &supported) or_return
 	if !supported do return .ERROR_INITIALIZATION_FAILED
 
 	caps: vk.SurfaceCapabilitiesKHR
-	result = capabilities(h.physical, h.surface, &caps)
-	if result != .SUCCESS do return
+	capabilities(h.physical, h.surface, &caps) or_return
 	if .COLOR_ATTACHMENT not_in caps.supportedUsageFlags {
 		return .ERROR_FORMAT_NOT_SUPPORTED
 	}
@@ -108,8 +106,7 @@ init :: proc(p: ^Presenter, h: Handles, width, height: u32) -> (result: vk.Resul
 	surface_format: vk.SurfaceFormatKHR
 	for {
 		count: u32
-		result = get_formats(h.physical, h.surface, &count, nil)
-		if result != .SUCCESS do return
+		get_formats(h.physical, h.surface, &count, nil) or_return
 		if count == 0 do return .ERROR_FORMAT_NOT_SUPPORTED
 		formats, err := make([]vk.SurfaceFormatKHR, count)
 		if err != nil do return .ERROR_OUT_OF_HOST_MEMORY
@@ -154,35 +151,28 @@ init :: proc(p: ^Presenter, h: Handles, width, height: u32) -> (result: vk.Resul
 		presentMode = .FIFO,
 		clipped = true,
 	}
-	result = api.CreateSwapchainKHR(h.device, &swap_info, nil, &p.swapchain)
-	if result != .SUCCESS do return
-	result = create_pass(p)
-	if result != .SUCCESS do return
-	result = create_images(p)
-	if result != .SUCCESS do return
+	api.CreateSwapchainKHR(h.device, &swap_info, nil, &p.swapchain) or_return
+	create_pass(p) or_return
+	create_images(p) or_return
 
 	pool_info := vk.CommandPoolCreateInfo{
 		sType = .COMMAND_POOL_CREATE_INFO,
 		flags = {.TRANSIENT},
 		queueFamilyIndex = h.family,
 	}
-	result = api.CreateCommandPool(h.device, &pool_info, nil, &p.pool)
-	if result != .SUCCESS do return
+	api.CreateCommandPool(h.device, &pool_info, nil, &p.pool) or_return
 	cmd_info := vk.CommandBufferAllocateInfo{
 		sType = .COMMAND_BUFFER_ALLOCATE_INFO,
 		commandPool = p.pool,
 		level = .PRIMARY,
 		commandBufferCount = 1,
 	}
-	result = api.AllocateCommandBuffers(h.device, &cmd_info, &p.cmd)
-	if result != .SUCCESS do return
+	api.AllocateCommandBuffers(h.device, &cmd_info, &p.cmd) or_return
 
 	sem_info := vk.SemaphoreCreateInfo{sType = .SEMAPHORE_CREATE_INFO}
-	result = api.CreateSemaphore(h.device, &sem_info, nil, &p.available)
-	if result != .SUCCESS do return
+	api.CreateSemaphore(h.device, &sem_info, nil, &p.available) or_return
 	fence_info := vk.FenceCreateInfo{sType = .FENCE_CREATE_INFO}
-	result = api.CreateFence(h.device, &fence_info, nil, &p.acquired)
-	if result != .SUCCESS do return
+	api.CreateFence(h.device, &fence_info, nil, &p.acquired) or_return
 	fence_info.flags = {.SIGNALED}
 	return api.CreateFence(h.device, &fence_info, nil, &p.submitted)
 }
@@ -246,13 +236,12 @@ create_images :: proc(p: ^Presenter) -> vk.Result {
 	api, device := p.h.api, p.h.device
 	for {
 		count: u32
-		result := api.GetSwapchainImagesKHR(device, p.swapchain, &count, nil)
-		if result != .SUCCESS do return result
+		api.GetSwapchainImagesKHR(device, p.swapchain, &count, nil) or_return
 		if count == 0 do return .ERROR_INITIALIZATION_FAILED
 		images, err := make([]vk.Image, count)
 		if err != nil do return .ERROR_OUT_OF_HOST_MEMORY
 		defer delete(images)
-		result = api.GetSwapchainImagesKHR(device, p.swapchain, &count, raw_data(images))
+		result := api.GetSwapchainImagesKHR(device, p.swapchain, &count, raw_data(images))
 		if result == .INCOMPLETE do continue
 		if result != .SUCCESS do return result
 		if count == 0 do return .ERROR_INITIALIZATION_FAILED
@@ -268,8 +257,7 @@ create_images :: proc(p: ^Presenter) -> vk.Result {
 				format = p.format,
 				subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
 			}
-			result = api.CreateImageView(device, &view_info, nil, &image.view)
-			if result != .SUCCESS do return result
+			api.CreateImageView(device, &view_info, nil, &image.view) or_return
 			framebuffer_info := vk.FramebufferCreateInfo{
 				sType = .FRAMEBUFFER_CREATE_INFO,
 				renderPass = p.pass,
@@ -279,10 +267,8 @@ create_images :: proc(p: ^Presenter) -> vk.Result {
 				height = p.extent.height,
 				layers = 1,
 			}
-			result = api.CreateFramebuffer(device, &framebuffer_info, nil, &image.framebuffer)
-			if result != .SUCCESS do return result
-			result = api.CreateSemaphore(device, &sem_info, nil, &image.finished)
-			if result != .SUCCESS do return result
+			api.CreateFramebuffer(device, &framebuffer_info, nil, &image.framebuffer) or_return
+			api.CreateSemaphore(device, &sem_info, nil, &image.finished) or_return
 		}
 		return .SUCCESS
 	}
@@ -303,18 +289,14 @@ wait_frame :: proc(p: ^Presenter) -> vk.Result {
 
 // On success, record inline graphics commands and call end to submit.
 begin :: proc(p: ^Presenter) -> (cmd: vk.CommandBuffer, result: vk.Result) {
-	result = wait_frame(p)
-	if result != .SUCCESS do return
+	wait_frame(p) or_return
 	api, device := p.h.api, p.h.device
-	result = api.ResetCommandPool(device, p.pool, {})
-	if result != .SUCCESS do return
+	api.ResetCommandPool(device, p.pool, {}) or_return
 	if p.acquisition_pending {
-		result = api.WaitForFences(device, 1, &p.acquired, true, max(u64))
-		if result != .SUCCESS do return
+		api.WaitForFences(device, 1, &p.acquired, true, max(u64)) or_return
 		p.acquisition_pending = false
 	}
-	result = api.ResetFences(device, 1, &p.acquired)
-	if result != .SUCCESS do return
+	api.ResetFences(device, 1, &p.acquired) or_return
 	// A finite timeout also supports surfaces that cannot guarantee forward progress.
 	result = api.AcquireNextImageKHR(device, p.swapchain, ACQUIRE_TIMEOUT, p.available, p.acquired, &p.image_index)
 	if result != .SUCCESS && result != .SUBOPTIMAL_KHR {
@@ -326,8 +308,7 @@ begin :: proc(p: ^Presenter) -> (cmd: vk.CommandBuffer, result: vk.Result) {
 
 	p.unusable = true
 	begin_info := vk.CommandBufferBeginInfo{sType = .COMMAND_BUFFER_BEGIN_INFO, flags = {.ONE_TIME_SUBMIT}}
-	result = api.BeginCommandBuffer(p.cmd, &begin_info)
-	if result != .SUCCESS do return
+	api.BeginCommandBuffer(p.cmd, &begin_info) or_return
 	clear := vk.ClearValue{color = {float32 = {0, 0, 0, 1}}}
 	pass_info := vk.RenderPassBeginInfo{
 		sType = .RENDER_PASS_BEGIN_INFO,
@@ -350,10 +331,8 @@ end :: proc(p: ^Presenter) -> (result: vk.Result) {
 	p.unusable = true
 	api, device, queue := p.h.api, p.h.device, p.h.queue
 	api.CmdEndRenderPass(p.cmd)
-	result = api.EndCommandBuffer(p.cmd)
-	if result != .SUCCESS do return
-	result = api.ResetFences(device, 1, &p.submitted)
-	if result != .SUCCESS do return
+	api.EndCommandBuffer(p.cmd) or_return
+	api.ResetFences(device, 1, &p.submitted) or_return
 
 	// Reacquisition guarantees that presentation has consumed this image's semaphore.
 	finished := &p.images[p.image_index].finished
@@ -378,8 +357,7 @@ end :: proc(p: ^Presenter) -> (result: vk.Result) {
 	}
 	if p.h.lock != nil do p.h.lock(p.h.queue_user)
 	defer if p.h.unlock != nil do p.h.unlock(p.h.queue_user)
-	result = api.QueueSubmit(queue, 1, &submit_info, p.submitted)
-	if result != .SUCCESS do return
+	api.QueueSubmit(queue, 1, &submit_info, p.submitted) or_return
 	p.queue_used = true
 	result = api.QueuePresentKHR(queue, &present_info)
 	p.unusable = result != .SUCCESS && result != .SUBOPTIMAL_KHR

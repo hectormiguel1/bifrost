@@ -67,6 +67,7 @@ Pen :: struct {
 
 @(private)
 glyph :: proc(user: rawptr, g: text.Glyph) {
+	if g.w <= 0 || g.h <= 0 do return
 	p := cast(^Pen)user
 	b := Rect{p.x + g.x, p.y + g.y, g.w, g.h}
 	visible := scene.intersect(b, p.clip)
@@ -116,14 +117,14 @@ paint_text :: proc(ui: ^UI, item: ^Item, node: ^layout.Node, focused: bool) {
 @(private)
 emit :: proc(ui: ^UI, quad: scene.Quad) {
 	i := len(ui.quads)
-	if i < len(ui.output) {
-		ui.output[i] = quad
-		ui.quads = ui.output[:i + 1]
-		return
+	if i == len(ui.output) {
+		was_owned := len(ui.storage) > 0
+		if non_zero_resize(&ui.storage, max(cap(ui.storage), 8, 2*i)) != nil do return
+		if !was_owned do copy(ui.storage[:i], ui.output)
+		ui.output = ui.storage[:]
 	}
-	if i > 0 && i == len(ui.output) do append(&ui.storage, ..ui.output)
-	append(&ui.storage, quad)
-	ui.quads = ui.storage[:]
+	ui.output[i] = quad
+	ui.quads = ui.output[:i + 1]
 }
 
 // Blur samples the nearest image ancestor behind the element. A negative
@@ -200,11 +201,13 @@ finish :: proc(ui: ^UI, output: []scene.Quad = nil) -> []scene.Quad {
 		}
 		if s.paint != nil {
 			s.paint({ui, b, visible}, s.user)
+			if ui.stale do break
 		}
 		if item.value != "" || item.editor != nil {
 			paint_text(ui, item, node, focused)
 		}
 	}
 	sweep(ui)
+	if len(ui.storage) > 0 do non_zero_resize(&ui.storage, len(ui.quads))
 	return ui.quads[:]
 }

@@ -18,7 +18,7 @@ mock_mu: sync.Mutex
 @(private)
 mock: struct {
 	step, fail, next, live, maps, unmaps:  int,
-	shader_calls, shader_destroyed, draws: int,
+	shader_calls, shader_destroyed, pipeline_binds, draws: int,
 	valid:                                 bool,
 	alive:                                 [64]bool, // by handle id
 	pool:                                  vk.DescriptorPool,
@@ -414,6 +414,7 @@ mock_cmd_pipeline :: proc "system" (
 	pipeline: vk.Pipeline,
 ) {
 	mock.valid = mock.valid && bind == .GRAPHICS && pipeline != 0
+	mock.pipeline_binds += 1
 	mock.draw_state.pipeline = pipeline
 }
 @(private)

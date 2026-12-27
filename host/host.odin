@@ -73,10 +73,7 @@ open :: proc(h: ^Host, title: cstring, width, height: int, visible := true) -> v
 		return .ERROR_INITIALIZATION_FAILED
 	}
 
-	res := create_instance(h, win_title)
-	if res != .SUCCESS {
-		return res
-	}
+	create_instance(h, win_title) or_return
 	vk.load_proc_addresses_instance(h.instance)
 	h.resolve = vk.GetInstanceProcAddr
 	h.destroy_instance = vk.DestroyInstance
@@ -85,43 +82,30 @@ open :: proc(h: ^Host, title: cstring, width, height: int, visible := true) -> v
 		return .ERROR_INITIALIZATION_FAILED
 	}
 
-	res = open_surface_device(h)
+	res := open_surface_device(h)
 	ok = res == .SUCCESS
 	return res
 }
 
 // Surface, adapter and device steps of open. A failure closes h, so the caller gets a zeroed Host back.
 @(private = "package")
-open_surface_device :: proc(h: ^Host) -> vk.Result {
-	ok := false
-	defer if !ok {
+open_surface_device :: proc(h: ^Host) -> (res: vk.Result) {
+	defer if res != .SUCCESS {
 		close(h)
 	}
-	res := glfw.CreateWindowSurface(h.instance, h.window, nil, &h.surface)
-	if res != .SUCCESS {
-		return res
-	}
-	res = open_device(h)
-	ok = res == .SUCCESS
-	return res
+	glfw.CreateWindowSurface(h.instance, h.window, nil, &h.surface) or_return
+	return open_device(h)
 }
 
 // Adapter and device steps; needs h.instance and h.surface. A failure closes h.
 @(private = "package")
-open_device :: proc(h: ^Host) -> vk.Result {
-	ok := false
-	defer if !ok {
+open_device :: proc(h: ^Host) -> (res: vk.Result) {
+	defer if res != .SUCCESS {
 		close(h)
 	}
 	needs_portability_subset: bool
-	res: vk.Result
-	h.physical, h.family, needs_portability_subset, res = pick_physical_device(h.instance, h.surface)
-	if res != .SUCCESS {
-		return res
-	}
-	res = create_device(h, needs_portability_subset)
-	ok = res == .SUCCESS
-	return res
+	h.physical, h.family, needs_portability_subset = pick_physical_device(h.instance, h.surface) or_return
+	return create_device(h, needs_portability_subset)
 }
 
 // The host retains the window, surface and all Vulkan handles.
@@ -211,26 +195,17 @@ create_instance :: proc(h: ^Host, app_name: cstring) -> vk.Result {
 	}
 
 	avail_count: u32
-	res := vk.EnumerateInstanceExtensionProperties(nil, &avail_count, nil)
-	if res != .SUCCESS {
-		return res
-	}
+	vk.EnumerateInstanceExtensionProperties(nil, &avail_count, nil) or_return
 	avail, alloc_err := make([]vk.ExtensionProperties, avail_count)
 	if alloc_err != nil {
 		return .ERROR_OUT_OF_HOST_MEMORY
 	}
 	defer delete(avail)
 	if avail_count > 0 {
-		res = vk.EnumerateInstanceExtensionProperties(nil, &avail_count, raw_data(avail))
-		if res != .SUCCESS {
-			return res
-		}
+		vk.EnumerateInstanceExtensionProperties(nil, &avail_count, raw_data(avail)) or_return
 	}
 
-	exts, flags, ext_res := collect_instance_extensions(req_exts, avail[:avail_count])
-	if ext_res != .SUCCESS {
-		return ext_res
-	}
+	exts, flags := collect_instance_extensions(req_exts, avail[:avail_count]) or_return
 	defer delete(exts)
 
 	app_info := vk.ApplicationInfo {
@@ -262,10 +237,7 @@ pick_physical_device :: proc(
 	res: vk.Result,
 ) {
 	count: u32
-	res = vk.EnumeratePhysicalDevices(instance, &count, nil)
-	if res != .SUCCESS {
-		return nil, 0, false, res
-	}
+	vk.EnumeratePhysicalDevices(instance, &count, nil) or_return
 	if count == 0 {
 		return nil, 0, false, .ERROR_INCOMPATIBLE_DRIVER
 	}
@@ -276,10 +248,7 @@ pick_physical_device :: proc(
 	}
 	defer delete(devices)
 
-	res = vk.EnumeratePhysicalDevices(instance, &count, raw_data(devices))
-	if res != .SUCCESS {
-		return nil, 0, false, res
-	}
+	vk.EnumeratePhysicalDevices(instance, &count, raw_data(devices)) or_return
 
 	// A failing adapter is skipped; its error matters only when no adapter is usable.
 	first_err := vk.Result.SUCCESS
@@ -386,10 +355,7 @@ create_device :: proc(h: ^Host, needs_portability_subset: bool) -> vk.Result {
 		enabledExtensionCount   = dev_ext_count,
 		ppEnabledExtensionNames = &dev_exts[0],
 	}
-	res := vk.CreateDevice(h.physical, &dev_info, nil, &h.device)
-	if res != .SUCCESS {
-		return res
-	}
+	vk.CreateDevice(h.physical, &dev_info, nil, &h.device) or_return
 	// Load per-device vtable without overwriting global vk.* device procedure pointers.
 	vk.load_proc_addresses_device_vtable(h.device, &h.vtable)
 	if h.vtable.GetDeviceQueue == nil || h.vtable.DestroyDevice == nil {
@@ -417,15 +383,7 @@ ext_name_equals :: proc(buf: []byte, want: cstring) -> bool {
 		return false
 	}
 	want_s := string(want)
-	if len(want_s) >= len(buf) {
-		return false
-	}
-	for i in 0 ..< len(want_s) {
-		if buf[i] != want_s[i] {
-			return false
-		}
-	}
-	return buf[len(want_s)] == 0
+	return len(want_s) < len(buf) && string(buf[:len(want_s)]) == want_s && buf[len(want_s)] == 0
 }
 
 @(private = "package")

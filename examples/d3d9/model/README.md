@@ -1,5 +1,5 @@
 The checked-in shader bytecode was compiled with Microsoft's D3DCompiler 47.
-Rebuild it on Windows with the Windows SDK's FXC, from this directory:
+To rebuild it, run the Windows SDK's FXC on Windows from this directory.
 
 ```bat
 fxc /T vs_3_0 /E main /Fo quad.vs quad.vert.hlsl

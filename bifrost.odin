@@ -186,8 +186,8 @@ div :: proc(parent: Element, style := Style{}) -> Element {
 		if s.font_size <= 0 do s.font_size = 16
 	}
 	if s.id != 0 {
-		assert(s.id not_in ui.indices, "Interactive IDs must be unique within a view")
-		ui.indices[s.id] = i
+		_, _, duplicate := map_upsert(&ui.indices, s.id, i)
+		assert(!duplicate, "Interactive IDs must be unique within a view")
 	} else {
 		assert(!s.focusable && s.on_click == nil && s.on_event == nil && s.scroll == nil && !s.aux_buttons, "Interactive elements require a nonzero ID")
 	}

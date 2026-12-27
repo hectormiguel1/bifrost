@@ -278,6 +278,7 @@ pipeline_mock_images :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, mock.draws, len(expected))
 	for draw, i in expected do testing.expect_value(t, mock.draw_order[i], draw)
+	testing.expect_value(t, mock.pipeline_binds, 5)
 	testing.expect(t, mock.valid)
 	testing.expect(t, slice.equal(([^]scene.Quad)(r.streams[0].mapped)[:len(quads)], quads[:]))
 	destroy(&r)

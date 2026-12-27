@@ -128,10 +128,15 @@ cjk_load_paths :: proc(font: ^Font, paths: []string) {
 }
 
 // extended returns the cached glyph for a rune past Latin-1, rasterizing it on
-// first use. ok is false when the caller should draw the fallback.
+// first use. Keep the Latin-1 check inline for ordinary labels.
 @(private)
-extended :: proc(font: ^Font, r: rune) -> (glyph: CJK_Glyph, ok: bool) {
+extended :: #force_inline proc(font: ^Font, r: rune) -> (glyph: CJK_Glyph, ok: bool) {
 	if r < NUM_GLYPHS || r == utf8.RUNE_ERROR do return
+	return extended_slow(font, r)
+}
+
+@(private)
+extended_slow :: proc(font: ^Font, r: rune) -> (glyph: CJK_Glyph, ok: bool) {
 	c := &font.cjk
 	if c.state == .Untried do cjk_load_paths(font, CJK_PATHS[:])
 	if c.state != .Ready do return
