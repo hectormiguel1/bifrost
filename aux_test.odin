@@ -5,6 +5,13 @@ import "core:testing"
 import edit "edit"
 import "input"
 
+// Shared by root tests that need a fresh UI with its font loaded.
+init_ui :: proc(t: ^testing.T) -> UI {
+	ui: UI
+	if !testing.expect(t, init(&ui), "UI init") { testing.fail_now(t) }
+	return ui
+}
+
 @(private)
 Aux_Log :: struct {
 	ui:              ^UI,

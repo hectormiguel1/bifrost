@@ -69,6 +69,20 @@ animation_drops_unmounted_id :: proc(t: ^testing.T) {
 	testing.expect_value(t, v, f32(20))
 }
 
+@(test)
+animation_motion_notifies_ui :: proc(t: ^testing.T) {
+	start := time.Tick{}
+	m: Motion
+	ui := init_ui(t)
+	defer destroy(&ui)
+	root := begin(&ui, 32, 32)
+	ui.frame_time = time.tick_add(start, 100*time.Millisecond)
+	motion_start(&m, 0, 1, start, time.Second, .Linear)
+	_ = animate_motion(root.ui, &m)
+	testing.expect(t, ui.dirty)
+	finish(&ui)
+}
+
 @(private)
 Motion_Child :: struct {
 	#subtype widget: Widget(Motion_Child),

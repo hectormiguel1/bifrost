@@ -73,6 +73,21 @@ main :: proc() {
 
 The [counter](examples/counter/main.odin) lives two directories below the repository root. If your app and `bifrost` are siblings, use `import ui "../bifrost"` and `import "../bifrost/desktop"`.
 
+## Packages
+
+The [root package](bifrost.odin) exports the view API and its helpers. You can also import a package directly. For example, import `flow "../bifrost/flow"` to call `flow.grid` with the same `ui.Element` you use for `ui.grid`.
+
+| Package | What lives here |
+| --- | --- |
+| [view](view/) | Elements, widget state, input dispatch, layout and painting |
+| [flow](flow/) | Wrapping grids and virtual lists with fixed or variable row heights |
+| [drawing](drawing/) | Lines, curves, fills, gradients and shadows |
+| [interaction](interaction/) | Focus navigation, drag and drop, and the semantic tree visitor |
+| [animation](animation/) | Tweens, playback controls and spring motion |
+| [hash](hash/) | Component keys for model values |
+
+For a standalone window, add a [desktop host](#choosing-a-window-host). To draw in an existing Vulkan pass, see [embedding](docs/embedding.md).
+
 ## How a frame works
 
 <picture>

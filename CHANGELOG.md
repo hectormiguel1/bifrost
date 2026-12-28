@@ -2,6 +2,8 @@
 
 ## 0.1.0-next
 
+- You can import [individual packages](README.md#packages) or keep using the same names through `bifrost`.
+
 - [Stateful widgets](docs/views.md#update-a-mounted-widget) accept typed mutations and queued worker results.
 - Added wrapping grids, variable-height lists, scoped focus, typed drag payloads and a semantic tree visitor.
 - Added masked fields and expanded keyboard shortcuts in the GLFW and SDL3 hosts.

@@ -15,9 +15,9 @@ The application owns the model. A click can call `counter->set_state(change)` or
 
 ### One tree per frame
 
-An [Element](../bifrost.odin) is a handle into the current tree. Its index connects the content, style and handlers in `ui.items` with the parent and layout data in `ui.nodes`. Keep the model between frames and use stable IDs for controls that need to keep focus, scroll position or other state. An element handle expires at the end of the frame.
+An [Element](../view/view.odin) is a handle into the current tree. Its index connects the content, style and handlers in `ui.items` with the parent and layout data in `ui.nodes`. Keep the model between frames and use stable IDs for controls that need to keep focus, scroll position or other state. An element handle expires at the end of the frame.
 
-The [dispatcher](../events.odin) uses the last finished tree until you start a new one. If a click removes a row, call `ui.invalidate` before freeing the row's callback data. See [widget lifetimes](views.md#choose-a-lifetime).
+The [dispatcher](../view/events.odin) uses the last finished tree until you start a new one. If a click removes a row, call `ui.invalidate` before freeing the row's callback data. See [widget lifetimes](views.md#choose-a-lifetime).
 
 ### What a counter update costs
 
@@ -25,7 +25,7 @@ Suppose you mount a counter inside a cached toolbar. Clicking the counter marks 
 
 Going from 9 to 10 can make the label wider and push the next button over. [Layout](../layout/layout.odin) checks for that change independently. It can reuse bounds when the viewport, tree structure, layout styles and relevant text sizes match. If you give the label both a fixed width and a fixed height, changes to its measured text size no longer require a layout pass.
 
-Each UI build still applies scroll offsets, updates hit targets and [paints](../paint.odin) the visible elements. `ui.finish` returns the resulting [quads](../scene/scene.odin) in draw order. See [component keys](views.md#choose-the-key) for the rules that govern reuse.
+Each UI build still applies scroll offsets, updates hit targets and [paints](../view/paint.odin) the visible elements. `ui.finish` returns the resulting [quads](../scene/scene.odin) in draw order. See [component keys](views.md#choose-the-key) for the rules that govern reuse.
 
 ## Where to connect a renderer
 

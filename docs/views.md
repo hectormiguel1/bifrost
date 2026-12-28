@@ -58,11 +58,11 @@ From another thread, [send a change to the widget's target](../desktop/README.md
 
 ## Layout and input
 
-Use [`grid`](../flow.odin) to wrap cells of known widths. For a long list with different row heights, give `variable_list` a cumulative offset array. Three rows of heights 20, 30 and 10 use `{0, 20, 50, 60}`. Update the offsets when heights change. The list locates visible rows by binary search and builds two extra rows on either side where possible.
+Use [`grid`](../flow/flow.odin) to wrap cells of known widths. For a long list with different row heights, give `variable_list` a cumulative offset array. Three rows of heights 20, 30 and 10 use `{0, 20, 50, 60}`. Update the offsets when heights change. The list locates visible rows by binary search and builds two extra rows on either side where possible.
 
-[`focus_next` and `focus_direction`](../interaction.odin) limit navigation to a container ID. Use zero for the whole view. For drag and drop, keep a `Drag(T)` on the model. Start it during the captured primary press, finish it on release and take the payload once at the matching target.
+[`focus_next` and `focus_direction`](../interaction/interaction.odin) limit navigation to a container ID. Use zero for the whole view. For drag and drop, keep a `Drag(T)` on the model. Start it during the captured primary press, finish it on release and take the payload once at the matching target.
 
-[`visit_semantics`](../semantics.odin) walks the finished tree in paint order. Call it while the frame's label strings are still alive. A visitor can inspect geometry, focus and roles, or supply names for icon buttons. Editor contents are omitted. Applications still need a platform adapter for screen readers.
+[`visit_semantics`](../interaction/semantics.odin) walks the finished tree in paint order. Call it while the frame's label strings are still alive. A visitor can inspect geometry, focus and roles, or supply names for icon buttons. Editor contents are omitted. Applications still need a platform adapter for screen readers.
 
 ## Reuse a component
 
@@ -118,9 +118,9 @@ The root view still runs on every requested frame. Reuse saves work such as form
 
 ## Animation state and timing
 
-For playback controls, keep a [`Motion`](../motion.odin) on the model. Start it with `motion_start` and sample it with `animate_motion` in the view. Pause, seek, reverse and resume against the same `ui.frame_time`. Paused and finished motions stop requesting frames. For a repeating animation, enable `motion_repeat` while the control is visible.
+For playback controls, keep a [`Motion`](../animation/motion.odin) on the model. Start it with `motion_start` and sample it with `animate_motion` in the view. Pause, seek, reverse and resume against the same `ui.frame_time`. Paused and finished motions stop requesting frames. For a repeating animation, enable `motion_repeat` while the control is visible.
 
-A custom paint callback can use the [canvas drawing helpers](../drawing.odin) for lines, curves, polygon fills, gradients and layered shadows. They emit ordinary quads. Long paths and large gradients can add many quads to the draw list.
+A custom paint callback can use the [canvas drawing helpers](../drawing/drawing.odin) for lines, curves, polygon fills, gradients and layered shadows. They emit ordinary quads. Long paths and large gradients can add many quads to the draw list.
 
 For each moving value, choose where to keep its progress.
 
@@ -131,7 +131,7 @@ Call `animate` while building the view. A target change starts a new transition 
 
 `ui.begin` samples a monotonic clock once per frame. To drive a transition from your own clock, call `value, active := ui.tween_at(&panel.width, target, now)` with a `time.Tick`. This only samples the tween. Schedule the next frame yourself while `active` is true.
 
-Animating a width changes layout. For a moving marker inside a fixed box, use the sampled value in a [paint callback](../canvas.odin) to position the marker without resizing the box.
+Animating a width changes layout. For a moving marker inside a fixed box, use the sampled value in a [paint callback](../view/canvas.odin) to position the marker without resizing the box.
 
 ## Layout and lists
 

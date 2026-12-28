@@ -48,7 +48,7 @@ motion_repeat_pause_resume_shared_time :: proc(t: ^testing.T) {
 }
 
 @(test)
-motion_spring_and_ui_notify :: proc(t: ^testing.T) {
+motion_spring_behavior :: proc(t: ^testing.T) {
 	start := time.Tick{}
 	m: Motion
 	motion_start(&m, 0, 1, start, time.Second, .Spring)
@@ -57,13 +57,7 @@ motion_spring_and_ui_notify :: proc(t: ^testing.T) {
 	a, active = motion_at(&m, time.tick_add(start, time.Second))
 	testing.expect(t, !active)
 	testing.expect_value(t, a, f32(1))
-
-	ui := init_ui(t)
-	defer destroy(&ui)
-	root := begin(&ui, 32, 32)
-	ui.frame_time = time.tick_add(start, 100*time.Millisecond)
-	motion_start(&m, 0, 1, start, time.Second, .Linear)
-	_ = animate_motion(root.ui, &m)
-	testing.expect(t, ui.dirty)
-	finish(&ui)
+	motion_spring(&m, 6, 9)
+	testing.expect_value(t, m.spring_damping, f64(6))
+	testing.expect_value(t, m.spring_frequency, f64(9))
 }

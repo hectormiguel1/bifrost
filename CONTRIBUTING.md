@@ -14,6 +14,10 @@ We welcome AI-generated code, documentation and bug reports. If you submit a pat
 
 Include the commands you ran, the results and anything you couldn't check in the pull request.
 
+## Package boundaries
+
+Add features and tests to the [package that owns the behavior](README.md#packages). Helpers that operate on elements can import `view` directly. Keep the root [bifrost.odin](bifrost.odin) as the public entry point for those helpers. A type alias there lets both import paths use the same model.
+
 ## Testing
 
 Follow the [desktop setup](README.md#quick-start) and install the SDL3 development files for the second host. Set `ODIN` to choose a compiler. Start with the affected package and the display-independent suite.
