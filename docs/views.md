@@ -100,6 +100,19 @@ Bifröst tracks reads through `hovered`, `pressed`, `captured` and `focused`. If
 
 The root view still runs on every requested frame. Reuse saves work such as formatting and measuring text, at the cost of memory for the saved elements and text. Check the tradeoff with the [component benchmark](performance.md#component-builds).
 
+## Animation state and timing
+
+For each moving value, choose where to keep its progress.
+
+- A model field such as `width: ui.Tween` needs no allocation. Pass `&panel.width` to [`ui.animate`](../README.md#animating-a-widget). The transition lives as long as the model. Reset the field to `{}` to start fresh.
+- In a control that already has a stable ID, use `ui.animate(root.ui, ui.sub(id, "width"), target)`. Bifröst keeps the tween until you omit that call for a frame. Use a separate ID for each property. Like `ui.keep`, this makes the calling builder run on every visit, even at rest.
+
+Call `animate` while building the view. A target change starts a new transition using the duration and curve you pass that frame. Choose `.Linear`, `.Ease_In_Cubic`, `.Ease_Out_Cubic` or `.Ease_In_Out_Cubic`. A duration of zero jumps straight to the target.
+
+`ui.begin` samples a monotonic clock once per frame. To drive a transition from your own clock, call `value, active := ui.tween_at(&panel.width, target, now)` with a `time.Tick`. This only samples the tween. Schedule the next frame yourself while `active` is true.
+
+Animating a width changes layout. For a moving marker inside a fixed box, use the sampled value in a [paint callback](../canvas.odin) to position the marker without resizing the box.
+
 ## Layout and lists
 
 A container defaults to a column. Width and height include padding. Zero means automatic size. The root fills the viewport. `grow` distributes spare space and `shrink` opts a child into compression. Use `align` across the row or column and `justify` along it.

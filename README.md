@@ -13,7 +13,7 @@ For tables, trees, a file picker or an interactive 3D viewport, see [Bifröst UI
 You'll need Odin [709b1cf](https://github.com/odin-lang/Odin/tree/709b1cf510c95f4890976aae2f57e06e2efde230) with its SDK, GLFW 3 and a Vulkan driver. On macOS, install MoltenVK as well.
 
 ```sh
-git clone https://github.com/hectormiguel1/bifrost.git
+git clone --branch next https://github.com/hectormiguel1/bifrost.git
 cd bifrost
 mkdir -p build
 odin run examples/counter -o:speed -out:build/counter
@@ -32,6 +32,7 @@ import "../../desktop"
 Counter :: struct {
 	using widget: ui.Widget(Counter),
 	count:        int,
+	meter:        ui.Tween,
 }
 
 counter_hash :: proc(self: ^Counter) -> u64 {
@@ -52,7 +53,13 @@ counter_body :: proc(parent: ui.Element, c: ^Counter) {
 }
 
 view :: proc(root: ui.Element, model: rawptr) {
-	ui.mount(root, cast(^Counter)model, counter_body)
+	c := cast(^Counter)model
+	ui.mount(root, c, counter_body)
+	track := ui.div(root, {width = 180, height = 4, bg = ui.rgb(0x293346)})
+	width := ui.animate(root.ui, &c.meter, f32(c.count%11)*18)
+	if width > 0 {
+		ui.div(track, {width = width, height = 4, bg = ui.rgb(0x87acff)})
+	}
 }
 
 main :: proc() {
@@ -91,23 +98,19 @@ For worker results, see [waking the desktop loop](desktop/README.md#requesting-a
 
 ## Animating a widget
 
-Give the counter a bar that fills over a quarter of a second after each click. Import `"core:time"`, add `started: time.Tick` to `Counter`, and set `c.started = time.tick_now()` in `increment`. Replace `view` with this version.
+Click **Increment** several times in quick succession. Each click moves the end of the bar another 18 units. If you click during a transition, the bar changes course from its current width. It fills at ten and shrinks back to zero on the next click.
+
+The counter owns a `ui.Tween` for the width. Leave it zero-initialized. The first call sets the starting value. On subsequent changes, `ui.animate` requests frames until it reaches the target. The default is a 200 ms cubic ease-out.
+
+For a sidebar, you can choose the duration and curve explicitly. Import `"core:time"` and store `width: ui.Tween` and `open: bool` on the panel model.
 
 ```odin
-view :: proc(root: ui.Element, model: rawptr) {
-	c := cast(^Counter)model
-	ui.mount(root, c, counter_body)
-
-	track := ui.div(root, {width = 180, height = 4, bg = ui.rgb(0x293346)})
-	if c.count == 0 do return
-
-	t := clamp(f32(time.duration_seconds(time.tick_since(c.started))) / 0.25, 0, 1)
-	ui.div(track, {width = max(1, 180*t), height = 4, bg = ui.rgb(0x87acff)})
-	if t < 1 do ui.notify(root.ui)
-}
+target: f32 = 280 if panel.open else 64
+width := ui.animate(root.ui, &panel.width, target, 180 * time.Millisecond, .Ease_In_Out_Cubic)
+ui.div(root, {width = width, height = 320, bg = ui.rgb(0x293346)})
 ```
 
-The bar reads the clock outside `counter_body`, so the counter can stay cached while the bar moves. A late frame picks up at the current position. Once the bar fills, the view stops requesting frames and the desktop loop can sleep.
+Hash the state that selects the target, such as `panel.open`. Leave the tween out of the hash. A mounted builder that calls `animate` with a tween pointer runs while the value moves and can be cached again when it settles. See [animation state and timing](docs/views.md#animation-state-and-timing) for ID-based transitions and custom clocks.
 
 ## Choosing a window host
 

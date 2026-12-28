@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-next
+
+- [`animate`](README.md#animating-a-widget) interpolates a value toward a target and requests frames while it moves. Use `tween_at` to supply your own clock.
 
 - [Widget models](docs/views.md#mount-a-widget-model) can own their IDs and supply a typed hash. Use `widget` to initialize an instance and `mount` to reuse its subtree. For existing models with explicit IDs, use [`component`](docs/views.md#reuse-a-component).
 - `set_state` schedules a rebuild even when the model hash stays the same. Nested components can update independently. Bifröst reuses layout bounds when the layout inputs match.

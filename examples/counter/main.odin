@@ -8,6 +8,7 @@ import "../../desktop"
 Counter :: struct {
 	using widget: ui.Widget(Counter),
 	count:        int,
+	meter:        ui.Tween,
 }
 
 counter_hash :: proc(self: ^Counter) -> u64 {
@@ -28,7 +29,13 @@ counter_body :: proc(parent: ui.Element, c: ^Counter) {
 }
 
 view :: proc(root: ui.Element, model: rawptr) {
-	ui.mount(root, cast(^Counter)model, counter_body)
+	c := cast(^Counter)model
+	ui.mount(root, c, counter_body)
+	track := ui.div(root, {width = 180, height = 4, bg = ui.rgb(0x293346)})
+	width := ui.animate(root.ui, &c.meter, f32(c.count%11)*18)
+	if width > 0 {
+		ui.div(track, {width = width, height = 4, bg = ui.rgb(0x87acff)})
+	}
 }
 
 main :: proc() {

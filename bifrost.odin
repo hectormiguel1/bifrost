@@ -3,6 +3,7 @@
 package bifrost
 
 import "base:runtime"
+import "core:time"
 import "edit"
 import "input"
 import "layout"
@@ -105,6 +106,7 @@ UI :: struct {
 	components: map[u64]^Component_Cache,
 	recording: ^Component_Cache,
 	layout_cache: Layout_Cache,
+	frame_time: time.Tick,
 }
 
 init :: proc(ui: ^UI, allocator := context.allocator, font_data: []u8 = text.DEFAULT_FONT) -> bool {
@@ -168,6 +170,7 @@ begin :: proc(ui: ^UI, width, height: f32, style := Style{}, pixel_ratio: f32 = 
 	assert(ui.font.ready && !ui.building)
 	if ui.stale do sweep_components(ui, all = true)
 	runtime.arena_free_all(&ui.frame)
+	ui.frame_time = time.tick_now()
 	ui.frame_gen += 1
 	ui.layout_cache.replaying = false
 	clear(&ui.nodes)
