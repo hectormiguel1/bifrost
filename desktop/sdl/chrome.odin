@@ -1,0 +1,141 @@
+#+private
+package sdl
+
+import "core:c"
+import s "vendor:sdl3"
+import bf "../.."
+
+BAR :: 36
+EDGE :: 5
+BUTTON :: 44
+Control :: enum {None, Minimize, Maximize, Close}
+
+// SDL requests move and resize directly from the window manager. The
+// controls remain ordinary client pixels so we see both press and release.
+region :: proc "contextless" (width, height, x, y: c.int, resize: bool) -> (hit: s.HitTestResult, button: Control) {
+	if x < 0 || y < 0 || x >= width || y >= height do return
+	if resize {
+		left, right := x < EDGE, x >= width - EDGE
+		if y < EDGE {
+			if left do return .RESIZE_TOPLEFT, .None
+			if right do return .RESIZE_TOPRIGHT, .None
+			return .RESIZE_TOP, .None
+		}
+		if y >= height - EDGE {
+			if left do return .RESIZE_BOTTOMLEFT, .None
+			if right do return .RESIZE_BOTTOMRIGHT, .None
+			return .RESIZE_BOTTOM, .None
+		}
+		if left do return .RESIZE_LEFT, .None
+		if right do return .RESIZE_RIGHT, .None
+	}
+	if y >= BAR do return
+	when ODIN_OS == .Darwin {
+		if x >= 8 && x < 80 do return .NORMAL, Control(3 - (x - 8) / 24)
+	} else {
+		if x >= width - 3 * BUTTON do return .NORMAL, Control(3 - (width - 1 - x) / BUTTON)
+	}
+	return .DRAGGABLE, .None
+}
+
+window_region :: proc "contextless" (win: ^s.Window, x, y: c.int) -> (hit: s.HitTestResult, button: Control) {
+	width, height: c.int
+	flags := s.GetWindowFlags(win)
+	if .FULLSCREEN in flags || !s.GetWindowSize(win, &width, &height) do return
+	return region(width, height, x, y, .MAXIMIZED not_in flags && .RESIZABLE in flags)
+}
+
+hit_test :: proc "c" (win: ^s.Window, point: ^s.Point, data: rawptr) -> s.HitTestResult {
+	hit, _ := window_region(win, point.x, point.y)
+	return hit
+}
+
+build :: proc(root: bf.Element, user: rawptr) {
+	w := cast(^Window)user
+	ui := root.ui
+	size := ui.viewport
+	body := w.style
+	bar := bf.div(root, {width = size.w, height = BAR, bg = bf.rgb(0x1c2331), direction = .Row, clip = true})
+	title := string(s.GetWindowTitle(w.handle))
+	when ODIN_OS == .Darwin {
+		controls(bar, w)
+	}
+	bf.label(bar, title, {grow = 1, shrink = 1, height = BAR, padding = bf.xy(14, 0), font_size = 14, fg = bf.rgb(0xe5eaf2), clip = true})
+	when ODIN_OS != .Darwin {
+		controls(bar, w)
+	}
+	size.h = max(0, size.h - BAR)
+	body.width, body.height, body.clip = size.w, size.h, true
+	w.view(bf.div(root, body), w.model)
+}
+
+controls :: proc(parent: bf.Element, w: ^Window) {
+	when ODIN_OS == .Darwin {
+		bf.div(parent, {width = 8})
+		for color, i in ([?]u32{0xff605c, 0xffbd44, 0x00ca4e}) {
+			slot := bf.div(parent, {width = 24, height = BAR, justify = .Center, align = .Center})
+			size := f32(14 if w.hover == Control(3 - i) else 12)
+			bf.div(slot, {width = size, height = size, radius = size / 2, bg = bf.rgb(color)})
+		}
+	} else {
+		bf.label(parent, "×", {
+			width = 3 * BUTTON, height = BAR, padding = {left = 2 * BUTTON},
+			font_size = 20, text_align = .Center, fg = bf.rgb(0xe5eaf2),
+			paint = paint_buttons, user = w,
+		})
+	}
+}
+
+paint_buttons :: proc(canvas: bf.Canvas, user: rawptr) {
+	w := cast(^Window)user
+	if w.hover != .None {
+		bg := bf.rgb(0xc43843 if w.hover == .Close else 0x394254)
+		if w.pressed == w.hover do bg.a = 0.7
+		bf.quad(canvas, {f32(int(w.hover) - 1) * BUTTON, 0, BUTTON, BAR}, bg)
+	}
+	ink := bf.rgb(0xe5eaf2)
+	bf.quad(canvas, {16, 18, 12, 1}, ink)
+	if .MAXIMIZED in s.GetWindowFlags(w.handle) {
+		bf.quad(canvas, {63, 12, 9, 9}, {}, 0, ink, 1)
+		bf.quad(canvas, {60, 15, 9, 9}, bf.rgb(0x1c2331), 0, ink, 1)
+	} else {
+		bf.quad(canvas, {61, 13, 10, 10}, {}, 0, ink, 1)
+	}
+}
+
+activate :: proc(w: ^Window, button: Control) {
+	switch button {
+	case .None:
+	case .Close: w.app.ui.close_requested = true
+	case .Minimize: _ = s.MinimizeWindow(w.handle)
+	case .Maximize:
+		if .MAXIMIZED in s.GetWindowFlags(w.handle) {
+			_ = s.RestoreWindow(w.handle)
+		} else {
+			_ = s.MaximizeWindow(w.handle)
+		}
+	}
+}
+
+reset_cursor :: proc(w: ^Window) {
+	if w.shape == .DEFAULT do return
+	_ = s.SetCursor(s.GetDefaultCursor())
+	w.shape = .DEFAULT
+}
+
+set_cursor :: proc(w: ^Window, hit: s.HitTestResult) {
+	shape: s.SystemCursor
+	switch hit {
+	case .NORMAL, .DRAGGABLE:
+	case .RESIZE_LEFT, .RESIZE_RIGHT: shape = .EW_RESIZE
+	case .RESIZE_TOP, .RESIZE_BOTTOM: shape = .NS_RESIZE
+	case .RESIZE_TOPLEFT, .RESIZE_BOTTOMRIGHT: shape = .NWSE_RESIZE
+	case .RESIZE_TOPRIGHT, .RESIZE_BOTTOMLEFT: shape = .NESW_RESIZE
+	}
+	if w.shape == shape do return
+	reset_cursor(w)
+	if shape == .DEFAULT do return
+	if w.cursors[shape] == nil do w.cursors[shape] = s.CreateSystemCursor(shape)
+	w.shape = shape
+	if w.cursors[shape] != nil do _ = s.SetCursor(w.cursors[shape])
+}

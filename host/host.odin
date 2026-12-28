@@ -19,6 +19,8 @@ Host :: struct {
 	destroy_surface: vk.ProcDestroySurfaceKHR,
 	destroy_instance: vk.ProcDestroyInstance,
 	glfw_owned: bool,
+	props2_enabled: bool,
+	present_wait: bool,
 }
 
 @(private)
@@ -56,14 +58,6 @@ open :: proc(h: ^Host, title: cstring, width, height: int, visible := true) -> v
 	if gipa == nil {
 		return .ERROR_INITIALIZATION_FAILED
 	}
-	vk.load_proc_addresses_global(gipa)
-	if vk.GetInstanceProcAddr == nil {
-		vk.GetInstanceProcAddr = auto_cast gipa
-	}
-	if vk.CreateInstance == nil || vk.EnumerateInstanceExtensionProperties == nil {
-		return .ERROR_INITIALIZATION_FAILED
-	}
-
 	glfw.DefaultWindowHints()
 	glfw.WindowHint(glfw.CLIENT_API, glfw.NO_API)
 	glfw.WindowHint(glfw.VISIBLE, b32(visible))
@@ -73,7 +67,38 @@ open :: proc(h: ^Host, title: cstring, width, height: int, visible := true) -> v
 		return .ERROR_INITIALIZATION_FAILED
 	}
 
-	create_instance(h, win_title) or_return
+	init_instance(h, win_title, gipa, glfw.GetRequiredInstanceExtensions()) or_return
+	res := open_surface_device(h)
+	ok = res == .SUCCESS
+	return res
+}
+
+// Open Vulkan on a window owned by another toolkit. Its loader and window
+// must outlive close_vulkan. The host owns the returned Vulkan surface.
+open_vulkan :: proc(
+	h: ^Host, title: cstring, loader: rawptr, extensions: []cstring,
+	window: rawptr, create_surface: proc(rawptr, vk.Instance, ^vk.SurfaceKHR) -> bool,
+) -> (res: vk.Result) {
+	if h == nil || h.glfw_owned || h.instance != nil || loader == nil || window == nil || create_surface == nil {
+		return .ERROR_INITIALIZATION_FAILED
+	}
+	defer if res != .SUCCESS do close_vulkan(h)
+	init_instance(h, title, loader, extensions) or_return
+	if !create_surface(window, h.instance, &h.surface) do return .ERROR_INITIALIZATION_FAILED
+	return open_device(h)
+}
+
+@(private)
+init_instance :: proc(h: ^Host, title: cstring, gipa: rawptr, extensions: []cstring) -> vk.Result {
+	vk.load_proc_addresses_global(gipa)
+	if vk.GetInstanceProcAddr == nil {
+		vk.GetInstanceProcAddr = auto_cast gipa
+	}
+	if vk.CreateInstance == nil || vk.EnumerateInstanceExtensionProperties == nil {
+		return .ERROR_INITIALIZATION_FAILED
+	}
+
+	create_instance(h, title, extensions) or_return
 	vk.load_proc_addresses_instance(h.instance)
 	h.resolve = vk.GetInstanceProcAddr
 	h.destroy_instance = vk.DestroyInstance
@@ -82,9 +107,7 @@ open :: proc(h: ^Host, title: cstring, width, height: int, visible := true) -> v
 		return .ERROR_INITIALIZATION_FAILED
 	}
 
-	res := open_surface_device(h)
-	ok = res == .SUCCESS
-	return res
+	return .SUCCESS
 }
 
 // Surface, adapter and device steps of open. A failure closes h, so the caller gets a zeroed Host back.
@@ -97,15 +120,16 @@ open_surface_device :: proc(h: ^Host) -> (res: vk.Result) {
 	return open_device(h)
 }
 
-// Adapter and device steps; needs h.instance and h.surface. A failure closes h.
+// Adapter and device steps; needs h.instance and h.surface. A failure closes Vulkan.
 @(private = "package")
 open_device :: proc(h: ^Host) -> (res: vk.Result) {
 	defer if res != .SUCCESS {
-		close(h)
+		close_vulkan(h)
 	}
 	needs_portability_subset: bool
-	h.physical, h.family, needs_portability_subset = pick_physical_device(h.instance, h.surface) or_return
-	return create_device(h, needs_portability_subset)
+	present_wait: bool
+	h.physical, h.family, needs_portability_subset, present_wait = pick_physical_device(h.instance, h.surface, h.props2_enabled) or_return
+	return create_device(h, needs_portability_subset, present_wait)
 }
 
 // The host retains the window, surface and all Vulkan handles.
@@ -114,6 +138,7 @@ present_handles :: proc(h: ^Host) -> present.Handles {
 	return {
 		instance = h.instance, physical = h.physical, device = h.device, resolve = h.resolve,
 		queue = h.queue, family = h.family, surface = h.surface, api = &h.vtable,
+		present_wait = h.present_wait && h.vtable.WaitForPresentKHR != nil,
 	}
 }
 
@@ -122,6 +147,19 @@ close :: proc(h: ^Host) {
 	if h == nil {
 		return
 	}
+	close_vulkan(h)
+	if h.window != nil {
+		glfw.DestroyWindow(h.window)
+	}
+	if h.glfw_owned {
+		release_glfw()
+	}
+	h^ = {}
+}
+
+// Release the Vulkan objects and leave any toolkit window to its owner.
+close_vulkan :: proc(h: ^Host) {
+	if h == nil do return
 	if h.device != nil {
 		if h.vtable.DeviceWaitIdle != nil {
 			h.vtable.DeviceWaitIdle(h.device)
@@ -138,13 +176,7 @@ close :: proc(h: ^Host) {
 	if h.instance != nil && h.destroy_instance != nil {
 		h.destroy_instance(h.instance, nil)
 	}
-	if h.window != nil {
-		glfw.DestroyWindow(h.window)
-	}
-	if h.glfw_owned {
-		release_glfw()
-	}
-	h^ = {}
+	h^ = Host{window = h.window, glfw_owned = h.glfw_owned}
 }
 
 // GLFW has no initialized query. Any call that needs it reports NOT_INITIALIZED.
@@ -188,8 +220,7 @@ release_glfw :: proc() {
 }
 
 @(private = "file")
-create_instance :: proc(h: ^Host, app_name: cstring) -> vk.Result {
-	req_exts := glfw.GetRequiredInstanceExtensions()
+create_instance :: proc(h: ^Host, app_name: cstring, req_exts: []cstring) -> vk.Result {
 	if len(req_exts) == 0 {
 		return .ERROR_EXTENSION_NOT_PRESENT
 	}
@@ -207,6 +238,7 @@ create_instance :: proc(h: ^Host, app_name: cstring) -> vk.Result {
 
 	exts, flags := collect_instance_extensions(req_exts, avail[:avail_count]) or_return
 	defer delete(exts)
+	h.props2_enabled = contains_cstring(exts[:], vk.KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)
 
 	app_info := vk.ApplicationInfo {
 		sType              = .APPLICATION_INFO,
@@ -230,21 +262,23 @@ create_instance :: proc(h: ^Host, app_name: cstring) -> vk.Result {
 pick_physical_device :: proc(
 	instance: vk.Instance,
 	surface: vk.SurfaceKHR,
+	props2_enabled: bool,
 ) -> (
 	physical: vk.PhysicalDevice,
 	family: u32,
 	needs_portability_subset: bool,
+	present_wait: bool,
 	res: vk.Result,
 ) {
 	count: u32
 	vk.EnumeratePhysicalDevices(instance, &count, nil) or_return
 	if count == 0 {
-		return nil, 0, false, .ERROR_INCOMPATIBLE_DRIVER
+		return nil, 0, false, false, .ERROR_INCOMPATIBLE_DRIVER
 	}
 
 	devices, dev_err := make([]vk.PhysicalDevice, count)
 	if dev_err != nil {
-		return nil, 0, false, .ERROR_OUT_OF_HOST_MEMORY
+		return nil, 0, false, false, .ERROR_OUT_OF_HOST_MEMORY
 	}
 	defer delete(devices)
 
@@ -266,12 +300,25 @@ pick_physical_device :: proc(
 			physical = dev
 			family = cand.family
 			needs_portability_subset = cand.has_portability_subset
+			present_wait = cand.has_present_wait_exts
 		}
 	}
 	if best_rank == 0 {
-		return nil, 0, false, first_err if first_err != .SUCCESS else .ERROR_INCOMPATIBLE_DRIVER
+		return nil, 0, false, false, first_err if first_err != .SUCCESS else .ERROR_INCOMPATIBLE_DRIVER
 	}
-	return physical, family, needs_portability_subset, .SUCCESS
+	present_wait = props2_enabled && present_wait && supports_present_id_wait(physical)
+	return physical, family, needs_portability_subset, present_wait, .SUCCESS
+}
+
+// Both present features must report true. Needs vkGetPhysicalDeviceFeatures2KHR and an instance with properties2 enabled.
+@(private = "package")
+supports_present_id_wait :: proc(dev: vk.PhysicalDevice) -> bool {
+	if vk.GetPhysicalDeviceFeatures2KHR == nil do return false
+	present_id := vk.PhysicalDevicePresentIdFeaturesKHR{sType = .PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR}
+	present_wait := vk.PhysicalDevicePresentWaitFeaturesKHR{sType = .PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR, pNext = &present_id}
+	features := vk.PhysicalDeviceFeatures2{sType = .PHYSICAL_DEVICE_FEATURES_2, pNext = &present_wait}
+	vk.GetPhysicalDeviceFeatures2KHR(dev, &features)
+	return bool(present_id.presentId) && bool(present_wait.presentWait)
 }
 
 @(private = "file")
@@ -303,6 +350,8 @@ evaluate_physical_device :: proc(
 		}
 		cand.has_swapchain = has_extension(exts[:ext_count], vk.KHR_SWAPCHAIN_EXTENSION_NAME)
 		cand.has_portability_subset = has_extension(exts[:ext_count], vk.KHR_PORTABILITY_SUBSET_EXTENSION_NAME)
+		cand.has_present_wait_exts = has_extension(exts[:ext_count], vk.KHR_PRESENT_ID_EXTENSION_NAME) &&
+		                             has_extension(exts[:ext_count], vk.KHR_PRESENT_WAIT_EXTENSION_NAME)
 	}
 	if !cand.has_swapchain {
 		return cand, .SUCCESS
@@ -339,7 +388,17 @@ evaluate_physical_device :: proc(
 }
 
 @(private = "package")
-create_device :: proc(h: ^Host, needs_portability_subset: bool) -> vk.Result {
+create_device :: proc(h: ^Host, needs_portability_subset, present_wait: bool) -> vk.Result {
+	res := create_vk_device(h, needs_portability_subset, present_wait)
+	// Drop the optional present pair only when the driver rejects it; other errors propagate.
+	if present_wait && (res == .ERROR_EXTENSION_NOT_PRESENT || res == .ERROR_FEATURE_NOT_PRESENT) {
+		res = create_vk_device(h, needs_portability_subset, false)
+	}
+	return res
+}
+
+@(private = "file")
+create_vk_device :: proc(h: ^Host, needs_portability_subset, present_wait: bool) -> vk.Result {
 	priority: f32 = 1.0
 	queue_info := vk.DeviceQueueCreateInfo {
 		sType            = .DEVICE_QUEUE_CREATE_INFO,
@@ -347,7 +406,14 @@ create_device :: proc(h: ^Host, needs_portability_subset: bool) -> vk.Result {
 		queueCount       = 1,
 		pQueuePriorities = &priority,
 	}
-	dev_exts, dev_ext_count := build_device_extensions(needs_portability_subset)
+	dev_exts, dev_ext_count := build_device_extensions(needs_portability_subset, present_wait)
+	present_id := vk.PhysicalDevicePresentIdFeaturesKHR{sType = .PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR, presentId = true}
+	present_wait_features := vk.PhysicalDevicePresentWaitFeaturesKHR {
+		sType       = .PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR,
+		pNext       = &present_id,
+		presentWait = true,
+	}
+	features2 := vk.PhysicalDeviceFeatures2{sType = .PHYSICAL_DEVICE_FEATURES_2, pNext = &present_wait_features}
 	dev_info := vk.DeviceCreateInfo {
 		sType                   = .DEVICE_CREATE_INFO,
 		queueCreateInfoCount    = 1,
@@ -355,7 +421,10 @@ create_device :: proc(h: ^Host, needs_portability_subset: bool) -> vk.Result {
 		enabledExtensionCount   = dev_ext_count,
 		ppEnabledExtensionNames = &dev_exts[0],
 	}
-	vk.CreateDevice(h.physical, &dev_info, nil, &h.device) or_return
+	if present_wait do dev_info.pNext = &features2
+	device: vk.Device
+	vk.CreateDevice(h.physical, &dev_info, nil, &device) or_return
+	h.device = device
 	// Load per-device vtable without overwriting global vk.* device procedure pointers.
 	vk.load_proc_addresses_device_vtable(h.device, &h.vtable)
 	if h.vtable.GetDeviceQueue == nil || h.vtable.DestroyDevice == nil {
@@ -365,6 +434,7 @@ create_device :: proc(h: ^Host, needs_portability_subset: bool) -> vk.Result {
 	if h.queue == nil {
 		return .ERROR_INITIALIZATION_FAILED
 	}
+	h.present_wait = present_wait
 	return .SUCCESS
 }
 
@@ -374,6 +444,7 @@ Device_Candidate :: struct {
 	family:                   u32,
 	has_swapchain:            bool,
 	has_portability_subset:   bool,
+	has_present_wait_exts:    bool,
 	has_graphics_and_present: bool,
 }
 
@@ -462,12 +533,17 @@ candidate_rank :: proc(cand: Device_Candidate) -> int {
 }
 
 @(private = "package")
-build_device_extensions :: proc(needs_portability_subset: bool) -> (exts: [2]cstring, count: u32) {
+build_device_extensions :: proc(needs_portability_subset, present_wait: bool) -> (exts: [4]cstring, count: u32) {
 	exts[0] = vk.KHR_SWAPCHAIN_EXTENSION_NAME
 	count = 1
 	if needs_portability_subset {
-		exts[1] = vk.KHR_PORTABILITY_SUBSET_EXTENSION_NAME
-		count = 2
+		exts[count] = vk.KHR_PORTABILITY_SUBSET_EXTENSION_NAME
+		count += 1
+	}
+	if present_wait {
+		exts[count] = vk.KHR_PRESENT_ID_EXTENSION_NAME
+		exts[count + 1] = vk.KHR_PRESENT_WAIT_EXTENSION_NAME
+		count += 2
 	}
 	return
 }

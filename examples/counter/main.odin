@@ -10,9 +10,12 @@ increment :: proc(user: rawptr, id: u64) {
 	count^ += 1
 }
 
+count_label :: proc(parent: ui.Element, count: ^int) {
+	ui.label(parent, fmt.tprintf("Count   %d", count^), {font_size = 30})
+}
+
 view :: proc(root: ui.Element, model: rawptr) {
-	count := cast(^int)model
-	ui.label(root, fmt.tprintf("Count   %d", count^), {font_size = 30})
+	ui.component(root, 2, count_label, cast(^int)model, ui.hash_bits)
 	ui.button(root, 1, "Increment", {
 		bg = ui.rgb(0x4761dd), hover = ui.rgb(0x5874ef), radius = 8,
 		on_click = increment, user = model,

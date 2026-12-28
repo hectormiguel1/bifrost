@@ -19,7 +19,7 @@ for target in "${targets[@]}"; do
         args+=(-define:GLFW_SHARED=true)
         "$odin" test examples/d3d9 "${args[@]}" "${tests[@]}" -all-packages -out:"$out/d3d9.$ext"
     fi
-    for name in counter studio viewport; do
+    for name in counter studio viewport decorations; do
         "$odin" build "examples/$name" "${args[@]}" -out:"$out/$name.$ext"
     done
     "$odin" test tests "${args[@]}" "${tests[@]}" -all-packages -define:BIFROST_GPU=true \

@@ -28,7 +28,7 @@ For rendering problems, include your GPU, driver, window system, display scale a
 
 ## Check Bifröst
 
-Follow the [setup instructions](README.md#quick-start) for Odin, GLFW and Vulkan. From the repository root, run a focused test and the display-independent suite.
+Follow the [setup instructions](README.md#quick-start) for Odin, GLFW and Vulkan. Install SDL3 development files for the aggregate tests, which cover both window hosts. From the repository root, run a focused test and the display-independent suite.
 
 ```sh
 odin test layout -vet -strict-style

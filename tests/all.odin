@@ -13,3 +13,4 @@ package suite
 @(require) import "../integration"
 @(require) import "../dxvk"
 @(require) import "../desktop"
+@(require) import "../desktop/sdl"

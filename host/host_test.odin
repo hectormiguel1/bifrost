@@ -140,11 +140,11 @@ candidate_ranking_and_device_extensions :: proc(t: ^testing.T) {
 	testing.expect_value(t, candidate_rank({kind = .INTEGRATED_GPU, has_swapchain = true, has_graphics_and_present = true}), 4)
 	testing.expect_value(t, candidate_rank({kind = .DISCRETE_GPU, has_swapchain = true, has_graphics_and_present = true}), 5)
 
-	exts_std, count_std := build_device_extensions(false)
+	exts_std, count_std := build_device_extensions(false, false)
 	testing.expect_value(t, count_std, u32(1))
 	testing.expect_value(t, exts_std[0], vk.KHR_SWAPCHAIN_EXTENSION_NAME)
 
-	exts_mvk, count_mvk := build_device_extensions(true)
+	exts_mvk, count_mvk := build_device_extensions(true, false)
 	testing.expect_value(t, count_mvk, u32(2))
 	testing.expect_value(t, exts_mvk[0], vk.KHR_SWAPCHAIN_EXTENSION_NAME)
 	testing.expect_value(t, exts_mvk[1], vk.KHR_PORTABILITY_SUBSET_EXTENSION_NAME)
@@ -169,9 +169,18 @@ mock_enum_err: vk.Result
 @(private = "file")
 mock_create_dev_res: vk.Result
 @(private = "file")
-mock_last_dev_exts: [2]cstring
+mock_last_dev_exts: [4]cstring
 @(private = "file")
 mock_last_dev_ext_count: u32
+@(private = "file")
+mock_last_dev_chained: bool
+// When set, CreateDevice fails only for a chained pNext, so the retry without the present pair can succeed.
+@(private = "file")
+mock_reject_chained: bool
+@(private = "file")
+mock_feat_id: bool
+@(private = "file")
+mock_feat_wait: bool
 @(private = "file")
 mock_queue_handle: vk.Queue
 @(private = "file")
@@ -297,10 +306,11 @@ mock_create_device :: proc "system" (
 ) -> vk.Result {
 	mock_last_dev_exts = {}
 	mock_last_dev_ext_count = info.enabledExtensionCount
+	mock_last_dev_chained = info.pNext != nil
 	for i in 0 ..< min(info.enabledExtensionCount, u32(len(mock_last_dev_exts))) {
 		mock_last_dev_exts[i] = info.ppEnabledExtensionNames[i]
 	}
-	if mock_create_dev_res != .SUCCESS {
+	if mock_create_dev_res != .SUCCESS && (!mock_reject_chained || mock_last_dev_chained) {
 		return mock_create_dev_res
 	}
 	out^ = vk.Device(rawptr(uintptr(0x100)))
@@ -310,6 +320,20 @@ mock_create_device :: proc "system" (
 @(private = "file")
 mock_get_device_queue :: proc "system" (device: vk.Device, family, index: u32, out: ^vk.Queue) {
 	out^ = mock_queue_handle
+}
+
+// Writes the present feature bits the test sets, walking the chain the host builds: features2 -> wait -> id.
+@(private = "file")
+mock_features2 :: proc "system" (dev: vk.PhysicalDevice, features: [^]vk.PhysicalDeviceFeatures2) {
+	wait := (^vk.PhysicalDevicePresentWaitFeaturesKHR)(features[0].pNext)
+	wait.presentWait = b32(mock_feat_wait)
+	id := (^vk.PhysicalDevicePresentIdFeaturesKHR)(wait.pNext)
+	id.presentId = b32(mock_feat_id)
+}
+
+@(private = "file")
+fake_wait_for_present :: proc "system" (device: vk.Device, swapchain: vk.SwapchainKHR, present_id: u64, timeout: u64) -> vk.Result {
+	return .SUCCESS
 }
 
 @(private = "file")
@@ -383,8 +407,8 @@ mock_bare_loader :: proc "system" (instance: vk.Instance, name: cstring) -> vk.P
 	return nil
 }
 
-@(test)
-physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
+@(private)
+with_mock_device :: proc(t: ^testing.T, check: proc(^testing.T)) {
 	sync.mutex_guard(&vk_test_mu)
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
@@ -396,6 +420,7 @@ physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
 	saved_dev_exts := vk.EnumerateDeviceExtensionProperties
 	saved_qf := vk.GetPhysicalDeviceQueueFamilyProperties
 	saved_surf := vk.GetPhysicalDeviceSurfaceSupportKHR
+	saved_features2 := vk.GetPhysicalDeviceFeatures2KHR
 	saved_create_dev := vk.CreateDevice
 	saved_gdpa := vk.GetDeviceProcAddr
 	saved_global_destroy_dev := vk.DestroyDevice
@@ -405,20 +430,37 @@ physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
 		vk.EnumerateDeviceExtensionProperties = saved_dev_exts
 		vk.GetPhysicalDeviceQueueFamilyProperties = saved_qf
 		vk.GetPhysicalDeviceSurfaceSupportKHR = saved_surf
+		vk.GetPhysicalDeviceFeatures2KHR = saved_features2
 		vk.CreateDevice = saved_create_dev
 		vk.GetDeviceProcAddr = saved_gdpa
 		vk.DestroyDevice = saved_global_destroy_dev
 		mock_devices = nil
 		mock_enum_err = .SUCCESS
+		mock_create_dev_res = .SUCCESS
+		mock_reject_chained = false
+		mock_return_vtable_procs = false
 	}
-
 	vk.EnumeratePhysicalDevices = mock_enum_phys
 	vk.GetPhysicalDeviceProperties = mock_get_phys_props
 	vk.EnumerateDeviceExtensionProperties = mock_enum_dev_exts
 	vk.GetPhysicalDeviceQueueFamilyProperties = mock_get_qf_props
 	vk.GetPhysicalDeviceSurfaceSupportKHR = mock_surface_support
+	vk.GetPhysicalDeviceFeatures2KHR = mock_features2
 	vk.CreateDevice = mock_create_device
 	vk.GetDeviceProcAddr = mock_get_device_proc_addr
+	vk.DestroyDevice = fake_destroy_device
+
+	check(t)
+	expect_no_leaks(t, &tracker)
+}
+
+@(test)
+physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
+	with_mock_device(t, check_device_creation)
+}
+
+@(private)
+check_device_creation :: proc(t: ^testing.T) {
 	sentinel_destroy := vk.ProcDestroyDevice(rawptr(uintptr(0xCAFE)))
 	vk.DestroyDevice = sentinel_destroy
 
@@ -428,12 +470,12 @@ physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
 	// Zero devices -> ERROR_INCOMPATIBLE_DRIVER.
 	mock_devices = nil
 	mock_enum_err = .SUCCESS
-	_, _, _, res := pick_physical_device(inst, surf)
+	_, _, _, _, res := pick_physical_device(inst, surf, false)
 	testing.expect_value(t, res, vk.Result.ERROR_INCOMPATIBLE_DRIVER)
 
 	// Enumerate error propagates.
 	mock_enum_err = .ERROR_OUT_OF_HOST_MEMORY
-	_, _, _, res = pick_physical_device(inst, surf)
+	_, _, _, _, res = pick_physical_device(inst, surf, false)
 	testing.expect_value(t, res, vk.Result.ERROR_OUT_OF_HOST_MEMORY)
 	mock_enum_err = .SUCCESS
 
@@ -457,7 +499,7 @@ physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
 		{handle = vk.PhysicalDevice(rawptr(uintptr(13))), kind = .DISCRETE_GPU, exts = exts_mvk, families = fams_mixed, present = present_idx3},
 	}
 	mock_devices = devs
-	phys, fam, needs_port, pick_res := pick_physical_device(inst, surf)
+	phys, fam, needs_port, _, pick_res := pick_physical_device(inst, surf, false)
 	testing.expect_value(t, pick_res, vk.Result.SUCCESS)
 	testing.expect_value(t, phys, devs[3].handle)
 	testing.expect_value(t, fam, u32(3))
@@ -465,7 +507,7 @@ physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
 
 	// Ineligible-only devices -> ERROR_INCOMPATIBLE_DRIVER.
 	mock_devices = devs[:2]
-	_, _, _, res = pick_physical_device(inst, surf)
+	_, _, _, _, res = pick_physical_device(inst, surf, false)
 	testing.expect_value(t, res, vk.Result.ERROR_INCOMPATIBLE_DRIVER)
 
 	// A failing adapter is skipped wherever it is listed; without a usable one its error is returned.
@@ -475,7 +517,7 @@ physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
 		bad_support := Mock_Phys{handle = vk.PhysicalDevice(rawptr(uintptr(21))), kind = .DISCRETE_GPU, exts = exts_swap, families = fams_mixed, present = present_idx3, support_err = .ERROR_OUT_OF_DEVICE_MEMORY}
 		for list in ([][]Mock_Phys{{good, bad_exts}, {bad_exts, good}, {good, bad_support}, {bad_support, good}}) {
 			mock_devices = list
-			got, got_fam, _, got_res := pick_physical_device(inst, surf)
+			got, got_fam, _, _, got_res := pick_physical_device(inst, surf, false)
 			testing.expect_value(t, got_res, vk.Result.SUCCESS)
 			testing.expect_value(t, got, good.handle)
 			testing.expect_value(t, got_fam, u32(3))
@@ -483,13 +525,13 @@ physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
 
 		// Bad-only lists return the first error.
 		mock_devices = []Mock_Phys{bad_exts, bad_support}
-		got, _, _, got_res := pick_physical_device(inst, surf)
+		got, _, _, _, got_res := pick_physical_device(inst, surf, false)
 		testing.expect_value(t, got_res, vk.Result.ERROR_INITIALIZATION_FAILED)
 		testing.expect_value(t, got, vk.PhysicalDevice(nil))
 
 		// First error wins; an ineligible device does not hide it.
 		mock_devices = []Mock_Phys{devs[0], bad_support, bad_exts}
-		got, _, _, got_res = pick_physical_device(inst, surf)
+		got, _, _, _, got_res = pick_physical_device(inst, surf, false)
 		testing.expect_value(t, got_res, vk.Result.ERROR_OUT_OF_DEVICE_MEMORY)
 		testing.expect_value(t, got, vk.PhysicalDevice(nil))
 	}
@@ -500,7 +542,7 @@ physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
 		other := Mock_Phys{handle = vk.PhysicalDevice(rawptr(uintptr(14))), kind = .DISCRETE_GPU, exts = exts_swap, families = fams_mixed, present = present_idx3}
 		for list in ([][]Mock_Phys{{discrete, devs[2]}, {discrete, other}}) {
 			mock_devices = list
-			got, _, got_port, got_res := pick_physical_device(inst, surf)
+			got, _, got_port, _, got_res := pick_physical_device(inst, surf, false)
 			testing.expect_value(t, got_res, vk.Result.SUCCESS)
 			testing.expect_value(t, got, discrete.handle)
 			testing.expect(t, got_port)
@@ -512,7 +554,7 @@ physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
 	mock_create_dev_res = .SUCCESS
 	mock_return_vtable_procs = true
 	mock_queue_handle = vk.Queue(rawptr(uintptr(0x200)))
-	dev_res := create_device(&h, true)
+	dev_res := create_device(&h, true, false)
 	testing.expect_value(t, dev_res, vk.Result.SUCCESS)
 	testing.expect_value(t, mock_last_dev_ext_count, u32(2))
 	testing.expect_value(t, mock_last_dev_exts[0], vk.KHR_SWAPCHAIN_EXTENSION_NAME)
@@ -523,16 +565,16 @@ physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
 
 	// create_device failure paths: CreateDevice error, missing vtable procs, nil queue.
 	mock_create_dev_res = .ERROR_FEATURE_NOT_PRESENT
-	testing.expect_value(t, create_device(&h, false), vk.Result.ERROR_FEATURE_NOT_PRESENT)
+	testing.expect_value(t, create_device(&h, false, false), vk.Result.ERROR_FEATURE_NOT_PRESENT)
 	testing.expect_value(t, mock_last_dev_ext_count, u32(1))
 
 	mock_create_dev_res = .SUCCESS
 	mock_return_vtable_procs = false
-	testing.expect_value(t, create_device(&h, false), vk.Result.ERROR_INITIALIZATION_FAILED)
+	testing.expect_value(t, create_device(&h, false, false), vk.Result.ERROR_INITIALIZATION_FAILED)
 
 	mock_return_vtable_procs = true
 	mock_queue_handle = nil
-	testing.expect_value(t, create_device(&h, false), vk.Result.ERROR_INITIALIZATION_FAILED)
+	testing.expect_value(t, create_device(&h, false, false), vk.Result.ERROR_INITIALIZATION_FAILED)
 
 	// open_device rollback: each failing step closes what it created, in close order, and leaves h zeroed.
 	base := Host{instance = inst, surface = surf, destroy_surface = fake_destroy_surface, destroy_instance = fake_destroy_instance}
@@ -564,8 +606,110 @@ physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
 	testing.expect_value(t, close_log, [4]int{1, 2, 3, 4})
 	testing.expect(t, h_queue == Host{})
 	mock_devices = nil
+}
 
-	expect_no_leaks(t, &tracker)
+@(test)
+present_id_wait_negotiation :: proc(t: ^testing.T) {
+	with_mock_device(t, check_present_wait)
+}
+
+@(private)
+check_present_wait :: proc(t: ^testing.T) {
+	// Both names must fit alongside swapchain and the optional portability subset.
+	both, both_count := build_device_extensions(false, true)
+	testing.expect_value(t, both_count, u32(3))
+	testing.expect_value(t, both[1], vk.KHR_PRESENT_ID_EXTENSION_NAME)
+	testing.expect_value(t, both[2], vk.KHR_PRESENT_WAIT_EXTENSION_NAME)
+	_, port_count := build_device_extensions(true, true)
+	testing.expect_value(t, port_count, u32(4))
+
+	// The feature query needs both bits true and a loaded entry point.
+	dev := vk.PhysicalDevice(rawptr(uintptr(30)))
+	mock_feat_id, mock_feat_wait = true, true
+	testing.expect(t, supports_present_id_wait(dev))
+	mock_feat_wait = false
+	testing.expect(t, !supports_present_id_wait(dev))
+	mock_feat_wait, mock_feat_id = true, false
+	testing.expect(t, !supports_present_id_wait(dev))
+	vk.GetPhysicalDeviceFeatures2KHR = nil
+	mock_feat_id = true
+	testing.expect(t, !supports_present_id_wait(dev))
+	vk.GetPhysicalDeviceFeatures2KHR = mock_features2
+
+	// Selection: the pair must be advertised, the instance must have properties2, and the features must be true.
+	inst := vk.Instance(rawptr(uintptr(1)))
+	surf := vk.SurfaceKHR(2)
+	exts_pair := []vk.ExtensionProperties {
+		make_ext("VK_KHR_swapchain"),
+		make_ext(string(vk.KHR_PRESENT_ID_EXTENSION_NAME)),
+		make_ext(string(vk.KHR_PRESENT_WAIT_EXTENSION_NAME)),
+	}
+	exts_half := []vk.ExtensionProperties{make_ext("VK_KHR_swapchain"), make_ext(string(vk.KHR_PRESENT_WAIT_EXTENSION_NAME))}
+	fams := []vk.QueueFamilyProperties{{queueFlags = {.GRAPHICS}, queueCount = 1}}
+	present := []b32{true}
+	mock_devices = []Mock_Phys{{handle = dev, kind = .DISCRETE_GPU, exts = exts_pair, families = fams, present = present}}
+	mock_feat_id, mock_feat_wait = true, true
+	phys, _, _, pw, pick_res := pick_physical_device(inst, surf, true)
+	testing.expect_value(t, pick_res, vk.Result.SUCCESS)
+	testing.expect_value(t, phys, dev)
+	testing.expect(t, pw)
+
+	_, _, _, pw, _ = pick_physical_device(inst, surf, false)
+	testing.expect(t, !pw) // instance without properties2
+	mock_feat_wait = false
+	_, _, _, pw, _ = pick_physical_device(inst, surf, true)
+	testing.expect(t, !pw) // feature bit off
+	mock_feat_wait = true
+
+	mock_devices = []Mock_Phys{{handle = dev, kind = .DISCRETE_GPU, exts = exts_half, families = fams, present = present}}
+	_, _, _, pw, _ = pick_physical_device(inst, surf, true)
+	testing.expect(t, !pw) // missing VK_KHR_present_id
+	mock_devices = nil
+
+	// create_device chains the pair only when requested; the rejection retry drops it and clears the flag.
+	mock_create_dev_res = .SUCCESS
+	mock_reject_chained = false
+	mock_return_vtable_procs = true
+	mock_queue_handle = vk.Queue(rawptr(uintptr(0x200)))
+	h := Host{physical = dev}
+	testing.expect_value(t, create_device(&h, false, true), vk.Result.SUCCESS)
+	testing.expect(t, h.present_wait)
+	testing.expect(t, mock_last_dev_chained)
+	testing.expect_value(t, mock_last_dev_ext_count, u32(3))
+	testing.expect_value(t, mock_last_dev_exts[1], vk.KHR_PRESENT_ID_EXTENSION_NAME)
+
+	mock_reject_chained = true
+	mock_create_dev_res = .ERROR_FEATURE_NOT_PRESENT
+	h = Host{physical = dev}
+	testing.expect_value(t, create_device(&h, false, true), vk.Result.SUCCESS)
+	testing.expect(t, !h.present_wait)
+	testing.expect(t, !mock_last_dev_chained)
+	testing.expect_value(t, mock_last_dev_ext_count, u32(1))
+
+	// Other errors propagate without a retry.
+	mock_create_dev_res = .ERROR_OUT_OF_DEVICE_MEMORY
+	h = Host{physical = dev}
+	testing.expect_value(t, create_device(&h, false, true), vk.Result.ERROR_OUT_OF_DEVICE_MEMORY)
+	testing.expect(t, mock_last_dev_chained)
+	testing.expect(t, !h.present_wait)
+
+	// Without the pair requested, no chain is built.
+	mock_create_dev_res = .SUCCESS
+	mock_reject_chained = false
+	h = Host{physical = dev}
+	testing.expect_value(t, create_device(&h, false, false), vk.Result.SUCCESS)
+	testing.expect(t, !mock_last_dev_chained)
+	testing.expect(t, !h.present_wait)
+
+	// present_handles forwards the flag only when the wait entry point also loaded.
+	h.device = vk.Device(rawptr(uintptr(0x100)))
+	h.present_wait = true
+	h.vtable.WaitForPresentKHR = nil
+	testing.expect(t, !present_handles(&h).present_wait)
+	h.vtable.WaitForPresentKHR = fake_wait_for_present
+	testing.expect(t, present_handles(&h).present_wait)
+	h.present_wait = false
+	testing.expect(t, !present_handles(&h).present_wait)
 }
 
 @(test)

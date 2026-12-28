@@ -15,8 +15,10 @@ Fake_Fence :: enum {
 
 Fake :: struct {
 	step, fail_at, live, queue_waits, lock_depth, want_depth: int,
+	present_waits, acquire_calls: int,
 	queue_error, destroyed_pending, sync_error, acquire_called: bool,
-	acquire, present: vk.Result,
+	present_id_enabled: bool,
+	acquire, present, pacing: vk.Result,
 	acquire_index: u32,
 	acquire_timeout: u64,
 	wait_sem: vk.Semaphore,
@@ -29,6 +31,7 @@ Fake :: struct {
 	image_of: [FAKE_HANDLES]vk.Image, // by view or framebuffer handle
 	drawn: vk.Image,
 	presented: u32,
+	present_id, waited_present_id, present_timeout: u64,
 	supported: b32,
 	caps: vk.SurfaceCapabilitiesKHR,
 	// Counts given by the size query and by the data query.
@@ -192,6 +195,7 @@ fake_device :: proc() -> vk.Device_VTable {
 			return fake_step()
 		},
 		AcquireNextImageKHR = proc "system" (_: vk.Device, _: vk.SwapchainKHR, timeout: u64, sem: vk.Semaphore, fence: vk.Fence, out: ^u32) -> vk.Result {
+			fake.acquire_calls += 1
 			fake.acquire_timeout = timeout
 			out^ = fake.acquire_index
 			fake.acquire_called = true
@@ -227,6 +231,8 @@ fake_device :: proc() -> vk.Device_VTable {
 			fake.queue_error = fake.queue_error || fake.lock_depth != fake.want_depth
 			fake.wait_sem = info.pWaitSemaphores[0]
 			fake.presented = info.pImageIndices[0] if info.pImageIndices != nil else max(u32)
+			fake.present_id_enabled = info.pNext != nil
+			if info.pNext != nil do fake.present_id = (cast(^vk.PresentIdKHR)info.pNext).pPresentIds[0]
 			if result := fake_step(); result != .SUCCESS do return result
 			return fake.present
 		},
@@ -235,7 +241,124 @@ fake_device :: proc() -> vk.Device_VTable {
 			fake.queue_waits += 1
 			return .SUCCESS
 		},
+		WaitForPresentKHR = proc "system" (_: vk.Device, _: vk.SwapchainKHR, id: u64, timeout: u64) -> vk.Result {
+			fake.present_waits += 1
+			fake.waited_present_id = id
+			fake.present_timeout = timeout
+			fake.queue_error = fake.queue_error || fake.lock_depth != 0
+			return fake.pacing
+		},
 	}
+}
+
+@(test)
+present_wait_ids :: proc(t: ^testing.T) {
+	api := fake_device()
+	h := fake_handles(&api)
+	h.present_wait = true
+	tracker: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&tracker, context.allocator)
+	defer mem.tracking_allocator_destroy(&tracker)
+
+	fake = fake_new()
+	p: Presenter
+	result := init_tracked(&p, h, &tracker)
+	defer destroy(&p)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	if result != .SUCCESS do return
+
+	for id in 1 ..= 4 {
+		fake.present = .SUBOPTIMAL_KHR if id == 2 else .SUCCESS
+		_, result = begin(&p)
+		testing.expect_value(t, result, vk.Result.SUCCESS)
+		if result != .SUCCESS do return
+		testing.expect_value(t, fake.present_waits, max(0, id - 2))
+		if id >= 3 {
+			testing.expect_value(t, fake.waited_present_id, u64(id - 2))
+			testing.expect(t, fake.present_timeout > 0 && fake.present_timeout < max(u64))
+			testing.expect_value(t, fake.lock_depth, 0)
+		}
+		result = end(&p)
+		want := vk.Result.SUBOPTIMAL_KHR if id == 2 else vk.Result.SUCCESS
+		testing.expect_value(t, result, want)
+		testing.expect_value(t, p.present_id, u64(id))
+		testing.expect(t, fake.present_id_enabled)
+		testing.expect_value(t, fake.present_id, u64(id))
+	}
+	// A pacing timeout still permits acquisition and submission.
+	fake.pacing = .TIMEOUT
+	_, result = begin(&p)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	testing.expect_value(t, end(&p), vk.Result.SUCCESS)
+	testing.expect_value(t, fake.acquire_calls, 5)
+	testing.expect_value(t, p.present_id, u64(5))
+	// An error from the pacing wait propagates before swapchain acquisition.
+	fake.pacing = .ERROR_OUT_OF_DATE_KHR
+	_, result = begin(&p)
+	testing.expect_value(t, result, vk.Result.ERROR_OUT_OF_DATE_KHR)
+	testing.expect_value(t, fake.acquire_calls, 5)
+	testing.expect(t, !fake.queue_error)
+}
+
+@(test)
+present_wait_opt_in_and_reset :: proc(t: ^testing.T) {
+	api := fake_device()
+	h := fake_handles(&api)
+	tracker: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&tracker, context.allocator)
+	defer mem.tracking_allocator_destroy(&tracker)
+
+	fake = fake_new()
+	p: Presenter
+	result := init_tracked(&p, h, &tracker)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	if result != .SUCCESS do return
+	_, result = begin(&p)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	result = end(&p)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	testing.expect(t, !fake.present_id_enabled)
+	testing.expect_value(t, p.present_id, u64(0))
+	destroy(&p)
+
+	// Missing wait dispatch disables both IDs and waits even when requested.
+	h.present_wait = true
+	api.WaitForPresentKHR = nil
+	fake = fake_new()
+	result = init_tracked(&p, h, &tracker)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	if result != .SUCCESS do return
+	testing.expect(t, !p.h.present_wait)
+	_, result = begin(&p)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	result = end(&p)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	testing.expect(t, !fake.present_id_enabled)
+	testing.expect_value(t, fake.present_waits, 0)
+	destroy(&p)
+
+	// Failed queue present does not commit its ID; fresh presenter starts at zero.
+	api = fake_device()
+	h.api = &api
+	fake = fake_new()
+	fake.present = .ERROR_DEVICE_LOST
+	result = init_tracked(&p, h, &tracker)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	if result != .SUCCESS do return
+	_, result = begin(&p)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	result = end(&p)
+	testing.expect_value(t, result, vk.Result.ERROR_DEVICE_LOST)
+	testing.expect_value(t, p.present_id, u64(0))
+	destroy(&p)
+
+	fake = fake_new()
+	result = init_tracked(&p, h, &tracker)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	if result != .SUCCESS do return
+	testing.expect_value(t, p.present_id, u64(0))
+	destroy(&p)
+	testing.expect_value(t, len(tracker.allocation_map), 0)
 }
 
 @(private)

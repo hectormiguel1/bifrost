@@ -22,6 +22,7 @@ Kept :: struct {
 // or destroy. Free is not supported. The allocator points into ui, so do not
 // move the UI while holding it.
 frame_allocator :: proc(ui: ^UI) -> runtime.Allocator {
+	component_dynamic(ui)
 	assert(ui != nil && ui.font.ready)
 	return runtime.arena_allocator(&ui.frame)
 }
@@ -58,6 +59,7 @@ frame_string :: proc(ui: ^UI, s: string) -> string {
 // old state first. The latest drop is the one called; it releases what the state
 // owns, not the state itself. IDs here need not belong to an element.
 keep :: proc(ui: ^UI, id: u64, $T: typeid, drop: proc(rawptr) = nil) -> (state: ^T, created: bool) {
+	component_dynamic(ui)
 	assert(ui != nil && ui.font.ready && ui.building && id != 0)
 	if e, ok := &ui.states[id]; ok && e.type == typeid_of(T) {
 		e.gen, e.drop = ui.frame_gen, drop
@@ -75,6 +77,7 @@ keep :: proc(ui: ^UI, id: u64, $T: typeid, drop: proc(rawptr) = nil) -> (state: 
 // paint. During a view build, renew via keep before placing the pointer in
 // Style.user or the frame tree, otherwise finish drops it before dispatch.
 kept :: proc(ui: ^UI, id: u64, $T: typeid) -> ^T {
+	component_dynamic(ui)
 	if ui == nil || !ui.font.ready do return nil
 	e, ok := ui.states[id]
 	return cast(^T)e.ptr if ok && e.type == typeid_of(T) else nil
@@ -84,6 +87,7 @@ kept :: proc(ui: ^UI, id: u64, $T: typeid) -> ^T {
 // any held by a running callback. Call invalidate(ui) if the current tree's
 // Style.user references the dropped state.
 keep_drop :: proc(ui: ^UI, id: u64) {
+	component_dynamic(ui)
 	if ui == nil || !ui.font.ready do return
 	e, ok := ui.states[id]
 	if !ok do return
@@ -149,17 +153,43 @@ child_id :: proc(id, hash: u64) -> u64 {
 
 // Element under the pointer in the last finished tree, or zero.
 hovered :: proc(ui: ^UI) -> u64 {
-	return ui.state.hovered if ui != nil else 0
+	if ui == nil do return 0
+	note_query(ui, .Hover, ui.state.hovered)
+	return ui.state.hovered
 }
 
 // Element holding the primary press, or zero.
 pressed :: proc(ui: ^UI) -> u64 {
-	return ui.state.pressed if ui != nil else 0
+	if ui == nil do return 0
+	note_query(ui, .Press, ui.state.pressed)
+	return ui.state.pressed
 }
 
 // Element with keyboard focus, or zero.
 focused :: proc(ui: ^UI) -> u64 {
-	return ui.state.focused if ui != nil else 0
+	if ui == nil do return 0
+	note_query(ui, .Focus, ui.state.focused)
+	return ui.state.focused
+}
+
+// Input state a component build read. Reuse holds while these values are unchanged.
+@(private)
+Query_Kind :: enum u8 { Hover, Press, Focus }
+
+@(private)
+note_query :: proc(ui: ^UI, k: Query_Kind, id: u64) {
+	if c := ui.recording; c != nil {
+		if k in c.queried && c.query_ids[k] != id do c.valid = false
+		c.queried += {k}
+		c.query_ids[k] = id
+	}
+}
+
+@(private)
+query_fresh :: proc(ui: ^UI, c: ^Component_Cache) -> bool {
+	return (.Hover not_in c.queried || c.query_ids[.Hover] == ui.state.hovered) &&
+	       (.Press not_in c.queried || c.query_ids[.Press] == ui.state.pressed) &&
+	       (.Focus not_in c.queried || c.query_ids[.Focus] == ui.state.focused)
 }
 
 // True while id holds the primary press, wherever the pointer is.
@@ -170,5 +200,6 @@ captured :: proc(ui: ^UI, id: u64) -> bool {
 // Element that held the primary press before the primary .Up event currently
 // being dispatched, or zero outside a primary .Up callback.
 released_from :: proc(ui: ^UI) -> u64 {
+	component_dynamic(ui)
 	return ui.releasing if ui != nil else 0
 }

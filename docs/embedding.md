@@ -62,4 +62,12 @@ Use `present.Handles` with instance, physical device, logical device, queue, fam
 
 With `desktop.attach`, Bifröst manages that sequence. Reserve the GLFW window user pointer and input, focus, refresh and framebuffer-size callbacks for the app. Pump GLFW events on the main thread and call `desktop.frame`. Keep the root state, image slice, queue callback data and Vulkan dispatch table alive until `desktop.close`. Close disconnects the callbacks and releases toolkit resources. The borrowed window, device and surface remain available to the host. The [desktop tests](../desktop/desktop_test.odin) exercise two attachments in succession.
 
+### Frame pacing
+
+Bifröst uses FIFO presentation. The graphics fence tells `present.begin` when it can reuse the command buffer and mapped draw stream. The window system may still have frames queued for display.
+
+When the host can enable both `VK_KHR_present_id` and `VK_KHR_present_wait`, it assigns each presentation an increasing ID. Before frame 103, for example, the presenter waits up to 16 ms for frame 101. This targets two outstanding presentations. On timeout it proceeds to normal image acquisition. Each new swapchain starts with a fresh sequence.
+
+For a borrowed device, leave `present.Handles.present_wait` at its default of `false` unless you enabled both extensions and their feature bits at device creation. A missing wait function also selects the fence-only path. Both paths keep the same buffer lifetime rules.
+
 The standalone `host.open` path initializes the SDK's global Vulkan instance dispatch while creating its device. Serialize creation on the main thread. Hosts with their own loader can use the embedded paths above without calling `host.open`.

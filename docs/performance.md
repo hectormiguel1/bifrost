@@ -32,6 +32,37 @@ for run in 1 2 3 4 5 6 7 8 9; do
 done
 ```
 
+## Component builds
+
+The [component benchmark](../examples/components_bench/main.odin) builds 100 groups of 100 visible labels. After a warmup, each update changes one group. The program alternates which path runs first and checks that one cached group builder runs, that each update changes the output and that every quad matches a full rebuild.
+
+```sh
+mkdir -p build
+odin run examples/components_bench -o:speed -out:build/components-bench
+```
+
+The build time includes formatting, text measurement and cache lookup or replay. Finish time includes layout and painting all 120,000 quads. Output comparisons and GPU work are outside both measurements.
+
+## First frame and single updates
+
+The [frame benchmark](../examples/frame_bench/main.odin) changes a two-digit counter above a static grid of 10,000 labels in a 1600×1024 window. Both variants draw 20,002 quads. The immediate version rebuilds the grid each frame. The cached version builds it once.
+
+Run either command from the repository root with `ODIN` set or `odin` on your path. The desktop run needs a display and a Vulkan device.
+
+```sh
+python3 -I examples/frame_bench/run.py --pairs 10 --out build/frames.csv
+python3 -I examples/frame_bench/run.py --pairs 10 --present DESKTOP --out build/frames-present.csv
+```
+
+Timing starts at `bf.notify`. Frame 0 includes the first build and component capture. UI initialization and window opening happen beforehand. Frame 1 changes the counter for the first time and saves layout bounds on the first component replay. Frames 2 through 30 measure subsequent updates.
+
+- In CPU mode, both times end when `bf.finish` returns the draw list.
+- On the desktop, the first time ends when `desktop.frame` returns. The second includes the wait for the Vulkan graphics fence. Both can include [presentation pacing](embedding.md#frame-pacing). Neither tells you when pixels reached the display.
+
+The [runner](../examples/frame_bench/run.py) alternates which variant runs first and checks each pair's quad counts and digests outside the timed interval. It reports the median across processes, using each process's median for later updates. Positive paired savings mean the cached version finished sooner. The CSV preserves both timings in nanoseconds.
+
+By default both variants use the current library. To compare with an older version, pass `--baseline PATH` pointing at a disposable source export with `bifrost.odin` and an `examples` directory. The runner supplies the benchmark temporarily if absent and rejects a different copy of the benchmark.
+
 ## Offscreen rendering
 
 Use the [model viewer](../examples/viewer/viewer.odin) to measure GPU work alongside the CPU cost of building a frame. It draws an icosphere into a texture and composites it with the controls. The Vulkan and D3D9 examples use the same geometry.

@@ -141,6 +141,14 @@ frame :: proc(app: ^App, view: View, model: rawptr = nil) -> (result: vk.Result)
 		app.ui.dirty = false
 		return .NOT_READY
 	}
+	return draw(app, w, h, extent, view, model)
+}
+
+// Draw a synchronous frame for a host that owns event dispatch and the
+// window. Width and height are logical units, extent is the drawable in pixels.
+draw :: proc(app: ^App, w, h: c.int, extent: vk.Extent2D, view: View, model: rawptr) -> (result: vk.Result) {
+	if app == nil || app.render != nil || view == nil || !app.ui.font.ready do return .ERROR_INITIALIZATION_FAILED
+	if w <= 0 || h <= 0 || extent.width == 0 || extent.height == 0 do return .NOT_READY
 	defer if result == .ERROR_OUT_OF_DATE_KHR {
 		release_target(app)
 		bifrost.notify(&app.ui)

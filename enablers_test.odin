@@ -366,3 +366,26 @@ released_from_reports_prior_primary_capture :: proc(t: ^testing.T) {
 	testing.expect_value(t, probe.seen[1], u64(1))
 	testing.expect_value(t, probe.seen[2], u64(0))
 }
+
+@(test)
+component_cache_allocation_failure_preserves_output :: proc(t: ^testing.T) {
+	for budget in 0 ..< 8 {
+		f := Failing{backing = context.allocator, left = 10_000}
+		ui: UI
+		if !init(&ui, {failing_proc, &f}) do testing.fail_now(t)
+		defer destroy(&ui)
+		m := Section{rows = 1}
+		// Give the frame arrays enough room before failing cache allocations.
+		section_rows(begin(&ui, 200, 80), &m)
+		finish(&ui)
+		for i in 0 ..< 3 {
+			root := begin(&ui, 200, 80)
+			if i == 0 do f.left = budget
+			component(root, 1, section_rows, &m, section_key)
+			f.left = 10_000
+			finish(&ui)
+			testing.expect_value(t, len(ui.items), 2)
+			testing.expect_value(t, ui.items[1].value, "row 0")
+		}
+	}
+}

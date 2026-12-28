@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+The optional [SDL3 window host](desktop/sdl/README.md) supports client-side title bars, resizing and window controls. Try the [decorations example](examples/decorations/main.odin).
+
+Views can [reuse components](docs/views.md#reuse-a-component) using application-defined keys. Call `set_state` to force a particular builder to run. Existing views can keep calling their builders directly.
+
+The Vulkan host now uses [present IDs and bounded waits](docs/embedding.md#frame-pacing) to pace frames on supported devices. Borrowed devices keep their existing behavior unless the owner opts in.
+
 ## 0.1.2 · 2026-12-27
 
 Middle and secondary presses over a child can now reach the nearest ancestor that opted into `aux_buttons`. This lets a context menu surround buttons and fields. An existing capture or a disabled target still blocks the press.

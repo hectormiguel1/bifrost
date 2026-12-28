@@ -13,7 +13,11 @@ arrange :: proc(ui: ^UI) {
 	clear(&ui.targets)
 	ui.items[0].dy = 0
 	nodes := ui.nodes[:]
-	layout.compute(nodes, ui.viewport)
+	if ui.layout_cache.replaying {
+		layout_cache_compute(&ui.layout_cache, nodes, ui.viewport, ui.allocator)
+	} else {
+		layout.compute(nodes, ui.viewport)
+	}
 	i := 0
 	for i >= 0 {
 		n := &nodes[i]
@@ -208,6 +212,7 @@ finish :: proc(ui: ^UI, output: []scene.Quad = nil) -> []scene.Quad {
 		}
 	}
 	sweep(ui)
+	sweep_components(ui)
 	if len(ui.storage) > 0 do non_zero_resize(&ui.storage, len(ui.quads))
 	return ui.quads[:]
 }

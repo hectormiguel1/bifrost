@@ -102,6 +102,9 @@ UI :: struct {
 	frame:     runtime.Arena,
 	states:    map[u64]Kept,
 	frame_gen: u64,
+	components: map[u64]^Component_Cache,
+	recording: ^Component_Cache,
+	layout_cache: Layout_Cache,
 }
 
 init :: proc(ui: ^UI, allocator := context.allocator, font_data: []u8 = text.DEFAULT_FONT) -> bool {
@@ -113,6 +116,7 @@ init :: proc(ui: ^UI, allocator := context.allocator, font_data: []u8 = text.DEF
 		return false
 	}
 	ui.allocator = allocator
+	ui.components = make(map[u64]^Component_Cache, allocator)
 	ui.states = make(map[u64]Kept, allocator)
 	ui.nodes = make([dynamic]layout.Node, allocator)
 	ui.items = make([dynamic]Item, allocator)
@@ -129,6 +133,8 @@ destroy :: proc(ui: ^UI) {
 	ui.building = false
 	sweep(ui, all = true)
 	delete(ui.states)
+	sweep_components(ui, all = true)
+	delete(ui.components)
 	runtime.arena_destroy(&ui.frame)
 	delete(ui.indices)
 	delete(ui.order)
@@ -141,6 +147,7 @@ destroy :: proc(ui: ^UI) {
 }
 
 notify :: proc(ui: ^UI) {
+	component_dynamic(ui)
 	ui.dirty = true
 }
 
@@ -159,8 +166,10 @@ invalidate :: proc(ui: ^UI) {
 // pixel_ratio is framebuffer pixels per logical unit. It only affects rasterization.
 begin :: proc(ui: ^UI, width, height: f32, style := Style{}, pixel_ratio: f32 = 1) -> Element {
 	assert(ui.font.ready && !ui.building)
+	if ui.stale do sweep_components(ui, all = true)
 	runtime.arena_free_all(&ui.frame)
 	ui.frame_gen += 1
+	ui.layout_cache.replaying = false
 	clear(&ui.nodes)
 	clear(&ui.items)
 	clear(&ui.indices)
@@ -187,8 +196,7 @@ div :: proc(parent: Element, style := Style{}) -> Element {
 		if s.font_size <= 0 do s.font_size = 16
 	}
 	if s.id != 0 {
-		_, _, duplicate := map_upsert(&ui.indices, s.id, i)
-		assert(!duplicate, "Interactive IDs must be unique within a view")
+		register_id(ui, s.id, i)
 	} else {
 		assert(!s.focusable && s.on_click == nil && s.on_event == nil && s.scroll == nil && !s.aux_buttons, "Interactive elements require a nonzero ID")
 	}

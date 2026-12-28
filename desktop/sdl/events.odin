@@ -1,0 +1,158 @@
+#+private
+package sdl
+
+import "core:c"
+import "core:strings"
+import s "vendor:sdl3"
+import bf "../.."
+import "../../input"
+
+clipboard_get :: proc(user: rawptr) -> string {
+	data := s.GetClipboardText()
+	if data == nil do return ""
+	defer s.free(data)
+	return strings.clone(string(cstring(data)), context.temp_allocator)
+}
+
+clipboard_set :: proc(user: rawptr, value: string) -> bool {
+	text, err := strings.clone_to_cstring(value, context.temp_allocator)
+	return err == nil && s.SetClipboardText(text)
+}
+
+modifiers :: proc(mod: s.Keymod) -> bf.Event {
+	e := bf.Event{
+		ctrl = mod & s.KMOD_CTRL != {}, shift = mod & s.KMOD_SHIFT != {},
+		alt = mod & s.KMOD_ALT != {}, super = mod & s.KMOD_GUI != {},
+	}
+	when ODIN_OS == .Windows {
+		if .RALT in mod && e.ctrl do e.ctrl, e.alt = false, false
+	}
+	return e
+}
+
+key_table := [512]input.Key{
+	s.Scancode.TAB = .Tab, s.Scancode.RETURN = .Enter, s.Scancode.KP_ENTER = .Enter,
+	s.Scancode.SPACE = .Space, s.Scancode.ESCAPE = .Escape, s.Scancode.LEFT = .Left,
+	s.Scancode.RIGHT = .Right, s.Scancode.UP = .Up, s.Scancode.DOWN = .Down,
+	s.Scancode.HOME = .Home, s.Scancode.END = .End, s.Scancode.PAGEUP = .Page_Up,
+	s.Scancode.PAGEDOWN = .Page_Down, s.Scancode.BACKSPACE = .Backspace, s.Scancode.DELETE = .Delete,
+	s.Scancode.A = .A, s.Scancode.C = .C, s.Scancode.V = .V, s.Scancode.X = .X, s.Scancode.W = .W,
+	s.Scancode.S = .S, s.Scancode.D = .D, s.Scancode.Q = .Q, s.Scancode.E = .E, s.Scancode.F = .F,
+	s.Scancode.Y = .Y, s.Scancode.Z = .Z, s.Scancode.K = .K,
+}
+
+keyboard :: proc(w: ^Window, key: s.KeyboardEvent) -> (event: bf.Event, ok: bool) {
+	code := int(key.scancode)
+	if code < 0 || code >= len(key_table) do return
+	event = modifiers(key.mod)
+	event.kind = .Key_Down if key.down else .Key_Up
+	event.key = key_table[code]
+	if key.repeat && (event.key == .Space || event.key == .Enter) do return
+	if held, found := w.keys[code].?; found && (key.repeat || !key.down) {
+		event.key = held
+	} else if (event.ctrl || event.super) && s.K_A <= key.key && key.key <= s.K_Z {
+		event.key = key_table[int(s.Scancode.A) + int(key.key - s.K_A)]
+	}
+	if key.down {
+		w.keys[code] = event.key
+	} else {
+		w.keys[code] = nil
+	}
+	return event, true
+}
+
+// A release belongs to the surface that received the press, even after
+// crossing a resize edge. Native move/resize can consume both events.
+pointer :: proc(w: ^Window, e: bf.Event) {
+	hit, button := window_region(w.handle, c.int(e.x), c.int(e.y))
+	if w.hover != button {
+		w.hover = button
+		bf.notify(&w.app.ui)
+	}
+	if e.kind == .Move && w.buttons == {} do set_cursor(w, hit)
+	route_pointer(w, e, hit, button)
+}
+
+route_pointer :: proc(w: ^Window, e: bf.Event, hit: s.HitTestResult, button: Control) {
+	if e.kind == .Up {
+		if e.button not_in w.buttons {
+			if e.button == .Primary {
+				if w.pressed != .None && w.pressed == button do activate(w, button)
+				w.pressed = .None
+				bf.notify(&w.app.ui)
+			}
+			return
+		}
+		w.buttons -= {e.button}
+	} else if e.kind == .Down {
+		if hit != .NORMAL || button != .None {
+			if e.button == .Primary {
+				w.pressed = button
+				bf.notify(&w.app.ui)
+			}
+			return
+		}
+		w.buttons += {e.button}
+	}
+	bf.dispatch(&w.app.ui, e)
+}
+
+dispatch :: proc(w: ^Window, ev: ^s.Event) {
+	ui := &w.app.ui
+	e: bf.Event
+	#partial switch ev.type {
+	case .QUIT, .WINDOW_CLOSE_REQUESTED:
+		ui.close_requested = true
+		return
+	case .WINDOW_EXPOSED, .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_RESTORED,
+	     .WINDOW_MAXIMIZED, .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN, .WINDOW_SHOWN:
+		bf.notify(ui)
+		return
+	case .WINDOW_MOUSE_LEAVE, .WINDOW_FOCUS_LOST:
+		w.hover = .None
+		reset_cursor(w)
+		bf.notify(ui)
+		e.kind = .Leave
+		if ev.type == .WINDOW_FOCUS_LOST {
+			w.pressed, w.buttons, w.keys = .None, {}, {}
+			e.kind = .Blur
+		}
+	case .KEY_DOWN, .KEY_UP:
+		key, ok := keyboard(w, ev.key)
+		if ok do bf.dispatch(ui, key)
+		return
+	case .TEXT_INPUT:
+		e = modifiers(s.GetModState())
+		e.kind = .Text
+		for r in string(ev.text.text) {
+			e.codepoint = r
+			bf.dispatch(ui, e)
+		}
+		return
+	case .MOUSE_WHEEL:
+		e = modifiers(s.GetModState())
+		e.kind, e.x, e.y = .Scroll, ev.wheel.mouse_x, ev.wheel.mouse_y
+		sign := f32(-1 if ev.wheel.direction == .FLIPPED else 1)
+		e.dx, e.dy = ev.wheel.x * sign, ev.wheel.y * sign
+	case .MOUSE_MOTION, .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP:
+		e = modifiers(s.GetModState())
+		if ev.type == .MOUSE_MOTION {
+			e.kind, e.x, e.y = .Move, ev.motion.x, ev.motion.y
+		} else {
+			switch ev.button.button {
+			case s.BUTTON_LEFT:   e.button = .Primary
+			case s.BUTTON_MIDDLE: e.button = .Middle
+			case s.BUTTON_RIGHT:  e.button = .Secondary
+			case: return
+			}
+			e.kind = .Down if ev.button.down else .Up
+			e.x, e.y = ev.button.x, ev.button.y
+		}
+		if w.client {
+			pointer(w, e)
+			return
+		}
+	case: return
+	}
+	bf.dispatch(ui, e)
+}

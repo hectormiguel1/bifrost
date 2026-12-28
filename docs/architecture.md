@@ -13,7 +13,11 @@ The application owns the model. In the [counter](../examples/counter/main.odin),
 
 Bifröst keeps a [UI](../bifrost.odin) between frames. The [event dispatcher](../events.odin) uses the last finished tree to locate targets. A callback may run before the next view is built, so its user pointer must still be valid. If a callback removes an element, call `ui.invalidate` before freeing state that other callbacks may reference. See [writing views](views.md) for examples.
 
-During a rebuild, [layout](../layout/layout.odin) measures children and distributes space. [Paint](../paint.odin) walks the visible elements in draw order, using the [font atlas](../text/text.odin) for glyphs. The result of `ui.finish` is a borrowed slice of [quads](../scene/scene.odin) in logical pixels.
+The root view runs on every requested frame. At a [component](views.md#reuse-a-component), Bifröst checks the application key, model and procedure identity, viewport, pixel ratio and inherited text color, font size and disabled state. On a hit it restores saved element descriptions and owned text into the current frame, remaps parent indices and registers interactive IDs. Each nested builder has its own entry, so a child can change size independently. A component absent at `finish` loses its entry. Invalidation discards the cache at the next `begin`.
+
+[Layout](../layout/layout.odin) measures children and distributes space. Once a frame reuses a component, Bifröst saves the tree's bounds before scrolling. Later frames that reuse components can restore those bounds if the viewport, tree structure, layout styles and relevant intrinsic sizes still match. For example, changing a counter inside a fixed-size box preserves the layout. A wider auto-sized label triggers a full layout pass.
+
+Every frame applies current scroll offsets and rebuilds hit targets. [Paint](../paint.odin) walks visible elements in draw order, using the [font atlas](../text/text.odin) for glyphs. The result of `ui.finish` is a borrowed slice of [quads](../scene/scene.odin) in logical pixels.
 
 ## Where to connect a renderer
 
@@ -27,7 +31,9 @@ For views that need to process input while the graphics queue waits, [threaded r
 
 Let the engine own the pass and call [gpu.record](../gpu/renderer.odin) inside it. Draw the world first and the interface last. The engine submits the command buffer and presents once. The [embedding guide](embedding.md#record-in-an-existing-pass) shows how to map the quad stream, select a frame slot and update the atlas.
 
-The [Vulkan viewer](../examples/viewport/main.odin) also shows how to use a rendered scene as an image inside a view. A D3D9 application can supply that image through [DXVK](dxvk.md). The interop layer handles the texture handoff. Vulkan still composites the frame.
+The [Vulkan viewer](../examples/viewport/main.odin) samples the last rendered scene while the model is paused. Hovering over a button redraws the UI without submitting another mesh draw. Rotating the model or changing the viewport aspect ratio redraws the scene. If you adapt the example, include every input that changes your image, such as camera and lighting revisions.
+
+The [DXVK viewer](dxvk.md) hands off a D3D9 texture each frame. Vulkan composites it with the controls before the texture returns to D3D9.
 
 ### Custom renderer
 

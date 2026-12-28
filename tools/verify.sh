@@ -434,6 +434,10 @@ suite mesh-tests examples/mesh
 suite counter-tests examples/counter
 bounded "$ODIN" check examples/viewport -vet -strict-style -thread-count:2
 bounded "$ODIN" check examples/bench -vet -strict-style -thread-count:2
+bounded "$ODIN" check examples/components_bench -vet -strict-style -thread-count:2
+bounded "$ODIN" check examples/frame_bench -vet -strict-style -thread-count:2
+bounded "$ODIN" check examples/frame_bench -vet -strict-style -thread-count:2 -define:BIFROST_BENCH_CACHE=true -define:BIFROST_BENCH_PRESENT=true
+bounded "$ODIN" check examples/decorations -vet -strict-style -thread-count:2
 dxvk=0
 dxvk_reason=""
 if [[ $(uname -s) == Linux ]]; then

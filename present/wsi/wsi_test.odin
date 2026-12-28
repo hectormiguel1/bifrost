@@ -30,7 +30,7 @@ when #config(BIFROST_WSI, false) {
 			testing.expect_value(t, result, vk.Result.SUCCESS)
 			if result != .SUCCESS do return
 
-			for _ in 0 ..< 12 {
+			for frame in 0 ..< 12 {
 				cmd: vk.CommandBuffer
 				cmd, result = present.begin(&p)
 				testing.expect_value(t, result, vk.Result.SUCCESS)
@@ -40,6 +40,7 @@ when #config(BIFROST_WSI, false) {
 				result = present.end(&p)
 				testing.expect(t, result == .SUCCESS || result == .SUBOPTIMAL_KHR)
 				if result != .SUCCESS && result != .SUBOPTIMAL_KHR do return
+				if h.present_wait do testing.expect_value(t, p.present_id, u64(frame + 1))
 			}
 			present.destroy(&p)
 			testing.expect_value(t, len(tracker.allocation_map), 0)

@@ -17,6 +17,56 @@ The application owns the model. Each call to your view describes the current scr
 
 Use `ui.notify` when another frame is enough. Use `ui.invalidate` when the old tree can no longer handle input safely. For example, a delete button can mark the row for removal, invalidate the tree, and let the next view release the row. Invalidation suppresses later actions in the same input batch. It keeps focus but clears hover and capture. Clear any application-owned drag or held key at the same time, since its release event may never reach you.
 
+## Reuse a component
+
+A status panel may format the same filenames hundreds of times while the user moves the pointer over a toolbar. You can let Bifröst reuse the panel's elements on those frames.
+
+Start with a view procedure that only builds children. Replace its call, such as `status(root, job)`, with `ui.component(root, 20, status, job, status_key)`. The builder keeps its signature. The component adds no layout box or input target.
+
+```odin
+Job :: struct {
+    name: string,
+    done, total: int,
+}
+
+status :: proc(parent: ui.Element, job: ^Job) {
+    ui.label(parent, fmt.tprintf("%s   %d of %d", job.name, job.done, job.total))
+}
+
+status_key :: proc(job: ^Job) -> u64 {
+    return ui.hash_values(job.name, job.done, job.total)
+}
+
+view :: proc(root: ui.Element, model: rawptr) {
+    job := cast(^Job)model
+    ui.component(root, 20, status, job, status_key)
+}
+```
+
+Use the imports from the [counter](../examples/counter/main.odin). Update the model on the UI thread, then call `ui.notify(&app.ui)` if the host needs a frame. For work completed in the background, deliver the result to the UI thread first. Bifröst reads the key when the view runs. It never polls idle models.
+
+### Choose the key
+
+- For a counter or a flat struct of scalars without padding, pass `ui.hash_bits` as the last argument. It reads the stored bits, including the sign of a floating-point zero.
+- For a few scalar fields and strings, use `ui.hash_values`. It hashes string contents. For a variable number of fields, start with `h := ui.hash_init()`, call `ui.hash_add(&h, value)` for each field in order and return `ui.hash_finish(h)`.
+- For a large collection, return a `u64` revision and increment it on every change that affects the view. This avoids scanning the collection and avoids hash collisions. Two panels can read the same model with different keys.
+
+Equal keys promise equivalent builder output. Include changes to theme, filtering and any other external data the builder reads. A missing input or a hash collision can leave old content visible. Call `ui.set_state(&app.ui, 20)` to force this builder to run on the next frame even if its key matches. Repeated requests before that frame coalesce.
+
+### Keep ownership clear
+
+Give each component a stable, nonzero ID unique among components in this UI. Interactive element IDs have a separate namespace. Keep the model at a stable address while mounted. Bifröst copies label bytes and borrows the model. Replacing a model, removing a component or freeing callback data during input requires the same `invalidate` precautions as other views. Finish an active build before freeing its inputs.
+
+A parent can contain other components. Bifröst checks each child key even when the parent builder is skipped. If a child moves to another model address, appears or disappears, change the parent's key too. Keep the builder free of side effects such as consuming commands. Attach handlers to the model and let them run during dispatch.
+
+### Pick a boundary
+
+In a property inspector, cache the group of names and descriptions. Put the editable fields and scrolling list beside that group or in a separate child component. They need fresh references on every build. A builder also runs each time if it allocates frame memory, accesses kept state, calls `notify` or `released_from`, or passes a non-nil `Style.user` other than its model.
+
+Bifröst tracks reads through `hovered`, `pressed`, `captured` and `focused`. If the ID a builder read changes, the builder runs again even when the model key stays the same. Direct reads from `ui.state` bypass this tracking. For a simple highlight, set `Style.hover` or `Style.pressed`. Paint applies these colors without calling the builder.
+
+The root view still runs on every requested frame. Reuse saves work such as formatting and measuring text, at the cost of memory for the saved elements and text. Check the tradeoff with the [component benchmark](performance.md#component-builds).
+
 ## Layout and lists
 
 A container defaults to a column. Width and height include padding. Zero means automatic size. The root fills the viewport. `grow` distributes spare space and `shrink` opts a child into compression. Use `align` across the row or column and `justify` along it.

@@ -11,7 +11,7 @@ Bifröst is a Vulkan UI toolkit for Odin. Write a view as a procedure that reads
 Use Odin with its matching SDK. The tested compiler is `dev-2026-12-nightly:709b1cf`. On Linux, install GLFW 3, the Vulkan loader and a driver with swapchain support. Run the counter in a desktop session with a display available.
 
 ```sh
-git clone --branch v0.1.0 https://github.com/hectormiguel1/bifrost.git
+git clone https://github.com/hectormiguel1/bifrost.git
 cd bifrost
 mkdir -p build
 odin run examples/counter -o:speed -out:build/counter
@@ -32,9 +32,12 @@ increment :: proc(user: rawptr, id: u64) {
 	count^ += 1
 }
 
+count_label :: proc(parent: ui.Element, count: ^int) {
+	ui.label(parent, fmt.tprintf("Count   %d", count^), {font_size = 30})
+}
+
 view :: proc(root: ui.Element, model: rawptr) {
-	count := cast(^int)model
-	ui.label(root, fmt.tprintf("Count   %d", count^), {font_size = 30})
+	ui.component(root, 2, count_label, cast(^int)model, ui.hash_bits)
 	ui.button(root, 1, "Increment", {
 		bg = ui.rgb(0x4761dd), hover = ui.rgb(0x5874ef), radius = 8,
 		on_click = increment, user = model,
@@ -63,6 +66,8 @@ The snippet is the [complete counter](examples/counter/main.odin). Its imports a
   <img src="docs/figures/frame@2x.png" width="100%" alt="Dispatch events against the last tree, build the view, finish layout and paint, then record Vulkan commands. The finished tree receives the next events.">
 </picture>
 
+The counter uses [a component](docs/views.md#reuse-a-component) for its label. While the count stays the same, Bifröst reuses the measured text. The button still responds to hover, focus and clicks on every frame.
+
 The [architecture guide](docs/architecture.md) explains which parts of the frame you can replace. The desktop loop waits when idle. Call `ui.notify(root.ui)` in a view to animate continuously. When a callback removes a widget or changes what later clicks should target, call `ui.invalidate` before releasing its state. The [view guide](docs/views.md) covers callback lifetimes, text fields, scrolling and keyboard input.
 
 | What your app owns | Start with | You keep control of |
@@ -78,6 +83,7 @@ For a UI that must stay responsive while presentation waits, see [threaded rende
 
 | Package | Try it |
 | --- | --- |
+| [Client-side decorations](desktop/sdl/README.md) | Drag the title bar, resize from the edges, and use the window controls. Requires SDL3. |
 | [Color studio](examples/studio/main.odin) | Pick a swatch, move a slider and copy the resulting hex color. |
 | [Vulkan viewer](examples/viewport/main.odin) | Drag the model or use the arrow keys. The model and controls share a graphics queue. |
 | [D3D9 viewer](examples/d3d9/main.odin) | Render the same geometry through DXVK and sample the resulting Vulkan image in the UI. |
@@ -90,6 +96,10 @@ odin run examples/viewport -o:speed -out:build/viewport
 ![D3D9 viewer with a blue icosphere and Bifröst controls in one Vulkan window](docs/d3d9.png)
 
 The D3D9 viewer needs [DXVK 3.x setup](docs/dxvk.md). The model stays on the GPU. Bifröst draws the controls over it and presents once.
+
+## Window decorations
+
+The default desktop host uses GLFW and system decorations. For a Bifröst title bar, use the [SDL3 host](desktop/sdl/README.md) with `decorations = .Client`. SDL handles window movement and resizing on Windows, macOS, X11 and native Wayland. Both hosts use the same view procedures and Vulkan renderer.
 
 ## Platform support
 

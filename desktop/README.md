@@ -40,9 +40,10 @@ only polls, `> 0` sleeps at most that many seconds. `frame` on a threaded app is
 
 `hooks.poll` runs on the render thread each time it wakes. Submit and drain your own I/O there.
 Return `0` to sleep until woken, or a duration that bounds only that sleep. A draw between polls can
-delay the next poll. A swapchain acquire waits up to 100 ms, and the GPU fence wait in `present.begin`
-has no timeout.
-It runs while the window is idle or minimized, and at least once before `hooks.close`, even if
+delay the next poll. [Frame pacing](../docs/embedding.md#frame-pacing) can add a wait of up to 16 ms
+before image acquisition. Acquisition waits up to 100 ms. The GPU fence wait has no timeout.
+
+`hooks.poll` runs while the window is idle or minimized, and at least once before `hooks.close`, even if
 close has already started (no frame is drawn after stop). `hooks.close` runs on the render thread
 after the queue is idle and the swapchain is retired, before the renderer is destroyed. The queue
 is waited on even when no frame was ever submitted, so hooks may use it. If the render thread

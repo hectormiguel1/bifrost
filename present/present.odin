@@ -19,6 +19,8 @@ Handles :: struct {
 	lock: proc(user: rawptr),
 	unlock: proc(user: rawptr),
 	queue_user: rawptr,
+	// Set only if the device enabled both KHR present_id and present_wait features.
+	present_wait: bool,
 }
 
 // Build renderer handles using the caller's instance dispatch. A zero result
@@ -51,6 +53,7 @@ Presenter :: struct {
 	submitted: vk.Fence,
 	image_index: u32,
 	active, unusable, queue_used, suboptimal, acquisition_pending: bool,
+	present_id: u64,
 }
 
 @(private)
@@ -134,6 +137,7 @@ init :: proc(p: ^Presenter, h: Handles, width, height: u32) -> (result: vk.Resul
 	}
 
 	p^ = {h = h, extent = extent, format = surface_format.format, allocator = context.allocator}
+	p.h.present_wait &&= api.WaitForPresentKHR != nil
 	defer if result != .SUCCESS do destroy(p)
 
 	swap_info := vk.SwapchainCreateInfoKHR{
@@ -279,6 +283,11 @@ create_images :: proc(p: ^Presenter) -> vk.Result {
 @(private)
 ACQUIRE_TIMEOUT :: 100_000_000
 
+// A slow or obscured surface must not hold up input indefinitely. After
+// this budget, let swapchain acquisition provide the usual backpressure.
+@(private)
+PRESENT_BUDGET_NS :: 16_000_000
+
 // Retire this presenter's graphics submission without draining the shared queue.
 wait_frame :: proc(p: ^Presenter) -> vk.Result {
 	if p == nil || p.h.api == nil || p.active || p.unusable {
@@ -291,6 +300,15 @@ wait_frame :: proc(p: ^Presenter) -> vk.Result {
 begin :: proc(p: ^Presenter) -> (cmd: vk.CommandBuffer, result: vk.Result) {
 	wait_frame(p) or_return
 	api, device := p.h.api, p.h.device
+	// Target at most two outstanding presents. The graphics fence above
+	// retires command and stream storage independently of display progress.
+	if p.present_id >= 2 {
+		status := api.WaitForPresentKHR(device, p.swapchain, p.present_id - 1, PRESENT_BUDGET_NS)
+		if status != .SUCCESS && status != .TIMEOUT {
+			p.unusable = true
+			return nil, status
+		}
+	}
 	api.ResetCommandPool(device, p.pool, {}) or_return
 	if p.acquisition_pending {
 		api.WaitForFences(device, 1, &p.acquired, true, max(u64)) or_return
@@ -355,12 +373,16 @@ end :: proc(p: ^Presenter) -> (result: vk.Result) {
 		pSwapchains = &p.swapchain,
 		pImageIndices = &p.image_index,
 	}
+	next_id := p.present_id + 1
+	id_info := vk.PresentIdKHR{sType = .PRESENT_ID_KHR, swapchainCount = 1, pPresentIds = &next_id}
+	if p.h.present_wait do present_info.pNext = &id_info
 	if p.h.lock != nil do p.h.lock(p.h.queue_user)
 	defer if p.h.unlock != nil do p.h.unlock(p.h.queue_user)
 	api.QueueSubmit(queue, 1, &submit_info, p.submitted) or_return
 	p.queue_used = true
 	result = api.QueuePresentKHR(queue, &present_info)
 	p.unusable = result != .SUCCESS && result != .SUBOPTIMAL_KHR
+	if p.h.present_wait && !p.unusable do p.present_id = next_id
 	if result == .SUCCESS && p.suboptimal do return .SUBOPTIMAL_KHR
 	return
 }
