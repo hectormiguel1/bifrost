@@ -16,7 +16,9 @@ if [[ -n ${BIFROST_DXVK+x} && $BIFROST_DXVK != 0 && $BIFROST_DXVK != 1 ]]; then
     echo "BIFROST_DXVK accepts only 0 or 1, got '$BIFROST_DXVK'" >&2
     exit 2
 fi
-mkdir -p build
+mkdir -p build/tmp
+# Compiler intermediates stay under this checkout's build/, not /tmp.
+export TMPDIR="$PWD/build/tmp" TEMP="$PWD/build/tmp" TMP="$PWD/build/tmp"
 
 # Every mode writes build/<name> and build/<name>.log, so two runs would clobber each other. One gate lock covers
 # all lanes. The hardware lane's inner run carries the outer run's token (BIFROST_VERIFY_GATE_TOKEN, set only by
@@ -115,7 +117,7 @@ hardware_full() {
         echo "BIFROST_GPU_ICD: checkout path too long for the KWin socket ($sock); use a shorter checkout path" >&2
         return 2
     fi
-    for d in home run config cache data state tmp; do mkdir -p -m 700 "$xdg/$d"; done
+    for d in home run config cache data state; do mkdir -p -m 700 "$xdg/$d"; done
 
     # Session program: an X cookie for the private Xwayland, a display that is not the caller's, a TCP-free
     # listener, a cookie isolation check, then the normal full suite. Values are quoted by printf %q; the body is static.
@@ -187,7 +189,7 @@ SESSION
 
     setsid env -i HOME="$xdg/home" USER="$(id -un)" PATH="$(dirname "$odin_path"):/usr/bin:/bin" LANG=C.UTF-8 \
         TERM=dumb XDG_RUNTIME_DIR="$xdg/run" XDG_CONFIG_HOME="$xdg/config" XDG_CACHE_HOME="$xdg/cache" \
-        XDG_DATA_HOME="$xdg/data" XDG_STATE_HOME="$xdg/state" XDG_SESSION_TYPE=wayland TMPDIR="$xdg/tmp" \
+        XDG_DATA_HOME="$xdg/data" XDG_STATE_HOME="$xdg/state" XDG_SESSION_TYPE=wayland TMPDIR="$TMPDIR" TEMP="$TMPDIR" TMP="$TMPDIR" \
         KWIN_COMPOSE=O2 BIFROST_VERIFY_GATE_TOKEN="$gate_token" \
         dbus-run-session -- kwin_wayland --virtual --xwayland --no-lockscreen --no-global-shortcuts \
         --no-kactivities --socket vk-desk --width 1920 --height 1080 --exit-with-session "$hw_run/session.sh" \
@@ -432,6 +434,7 @@ suite studio-tests examples/studio
 suite viewer-tests examples/viewer
 suite mesh-tests examples/mesh
 suite counter-tests examples/counter
+suite updates-tests examples/updates
 bounded "$ODIN" check examples/viewport -vet -strict-style -thread-count:2
 bounded "$ODIN" check examples/bench -vet -strict-style -thread-count:2
 bounded "$ODIN" check examples/components_bench -vet -strict-style -thread-count:2
@@ -519,6 +522,7 @@ fi
 asan_suite asan tests -all-packages "${live[@]}" "${d3d9_live[@]}" "${d3d9_hints[@]}"
 asan_suite asan-studio examples/studio
 asan_suite asan-counter examples/counter
+asan_suite asan-updates examples/updates
 asan_suite asan-model examples/viewport/model -define:BIFROST_GPU=true
 asan_suite asan-viewport examples/viewport
 if [[ $dxvk == 1 ]]; then

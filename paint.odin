@@ -100,9 +100,9 @@ paint_text :: proc(ui: ^UI, item: ^Item, node: ^layout.Node, focused: bool) {
 	if item.editor != nil && focused {
 		e := item.editor
 		edit.normalize(e)
-		cx, _ := text.measure(&ui.font, item.value[:e.cursor], s.font_size, s.bold, s.mono)
+		cx := caret_width(ui, item, e.cursor)
 		ax := cx
-		if e.anchor != e.cursor do ax, _ = text.measure(&ui.font, item.value[:e.anchor], s.font_size, s.bold, s.mono)
+		if e.anchor != e.cursor do ax = caret_width(ui, item, e.anchor)
 		pen.x -= max(0, cx + 1.5 - content.w)
 		if cx != ax {
 			selection := Rect{pen.x + min(cx, ax), pen.y, abs(cx - ax), node.intrinsic.h}
@@ -164,6 +164,7 @@ emit_backdrop :: proc(ui: ^UI, i: int, bounds, item_clip: Rect) {
 // Optional output is borrowed. Consume the result before the next begin,
 // destruction or reuse of the output buffer, whichever comes first.
 finish :: proc(ui: ^UI, output: []scene.Quad = nil) -> []scene.Quad {
+	defer ui.updates.in_frame = false
 	assert(ui.building)
 	ui.building = false
 	ui.output = output

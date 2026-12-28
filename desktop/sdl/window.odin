@@ -78,6 +78,10 @@ run :: proc(options: Options, view: desktop.View, model: rawptr = nil) -> vk.Res
 	defer host.close_vulkan(&app.host)
 	if !bf.init(&app.ui) do return .ERROR_OUT_OF_HOST_MEMORY
 	defer bf.destroy(&app.ui)
+	app.ui.updates.wake = proc() {
+		ev := s.Event{type = .USER}
+		_ = s.PushEvent(&ev)
+	}
 	app.ui.clipboard = {nil, clipboard_get, clipboard_set}
 	app.destination = host.present_handles(&app.host)
 	font := &app.ui.font
@@ -96,12 +100,13 @@ loop :: proc(w: ^Window) -> vk.Result {
 		ev: s.Event
 		if retry {
 			if s.WaitEventTimeout(&ev, 16) do dispatch(w, &ev)
-		} else if !ui.dirty {
+		} else if !ui.dirty && !bf.pending_updates(ui) {
 			if !s.WaitEvent(&ev) do return .ERROR_INITIALIZATION_FAILED
 			dispatch(w, &ev)
 		}
 		for !ui.close_requested && s.PollEvent(&ev) do dispatch(w, &ev)
 		if ui.close_requested do break
+		bf.flush_updates(ui)
 		if !retry && !ui.dirty do continue
 		retry = false
 		width, height, pw, ph: c.int

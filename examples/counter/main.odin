@@ -11,13 +11,9 @@ Counter :: struct {
 	meter:        ui.Tween,
 }
 
-counter_hash :: proc(self: ^Counter) -> u64 {
-	return ui.hash_bits(&self.count)
-}
-
 increment :: proc(user: rawptr, id: u64) {
 	c := cast(^Counter)user
-	c.count += 1
+	c->set_state(proc(self: ^Counter) { self.count += 1 })
 }
 
 counter_body :: proc(parent: ui.Element, c: ^Counter) {
@@ -39,7 +35,7 @@ view :: proc(root: ui.Element, model: rawptr) {
 }
 
 main :: proc() {
-	counter := Counter{widget = ui.widget(counter_hash)}
+	counter := Counter{widget = ui.stateful(Counter)}
 	result := desktop.run({
 		title = "Bifröst  /  Counter", width = 420, height = 260,
 		root = {bg = ui.rgb(0x141b28), align = .Center, justify = .Center, gap = 20},

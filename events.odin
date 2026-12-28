@@ -209,6 +209,18 @@ lost_input :: proc(ui: ^UI, before: input.State, event: Event) {
 }
 
 @(private)
+caret_width :: proc(ui: ^UI, item: ^Item, offset: int) -> f32 {
+	s := &item.style
+	prefix := edit.value(item.editor)[:offset]
+	if item.masked {
+		w, _ := text.measure(&ui.font, "*", s.font_size, s.bold, s.mono)
+		return w * f32(utf8.rune_count_in_string(prefix))
+	}
+	w, _ := text.measure(&ui.font, prefix, s.font_size, s.bold, s.mono)
+	return w
+}
+
+@(private)
 edit_event :: proc(ui: ^UI, i: int, ev: Event) -> bool {
 	item := &ui.items[i]
 	e := item.editor
@@ -220,11 +232,12 @@ edit_event :: proc(ui: ^UI, i: int, ev: Event) -> bool {
 		content := ui.nodes[i].bounds
 		w := content.w - s.padding.left - s.padding.right
 		value := edit.value(e)
-		caret, _ := text.measure(&ui.font, value[:e.cursor], s.font_size, s.bold, s.mono)
+		caret := caret_width(ui, item, e.cursor)
 		x := ev.x - content.x - s.padding.left + max(0, caret + 1.5 - w)
 		e.cursor = len(value)
 		for ch, offset in value {
-			advance, _ := text.measure(&ui.font, value[offset:offset + utf8.rune_size(ch)], s.font_size, s.bold, s.mono)
+			glyph := "*" if item.masked else value[offset:offset + utf8.rune_size(ch)]
+			advance, _ := text.measure(&ui.font, glyph, s.font_size, s.bold, s.mono)
 			if x < advance / 2 {
 				e.cursor = offset
 				break
@@ -251,6 +264,7 @@ edit_event :: proc(ui: ^UI, i: int, ev: Event) -> bool {
 			case .A:
 				edit.select_all(e)
 			case .C, .X:
+				if item.masked do return true
 				if clip.set == nil || e.anchor == e.cursor do return false
 				if clip.set(clip.user, edit.selected_text(e)) && ev.key == .X do edit.backspace(e)
 			case .V:

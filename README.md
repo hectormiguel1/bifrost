@@ -35,13 +35,9 @@ Counter :: struct {
 	meter:        ui.Tween,
 }
 
-counter_hash :: proc(self: ^Counter) -> u64 {
-	return ui.hash_bits(&self.count)
-}
-
 increment :: proc(user: rawptr, id: u64) {
 	c := cast(^Counter)user
-	c.count += 1
+	c->set_state(proc(self: ^Counter) { self.count += 1 })
 }
 
 counter_body :: proc(parent: ui.Element, c: ^Counter) {
@@ -63,7 +59,7 @@ view :: proc(root: ui.Element, model: rawptr) {
 }
 
 main :: proc() {
-	counter := Counter{widget = ui.widget(counter_hash)}
+	counter := Counter{widget = ui.stateful(Counter)}
 	result := desktop.run({
 		title = "Bifröst  /  Counter", width = 420, height = 260,
 		root = {bg = ui.rgb(0x141b28), align = .Center, justify = .Center, gap = 20},
@@ -84,17 +80,18 @@ The [counter](examples/counter/main.odin) lives two directories below the reposi
   <img src="docs/figures/frame@2x.png" width="100%" alt="Dispatch events against the last tree, build the view, finish layout and paint, then record Vulkan commands. The finished tree receives the next events.">
 </picture>
 
-The desktop loop calls `view` for each UI update. Clicking **Increment** changes `count`, so `ui.mount` sees a new hash and runs `counter_body` again. Moving the pointer over the button changes its color while Bifröst reuses the label and button. Changing a field by itself won't wake the app.
+The desktop loop calls `view` for each UI update. Clicking **Increment** calls `c->set_state`. The callback updates `count` and marks that counter for a rebuild. Moving the pointer over the button changes its color while Bifröst reuses the label and button. Changing a field by itself won't wake the app.
 
-Bifröst assembles the tree each frame, reuses layout when the inputs match, and paints the visible controls. A cached parent still visits its mounted children, each with its own hash.
+Bifröst assembles the tree each frame, reuses layout when the inputs match, and paints the visible controls. A cached parent still visits its mounted children. Use `ui.stateful` for explicit updates or [supply a hash](docs/views.md#mount-a-widget-model) when other code edits your model.
 
 | On the UI thread | What to call |
 | --- | --- |
-| The model changed outside an input handler | `ui.notify(&app.ui)` requests a frame. |
+| Update a mounted widget | `counter->set_state(change)` applies the change and schedules its builder. |
+| A hash input changed outside an input handler | `ui.notify(&app.ui)` requests a frame. |
 | One widget needs to rebuild even though its hash is unchanged | `ui.set_state(&app.ui, widget.id)` forces its builder to run on the next visit. |
 | A callback is about to free data used by the current tree | `ui.invalidate(&app.ui)` stops further input to that tree and drops cached builds at the start of the next frame. |
 
-For worker results, see [waking the desktop loop](desktop/README.md#requesting-a-frame). For drag and keyboard state, see [widget lifetimes](docs/views.md#choose-a-lifetime).
+Try the [two-counter example](examples/updates) to see how several changes share a rebuild. For worker results, see [waking the desktop loop](desktop/README.md#requesting-a-frame). For drag and keyboard state, see [widget lifetimes](docs/views.md#choose-a-lifetime).
 
 ## Animating a widget
 

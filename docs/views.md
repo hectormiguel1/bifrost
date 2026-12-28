@@ -19,7 +19,7 @@ Use `ui.notify` when another frame is enough. Use `ui.invalidate` when the old t
 
 ## Mount a widget model
 
-Use `ui.Widget(T)` when a model should own its identity. Give the embedded field the name `widget`. The [counter](../examples/counter/main.odin) creates its model once before the event loop starts. Here is the part that displays the count.
+Use `ui.Widget(T)` when a model should own its identity. Give the embedded field the name `widget`. The [counter](../examples/counter/main.odin) uses explicit updates. If other code writes to the model, you can have Bifröst check a hash instead.
 
 ```odin
 Counter :: struct {
@@ -47,6 +47,22 @@ Pass `&counter` to `desktop.run`. Inside the view, call `ui.mount(root, cast(^Co
 The embedded `widget` gives the counter its ID. With `using`, the button can use `counter.id` and a reset button can use `ui.sub(counter.id, "reset")`. With `#subtype`, access the ID through `counter.widget.id`. If you set only `counter.widget.hash` on a zero-initialized model, the first mount assigns the ID. Mounting without a hash panics.
 
 Keep the counter at a stable address. Copying it also copies its ID, so initialize a fresh widget for each placement. If you assign IDs by hand, reserve the high-bit prefix `0xb1f1` for generated IDs.
+
+## Update a mounted widget
+
+Use `ui.stateful(Counter)` when the widget owns its changes. After mounting it, call `counter->set_state(change)` with a procedure that takes `^Counter`. For a value from outside the callback, pass it explicitly with `ui.set_state(counter, amount, add)`. Here `add` takes the counter pointer followed by the amount. The [two-counter example](../examples/updates) shows both forms.
+
+On the UI thread between frames the change runs immediately. Five increments still add five, but the next frame builds that counter once. During a build or paint the change waits for the next batch. Writing directly to a stateful model bypasses the update, so a cached view can keep showing the old value.
+
+From another thread, [send a change to the widget's target](../desktop/README.md#requesting-a-frame). Keep model pointers on the UI thread.
+
+## Layout and input
+
+Use [`grid`](../flow.odin) to wrap cells of known widths. For a long list with different row heights, give `variable_list` a cumulative offset array. Three rows of heights 20, 30 and 10 use `{0, 20, 50, 60}`. Update the offsets when heights change. The list locates visible rows by binary search and builds two extra rows on either side where possible.
+
+[`focus_next` and `focus_direction`](../interaction.odin) limit navigation to a container ID. Use zero for the whole view. For drag and drop, keep a `Drag(T)` on the model. Start it during the captured primary press, finish it on release and take the payload once at the matching target.
+
+[`visit_semantics`](../semantics.odin) walks the finished tree in paint order. Call it while the frame's label strings are still alive. A visitor can inspect geometry, focus and roles, or supply names for icon buttons. Editor contents are omitted. Applications still need a platform adapter for screen readers.
 
 ## Reuse a component
 
@@ -101,6 +117,10 @@ Bifröst tracks reads through `hovered`, `pressed`, `captured` and `focused`. If
 The root view still runs on every requested frame. Reuse saves work such as formatting and measuring text, at the cost of memory for the saved elements and text. Check the tradeoff with the [component benchmark](performance.md#component-builds).
 
 ## Animation state and timing
+
+For playback controls, keep a [`Motion`](../motion.odin) on the model. Start it with `motion_start` and sample it with `animate_motion` in the view. Pause, seek, reverse and resume against the same `ui.frame_time`. Paused and finished motions stop requesting frames. For a repeating animation, enable `motion_repeat` while the control is visible.
+
+A custom paint callback can use the [canvas drawing helpers](../drawing.odin) for lines, curves, polygon fills, gradients and layered shadows. They emit ordinary quads. Long paths and large gradients can add many quads to the draw list.
 
 For each moving value, choose where to keep its progress.
 

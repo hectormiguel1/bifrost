@@ -2,6 +2,11 @@
 
 ## 0.1.0-next
 
+- [Stateful widgets](docs/views.md#update-a-mounted-widget) accept typed mutations and queued worker results.
+- Added wrapping grids, variable-height lists, scoped focus, typed drag payloads and a semantic tree visitor.
+- Added masked fields and expanded keyboard shortcuts in the GLFW and SDL3 hosts.
+- Added animation playback controls, spring easing and canvas drawing helpers.
+
 - [`animate`](README.md#animating-a-widget) interpolates a value toward a target and requests frames while it moves. Use `tween_at` to supply your own clock.
 
 - [Widget models](docs/views.md#mount-a-widget-model) can own their IDs and supply a typed hash. Use `widget` to initialize an instance and `mount` to reuse its subtree. For existing models with explicit IDs, use [`component`](docs/views.md#reuse-a-component).

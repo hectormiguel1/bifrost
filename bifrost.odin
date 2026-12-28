@@ -3,7 +3,9 @@
 package bifrost
 
 import "base:runtime"
+import "core:sync"
 import "core:time"
+import "core:unicode/utf8"
 import "edit"
 import "input"
 import "layout"
@@ -73,6 +75,7 @@ Item :: struct {
 	style:  Style,
 	value:  string,
 	editor: ^edit.Edit,
+	masked: bool,
 	image:  u32,
 	clip:   Rect,
 	inner:  Rect,
@@ -80,6 +83,7 @@ Item :: struct {
 }
 
 UI :: struct {
+	updates: Updates,
 	font:      text.Font,
 	state:     input.State,
 	viewport:  Rect,
@@ -118,6 +122,7 @@ init :: proc(ui: ^UI, allocator := context.allocator, font_data: []u8 = text.DEF
 		return false
 	}
 	ui.allocator = allocator
+	ui.updates.owner = sync.current_thread_id()
 	ui.components = make(map[u64]^Component_Cache, allocator)
 	ui.states = make(map[u64]Kept, allocator)
 	ui.nodes = make([dynamic]layout.Node, allocator)
@@ -133,6 +138,7 @@ init :: proc(ui: ^UI, allocator := context.allocator, font_data: []u8 = text.DEF
 destroy :: proc(ui: ^UI) {
 	if ui == nil || !ui.font.ready do return
 	ui.building = false
+	drain_updates(ui, discard = true)
 	sweep(ui, all = true)
 	delete(ui.states)
 	sweep_components(ui, all = true)
@@ -168,6 +174,8 @@ invalidate :: proc(ui: ^UI) {
 // pixel_ratio is framebuffer pixels per logical unit. It only affects rasterization.
 begin :: proc(ui: ^UI, width, height: f32, style := Style{}, pixel_ratio: f32 = 1) -> Element {
 	assert(ui.font.ready && !ui.building)
+	drain_updates(ui)
+	ui.updates.in_frame = true
 	if ui.stale do sweep_components(ui, all = true)
 	runtime.arena_free_all(&ui.frame)
 	ui.frame_time = time.tick_now()
@@ -240,12 +248,30 @@ button :: proc(parent: Element, id: u64, value: string, style := Style{}) -> Ele
 // Keep the editor alive through the next begin or destroy. After invalidate, it may be
 // freed once the running callback returns.
 field :: proc(parent: Element, id: u64, editor: ^edit.Edit, style := Style{}) -> Element {
+	return build_field(parent, id, editor, style, false)
+}
+
+// Displays one asterisk per rune and consumes copy and cut. The application
+// still owns the plaintext editor and controls how long its bytes live.
+masked_field :: proc(parent: Element, id: u64, editor: ^edit.Edit, style := Style{}) -> Element {
+	return build_field(parent, id, editor, style, true)
+}
+
+@(private)
+build_field :: proc(parent: Element, id: u64, editor: ^edit.Edit, style: Style, masked: bool) -> Element {
 	assert(editor != nil, "field requires an editor")
 	s := style
 	s.id, s.focusable, s.clip = id, true, true
 	if s.padding == {} do s.padding = xy(10, 8)
 	if s.bg == {} do s.bg = rgb(0x182132)
-	el := label(parent, edit.value(editor), s)
+	value := edit.value(editor)
+	if masked {
+		mask := frame_slice(parent.ui, u8, utf8.rune_count_in_string(value))
+		for &ch in mask do ch = '*'
+		value = string(mask)
+	}
+	el := label(parent, value, s)
+	el.ui.items[el.index].masked = masked
 	el.ui.items[el.index].editor = editor
 	n := &el.ui.nodes[el.index]
 	if n.intrinsic.h == 0 {

@@ -34,26 +34,10 @@ list :: proc(
 	assert(row_height > 0 && row_height <= max(f32), "row_height must be finite and positive")
 	assert(viewport_height >= 0 && viewport_height <= max(f32), "viewport_height must be finite")
 
-	s := style
-	s.id, s.scroll, s.clip = id, scroll, true
-	s.height, s.min_height, s.max_height = viewport_height, viewport_height, viewport_height
-	s.grow, s.shrink, s.gap = 0, 0, 0
-	s.direction, s.align, s.justify = .Column, .Stretch, .Start
-	el := div(parent, s)
-
-	// Clamp before picking rows: count may have shrunk since the last frame.
-	height := max(viewport_height, s.padding.top + s.padding.bottom)
-	scroll.limit = max(0, f32(count) * row_height + s.padding.top + s.padding.bottom - height)
-	scroll.y = clamp(scroll.y, 0, scroll.limit)
-	// Layout treats a zero height as auto, so a zero viewport must stay empty.
-	if viewport_height == 0 {
-		scroll.y, scroll.limit = 0, 0
-		return el
-	}
-
-	top := scroll.y - s.padding.top
+	el, top, bottom := list_window(parent, id, scroll, f32(count)*row_height, viewport_height, style)
+	if viewport_height == 0 do return el
 	first := clamp(int(math.floor(top / row_height)) - LIST_OVERSCAN, 0, count)
-	last := clamp(int(math.ceil((top + height) / row_height)) + LIST_OVERSCAN, first, count)
+	last := clamp(int(math.ceil(bottom / row_height)) + LIST_OVERSCAN, first, count)
 
 	if first > 0 do div(el, Style{height = f32(first) * row_height})
 	for index in first ..< last {
@@ -65,4 +49,27 @@ list :: proc(
 	}
 	if last < count do div(el, Style{height = f32(count - last) * row_height})
 	return el
+}
+
+@(private)
+list_window :: proc(parent: Element, id: u64, scroll: ^Scroll, total, viewport_height: f32, style: Style) -> (Element, f32, f32) {
+	s := style
+	s.id, s.scroll, s.clip = id, scroll, true
+	s.height, s.min_height, s.max_height = viewport_height, viewport_height, viewport_height
+	s.grow, s.shrink, s.gap = 0, 0, 0
+	s.direction, s.align, s.justify = .Column, .Stretch, .Start
+	el := div(parent, s)
+
+	// Clamp before picking rows: count may have shrunk since the last frame.
+	height := max(viewport_height, s.padding.top + s.padding.bottom)
+	scroll.limit = max(0, total + s.padding.top + s.padding.bottom - height)
+	scroll.y = clamp(scroll.y, 0, scroll.limit)
+	// Layout treats a zero height as auto, so a zero viewport must stay empty.
+	if viewport_height == 0 {
+		scroll.y, scroll.limit = 0, 0
+		return el, 0, 0
+	}
+
+	top := scroll.y - s.padding.top
+	return el, top, top + height
 }

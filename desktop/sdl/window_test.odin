@@ -119,3 +119,15 @@ press_ownership_across_title_bar :: proc(t: ^testing.T) {
 	route_pointer(&w, up, .NORMAL, .Close)
 	testing.expect(t, ui.close_requested)
 }
+
+@(test)
+expanded_keys_and_layout_release :: proc(t: ^testing.T) {
+	w: Window
+	for code in ([]s.Scancode{.B, .F12, ._0, .SLASH}) {
+		key, ok := keyboard(&w, {scancode = code, down = true})
+		testing.expect(t, ok && key.key != .Unknown)
+	}
+	down, _ := keyboard(&w, {scancode = .C, key = s.K_J, mod = s.KMOD_CTRL, down = true})
+	up, _ := keyboard(&w, {scancode = .C})
+	testing.expect(t, down.key == .J && up.key == .J)
+}

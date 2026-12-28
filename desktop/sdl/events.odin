@@ -39,6 +39,20 @@ key_table := [512]input.Key{
 	s.Scancode.A = .A, s.Scancode.C = .C, s.Scancode.V = .V, s.Scancode.X = .X, s.Scancode.W = .W,
 	s.Scancode.S = .S, s.Scancode.D = .D, s.Scancode.Q = .Q, s.Scancode.E = .E, s.Scancode.F = .F,
 	s.Scancode.Y = .Y, s.Scancode.Z = .Z, s.Scancode.K = .K,
+	s.Scancode.B = .B, s.Scancode.G = .G, s.Scancode.H = .H, s.Scancode.I = .I, s.Scancode.J = .J,
+	s.Scancode.L = .L, s.Scancode.M = .M, s.Scancode.N = .N, s.Scancode.O = .O, s.Scancode.P = .P,
+	s.Scancode.R = .R, s.Scancode.T = .T, s.Scancode.U = .U,
+	s.Scancode.F1 = .F1, s.Scancode.F2 = .F2, s.Scancode.F3 = .F3, s.Scancode.F4 = .F4,
+	s.Scancode.F5 = .F5, s.Scancode.F6 = .F6, s.Scancode.F7 = .F7, s.Scancode.F8 = .F8,
+	s.Scancode.F9 = .F9, s.Scancode.F10 = .F10, s.Scancode.F11 = .F11, s.Scancode.F12 = .F12,
+	s.Scancode._1 = .D1, s.Scancode._2 = .D2, s.Scancode._3 = .D3, s.Scancode._4 = .D4,
+	s.Scancode._5 = .D5, s.Scancode._6 = .D6, s.Scancode._7 = .D7, s.Scancode._8 = .D8,
+	s.Scancode._9 = .D9, s.Scancode._0 = .D0,
+	s.Scancode.COMMA = .Comma, s.Scancode.PERIOD = .Period, s.Scancode.SLASH = .Slash,
+	s.Scancode.SEMICOLON = .Semicolon, s.Scancode.APOSTROPHE = .Apostrophe, s.Scancode.MINUS = .Minus,
+	s.Scancode.EQUALS = .Equal, s.Scancode.BACKSLASH = .Backslash,
+	s.Scancode.LEFTBRACKET = .Bracket_Left, s.Scancode.RIGHTBRACKET = .Bracket_Right,
+	s.Scancode.GRAVE = .Grave,
 }
 
 keyboard :: proc(w: ^Window, key: s.KeyboardEvent) -> (event: bf.Event, ok: bool) {

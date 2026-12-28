@@ -81,6 +81,7 @@ attach :: proc(
 	app.root = root
 	app.events = make([dynamic]bifrost.Event, context.allocator)
 	app.callback_ctx = context
+	app.ui.updates.wake = proc() { glfw.PostEmptyEvent() }
 	connect(app)
 	return .SUCCESS
 }
@@ -191,12 +192,13 @@ run :: proc(options: Options, view: View, model: rawptr = nil) -> vk.Result {
 	open(&app, options) or_return
 	defer close(&app)
 	for !app.ui.close_requested && !glfw.WindowShouldClose(app.window) {
-		if app.ui.dirty || len(app.events) != 0 {
+		if app.ui.dirty || bifrost.pending_updates(&app.ui) || len(app.events) != 0 {
 			glfw.PollEvents()
 		} else {
 			glfw.WaitEvents()
 		}
 		if glfw.WindowShouldClose(app.window) do break
+		bifrost.flush_updates(&app.ui)
 		if !app.ui.dirty && len(app.events) == 0 do continue
 		result := frame(&app, view, model)
 		#partial switch result {

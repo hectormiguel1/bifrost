@@ -9,6 +9,7 @@ import "layout"
 // including the presence and identity of nested models.
 component :: proc(parent: Element, id: u64, $build: proc(Element, ^$T), model: ^T, $hash: proc(^T) -> u64) {
 	call := Component_Call{
+		type = typeid_of(T),
 		model = model,
 		build = proc(p: Element, m: rawptr) { build(p, cast(^T)m) },
 		hash = proc(m: rawptr) -> u64 { return hash(cast(^T)m) },
@@ -41,13 +42,15 @@ component :: proc(parent: Element, id: u64, $build: proc(Element, ^$T), model: ^
 
 // Force a rebuild on the next frame even when the key is unchanged.
 // As with notify, call on the UI thread. Multiple requests coalesce.
-set_state :: proc(ui: ^UI, id: u64) {
+@(private)
+mark_dirty :: proc(ui: ^UI, id: u64) {
 	if c := ui.components[id]; c != nil do c.valid = false
 	notify(ui)
 }
 
 @(private)
 Component_Call :: struct {
+	type:  typeid,
 	model: rawptr,
 	build: proc(Element, rawptr),
 	hash:  proc(rawptr) -> u64,
@@ -71,7 +74,7 @@ Component_Node :: struct {
 @(private)
 Component_Cache :: struct {
 	call: Component_Call,
-	gen, key: u64,
+	gen, key, mount_id: u64,
 	valid: bool,
 	viewport: Rect,
 	ratio: f32,
@@ -103,6 +106,7 @@ visit_component :: proc(parent: Element, c: ^Component_Cache, call: Component_Ca
 	ui := parent.ui
 	if c.gen == ui.frame_gen do panic("Component IDs must be unique within a view")
 	c.gen = ui.frame_gen
+	if c.call != call do c.mount_id = 0
 	key := call.hash(call.model)
 	s := &ui.items[parent.index].style
 	if c.valid && !ui.stale && c.key == key && c.call == call &&

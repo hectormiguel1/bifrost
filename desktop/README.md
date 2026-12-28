@@ -34,7 +34,15 @@ render_redraw    :: proc(r: ^Render) // present the current packet again
 
 ## Requesting a frame
 
-`bifrost.notify` sets the UI's dirty flag. During an animation, call it from the [view](../README.md#animating-a-widget) until the motion ends. A sleeping GLFW loop also needs an event to wake it.
+For a mounted widget, copy `counter.target` on the UI thread and pass the copy to the worker. The worker calls `bifrost.set_state(target, amount, add)`. The callback receives the current model pointer and the amount on the UI thread. A worker should never read the live counter to find its target.
+
+The first queued change wakes the GLFW or SDL3 loop. Up to 64 changes can wait per UI. A result of `.Queued` means the queue accepted the change. If the widget disappears or the tree is invalidated before delivery, Bifröst drops the change. Handle `.Full` or `.Failed` at the producer. For example, a progress reporter can keep its latest value for the next attempt.
+
+The UI drains a batch before rebuilding the view. Hiding a child in one callback leaves it mounted for the remaining callbacks in that batch. If you need to free its model immediately, call `bifrost.invalidate` first. That also drops the remaining changes for the old tree.
+
+Values are copied shallowly. Keep any referenced memory alive through delivery or shutdown. Stop and join all senders before destroying the UI. The [updates example](../examples/updates) uses `open` and `close` so the application controls that order.
+
+If you drive a custom event loop, install `ui.updates.wake` before starting workers. This callback runs on the sending thread. Have it wake the loop, then call `bifrost.flush_updates` on the UI thread before checking the dirty flag. `begin` also drains queued changes.
 
 With `open_threaded` or `attach_threaded`, pass `app.render` to workers that need to signal the window. Keep `app.ui` on the main thread.
 
@@ -45,7 +53,7 @@ With `open_threaded` or `attach_threaded`, pass `app.render` to workers that nee
 | A worker has data for the render thread | Call `render_wake` to schedule `hooks.poll`. |
 | Only an image's contents changed | From a render hook, call `render_redraw` to present the last draw list again without calling the view. Synchronize writes to the image before sampling it. |
 
-For a single-threaded window with background jobs, use `open` and drive the event loop yourself. Have the worker queue its result and call `glfw.PostEmptyEvent()`. After `glfw.WaitEvents()` returns, drain the queue into the model and call `frame` on the main thread. An empty event alone won't make `desktop.run` call the view.
+If you use your own queue with a single-threaded GLFW window, post an empty event after enqueueing a result. Drain the queue on the UI thread and call `frame` after applying the changes.
 
 `publish` dispatches queued events, builds the view and hands off a draw list without waiting for the GPU. On a threaded app, `frame` calls `publish`.
 

@@ -11,7 +11,7 @@ A click lands on the button you saw in the last frame. Its handler updates the m
 
 Bifröst combines a per-frame view with retained components. Each UI build starts at the root. Calls such as `ui.label` and `ui.button` describe elements for that frame. At a [mounted widget](views.md#mount-a-widget-model), Bifröst can reuse the elements and text it saved on an earlier build. It checks nested widgets independently.
 
-In a small app, a click handler can update a struct directly. In an MVVM app, it can invoke a command on the view model. For background work, [wake the main thread](../desktop/README.md#requesting-a-frame) and apply the result there. Use `ui.set_state` to force a particular widget's builder to run even if its model hash hasn't changed.
+The application owns the model. A click can call `counter->set_state(change)` or update a field that the widget hashes. In an MVVM app the same handler can call a command on the view model. A worker can [queue a result](../desktop/README.md#requesting-a-frame) for a mounted widget. Its callback runs on the UI thread.
 
 ### One tree per frame
 
@@ -21,7 +21,7 @@ The [dispatcher](../events.odin) uses the last finished tree until you start a n
 
 ### What a counter update costs
 
-Suppose you mount a counter inside a cached toolbar. Clicking the counter changes its hash. Bifröst runs the counter builder again and reuses the rest of the toolbar if its inputs still match.
+Suppose you mount a counter inside a cached toolbar. Clicking the counter marks its entry in the component map dirty. Finding the entry takes one ID lookup. Bifröst runs the counter builder again and reuses the rest of the toolbar if its inputs still match.
 
 Going from 9 to 10 can make the label wider and push the next button over. [Layout](../layout/layout.odin) checks for that change independently. It can reuse bounds when the viewport, tree structure, layout styles and relevant text sizes match. If you give the label both a fixed width and a fixed height, changes to its measured text size no longer require a layout pass.
 

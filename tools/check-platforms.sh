@@ -2,6 +2,9 @@
 # Compile real objects without invoking a cross-linker or running foreign binaries.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Compiler intermediates stay under this checkout's build/, not /tmp.
+mkdir -p build/tmp
+export TMPDIR="$PWD/build/tmp" TEMP="$PWD/build/tmp" TMP="$PWD/build/tmp"
 odin=${ODIN:-odin}
 flags=(-vet -strict-style -build-mode:obj)
 tests=(-define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true)

@@ -105,7 +105,7 @@ pump :: proc(app: ^App, view: View, model: rawptr = nil, timeout: f64 = -1) -> v
 	if app == nil || app.window == nil || app.render == nil || view == nil do return .ERROR_INITIALIZATION_FAILED
 	r := app.render
 	// UI changes wait for the pending frame; its consumption posts an event that wakes this wait.
-	busy := len(app.events) != 0 || sync.atomic_load(&r.repaint) || app.ui.dirty && !mailbox_pending(&r.mail)
+	busy := bifrost.pending_updates(&app.ui) || len(app.events) != 0 || sync.atomic_load(&r.repaint) || app.ui.dirty && !mailbox_pending(&r.mail)
 	if busy || timeout == 0 {
 		glfw.PollEvents()
 	} else if timeout < 0 {
@@ -114,6 +114,7 @@ pump :: proc(app: ^App, view: View, model: rawptr = nil, timeout: f64 = -1) -> v
 		glfw.WaitEventsTimeout(timeout)
 	}
 	if glfw.WindowShouldClose(app.window) || app.ui.close_requested do return .SUCCESS
+	bifrost.flush_updates(&app.ui)
 	repaint := sync.atomic_exchange(&r.repaint, false)
 	if repaint do app.ui.dirty = true
 	if f := render_failure(r); f != .SUCCESS do return f

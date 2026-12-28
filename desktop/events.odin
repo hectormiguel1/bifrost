@@ -201,6 +201,19 @@ key_table := [glfw.KEY_LAST + 1]input.Key{
 	glfw.KEY_A = .A, glfw.KEY_C = .C, glfw.KEY_V = .V, glfw.KEY_X = .X, glfw.KEY_W = .W, glfw.KEY_S = .S,
 	glfw.KEY_D = .D, glfw.KEY_Q = .Q, glfw.KEY_E = .E, glfw.KEY_F = .F, glfw.KEY_Y = .Y, glfw.KEY_Z = .Z,
 	glfw.KEY_K = .K,
+	glfw.KEY_B = .B, glfw.KEY_G = .G, glfw.KEY_H = .H, glfw.KEY_I = .I, glfw.KEY_J = .J, glfw.KEY_L = .L,
+	glfw.KEY_M = .M, glfw.KEY_N = .N, glfw.KEY_O = .O, glfw.KEY_P = .P, glfw.KEY_R = .R, glfw.KEY_T = .T,
+	glfw.KEY_U = .U,
+	glfw.KEY_F1 = .F1, glfw.KEY_F2 = .F2, glfw.KEY_F3 = .F3, glfw.KEY_F4 = .F4, glfw.KEY_F5 = .F5,
+	glfw.KEY_F6 = .F6, glfw.KEY_F7 = .F7, glfw.KEY_F8 = .F8, glfw.KEY_F9 = .F9, glfw.KEY_F10 = .F10,
+	glfw.KEY_F11 = .F11, glfw.KEY_F12 = .F12,
+	glfw.KEY_0 = .D0, glfw.KEY_1 = .D1, glfw.KEY_2 = .D2, glfw.KEY_3 = .D3, glfw.KEY_4 = .D4,
+	glfw.KEY_5 = .D5, glfw.KEY_6 = .D6, glfw.KEY_7 = .D7, glfw.KEY_8 = .D8, glfw.KEY_9 = .D9,
+	glfw.KEY_COMMA = .Comma, glfw.KEY_PERIOD = .Period, glfw.KEY_SLASH = .Slash,
+	glfw.KEY_SEMICOLON = .Semicolon, glfw.KEY_APOSTROPHE = .Apostrophe, glfw.KEY_MINUS = .Minus,
+	glfw.KEY_EQUAL = .Equal, glfw.KEY_BACKSLASH = .Backslash,
+	glfw.KEY_LEFT_BRACKET = .Bracket_Left, glfw.KEY_RIGHT_BRACKET = .Bracket_Right,
+	glfw.KEY_GRAVE_ACCENT = .Grave,
 }
 
 @(private)
