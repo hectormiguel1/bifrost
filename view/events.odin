@@ -13,6 +13,11 @@ Clipboard :: struct {
 	set:  proc(user: rawptr, value: string) -> bool,
 }
 
+// A pointer press inside this element still activates controls without blurring the focused editor.
+keep_focus_on_press :: proc(el: Element) {
+	el.ui.items[el.index].keep_focus = true
+}
+
 // Focus a target in the last finished tree. ID zero clears focus.
 focus :: proc(ui: ^UI, id: u64) -> bool {
 	if ui == nil || !ui.font.ready || ui.building || ui.stale do return false
@@ -70,6 +75,16 @@ dispatch :: proc(ui: ^UI, event: Event) -> Result {
 	if event.kind == .Down || event.kind == .Blur || event.kind == .Key_Down && event.key == .Escape do ui.paged = 0
 	before := ui.state
 	result := input.dispatch(&ui.state, ui.targets[:], event)
+	if event.kind == .Down && event.button == .Primary && result.target != 0 {
+		i, ok := ui.indices[result.target]
+		for ok && i >= 0 {
+			if ui.items[i].keep_focus {
+				ui.state.focused = before.focused
+				break
+			}
+			i = ui.nodes[i].parent
+		}
+	}
 	if event.kind == .Down && event.button != .Primary && result.target == 0 &&
 	   before.pressed == 0 && before.aux == 0 && ui.state.hovered != 0 {
 		result = capture_ancestor(ui, event)

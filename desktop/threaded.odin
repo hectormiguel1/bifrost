@@ -1,4 +1,4 @@
-// Threaded mode: the render thread owns Vulkan presentation, main owns GLFW and layout.
+// Threaded mode: the render thread owns Vulkan presentation, main owns events and layout.
 package desktop
 
 import "base:runtime"
@@ -21,6 +21,16 @@ attach_threaded :: proc(
 	return start_threaded(app, hooks)
 }
 
+// Borrow a host event driver and Vulkan destination through close. The host
+// keeps its window, surface and device. Call pump on the host's UI thread.
+attach_driver_threaded :: proc(
+	app: ^App, driver: Driver, destination: present.Handles, root := bifrost.Style{}, hooks := Render_Hooks{},
+) -> vk.Result {
+	if driver.size == nil || driver.wait == nil || driver.wake == nil do return .ERROR_INITIALIZATION_FAILED
+	attach_host(app, nil, driver, destination, root, nil) or_return
+	return start_threaded(app, hooks)
+}
+
 // Hands the Vulkan state and a copy of the font atlas to the render thread. Any failure closes the app.
 @(private)
 start_threaded :: proc(app: ^App, hooks: Render_Hooks) -> (result: vk.Result) {
@@ -29,6 +39,7 @@ start_threaded :: proc(app: ^App, hooks: Render_Hooks) -> (result: vk.Result) {
 	r, err := new(Render, allocator)
 	if err != nil do return .ERROR_OUT_OF_HOST_MEMORY
 	r.hooks = hooks
+	r.wake_ui = app.ui.updates.wake
 	if !mailbox_init(&r.mail, allocator = allocator) {
 		free(r, allocator)
 		return .ERROR_OUT_OF_HOST_MEMORY
@@ -54,10 +65,10 @@ start_threaded :: proc(app: ^App, hooks: Render_Hooks) -> (result: vk.Result) {
 close_threaded :: proc(app: ^App) {
 	r := app.render
 	if r.thread != nil {
-		// Keep pumping events: the render thread posts an empty event when it has finished.
+		// Keep pumping events: the render thread wakes the host when it has finished.
 		sync.atomic_store(&r.stop, true)
 		render_wake(r)
-		for !sync.atomic_load(&r.done) do glfw.WaitEventsTimeout(0.005)
+		for !sync.atomic_load(&r.done) do wait_events(app, 0.005)
 	}
 	render_stop(r)
 	mailbox_destroy(&r.mail)
@@ -68,12 +79,12 @@ close_threaded :: proc(app: ^App) {
 
 // Copies the frame into the write slot and hands it to the render thread. Never waits for the GPU.
 publish :: proc(app: ^App, view: View, model: rawptr = nil) -> vk.Result {
-	if app == nil || app.window == nil || app.render == nil || view == nil do return .ERROR_INITIALIZATION_FAILED
+	if !attached(app) || app.render == nil || view == nil do return .ERROR_INITIALIZATION_FAILED
 	r := app.render
 	if f := render_failure(r); f != .SUCCESS do return f
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	drain(app)
-	w, h, extent, ok := window_size(app.window)
+	w, h, extent, ok := window_size(app)
 	p := mailbox_write(&r.mail)
 	if !ok {
 		// A zero packet tells the render thread to stop presenting until the window has a size.
@@ -99,21 +110,28 @@ publish :: proc(app: ^App, view: View, model: rawptr = nil) -> vk.Result {
 	return .SUCCESS
 }
 
-// Handles events, then publishes if the UI changed or the render thread asked for a repaint.
-// timeout < 0 waits for an event, 0 only polls, > 0 waits at most that many seconds.
-pump :: proc(app: ^App, view: View, model: rawptr = nil, timeout: f64 = -1) -> vk.Result {
-	if app == nil || app.window == nil || app.render == nil || view == nil do return .ERROR_INITIALIZATION_FAILED
-	r := app.render
-	// UI changes wait for the pending frame; its consumption posts an event that wakes this wait.
-	busy := bifrost.pending_updates(&app.ui) || len(app.events) != 0 || sync.atomic_load(&r.repaint) || app.ui.dirty && !mailbox_pending(&r.mail)
-	if busy || timeout == 0 {
+@(private)
+wait_events :: proc(app: ^App, timeout: f64) {
+	if app.driver.wait != nil {
+		app.driver.wait(app.driver.user, timeout)
+	} else if timeout == 0 {
 		glfw.PollEvents()
 	} else if timeout < 0 {
 		glfw.WaitEvents()
 	} else {
 		glfw.WaitEventsTimeout(timeout)
 	}
-	if glfw.WindowShouldClose(app.window) || app.ui.close_requested do return .SUCCESS
+}
+
+// Handles events, then publishes if the UI changed or the render thread asked for a repaint.
+// timeout < 0 waits for an event, 0 only polls, > 0 waits at most that many seconds.
+pump :: proc(app: ^App, view: View, model: rawptr = nil, timeout: f64 = -1) -> vk.Result {
+	if !attached(app) || app.render == nil || view == nil do return .ERROR_INITIALIZATION_FAILED
+	r := app.render
+	// UI changes wait for the pending frame; its consumption posts an event that wakes this wait.
+	busy := bifrost.pending_updates(&app.ui) || len(app.events) != 0 || sync.atomic_load(&r.repaint) || app.ui.dirty && !mailbox_pending(&r.mail)
+	wait_events(app, 0 if busy || app.ui.close_requested else timeout)
+	if app.ui.close_requested || (app.window != nil && glfw.WindowShouldClose(app.window)) do return .SUCCESS
 	bifrost.flush_updates(&app.ui)
 	repaint := sync.atomic_exchange(&r.repaint, false)
 	if repaint do app.ui.dirty = true

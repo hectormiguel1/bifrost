@@ -1,7 +1,6 @@
 #+private
 package sdl
 
-import "core:c"
 import "core:strings"
 import s "vendor:sdl3"
 import bf "../.."
@@ -78,7 +77,7 @@ keyboard :: proc(w: ^Window, key: s.KeyboardEvent) -> (event: bf.Event, ok: bool
 // A release belongs to the surface that received the press, even after
 // crossing a resize edge. Native move/resize can consume both events.
 pointer :: proc(w: ^Window, e: bf.Event) {
-	hit, button := window_region(w.handle, c.int(e.x), c.int(e.y))
+	hit, button := window_region(w.handle, w, e.x, e.y)
 	if w.hover != button {
 		w.hover = button
 		bf.notify(&w.app.ui)
@@ -108,18 +107,47 @@ route_pointer :: proc(w: ^Window, e: bf.Event, hit: s.HitTestResult, button: Con
 		}
 		w.buttons += {e.button}
 	}
-	bf.dispatch(&w.app.ui, e)
+	dispatch_scaled(w, e)
+}
+
+dispatch_scaled :: proc(w: ^Window, e: bf.Event) {
+	event := e
+	scale := window_scale(w)
+	event.x /= scale
+	event.y /= scale
+	bf.dispatch(&w.app.ui, event)
+}
+
+// The window an event names. Zero means synthetic or global (quit, user), which always reaches the window.
+owner_id :: proc(ev: ^s.Event) -> s.WindowID {
+	#partial switch ev.type {
+	case .KEY_DOWN, .KEY_UP: return ev.key.windowID
+	case .TEXT_INPUT: return ev.text.windowID
+	case .MOUSE_WHEEL: return ev.wheel.windowID
+	case .MOUSE_MOTION: return ev.motion.windowID
+	case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP: return ev.button.windowID
+	case .WINDOW_CLOSE_REQUESTED, .WINDOW_EXPOSED, .WINDOW_SHOWN, .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED,
+	     .WINDOW_RESTORED, .WINDOW_MAXIMIZED, .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN,
+	     .WINDOW_MOUSE_LEAVE, .WINDOW_FOCUS_LOST:
+		return ev.window.windowID
+	}
+	return 0
 }
 
 dispatch :: proc(w: ^Window, ev: ^s.Event) {
+	if id := owner_id(ev); id != 0 && id != s.GetWindowID(w.handle) do return
 	ui := &w.app.ui
 	e: bf.Event
 	#partial switch ev.type {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED:
 		ui.close_requested = true
 		return
-	case .WINDOW_EXPOSED, .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_RESTORED,
-	     .WINDOW_MAXIMIZED, .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN, .WINDOW_SHOWN:
+	case .WINDOW_EXPOSED, .WINDOW_SHOWN:
+		bf.notify(ui)
+		return
+	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_RESTORED, .WINDOW_MAXIMIZED,
+	     .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN:
+		if w.resize != nil do w.resize(w)
 		bf.notify(ui)
 		return
 	case .WINDOW_MOUSE_LEAVE, .WINDOW_FOCUS_LOST:
@@ -168,5 +196,5 @@ dispatch :: proc(w: ^Window, ev: ^s.Event) {
 		}
 	case: return
 	}
-	bf.dispatch(ui, e)
+	dispatch_scaled(w, e)
 }

@@ -21,9 +21,21 @@ Options :: struct {
 
 View :: #type proc(root: bifrost.Element, model: rawptr)
 
+// Borrowed host callbacks. size returns logical units and drawable pixels,
+// with ok=false while minimized. wait dispatches input to app.ui, including
+// on a zero-time poll, and sets ui.close_requested on quit. wake must be
+// safe on any thread and interrupt a blocked wait.
+Driver :: struct {
+	user: rawptr,
+	size: proc(user: rawptr) -> (w, h: c.int, extent: vk.Extent2D, ok: bool),
+	wait: proc(user: rawptr, timeout: f64),
+	wake: proc(),
+}
+
 App :: struct {
 	host:        host.Host,
 	window:      glfw.WindowHandle,
+	driver:      Driver, // custom hosts have no GLFW window
 	using graphics: Graphics,
 	ui:          bifrost.UI,
 	root:        bifrost.Style,
@@ -33,9 +45,16 @@ App :: struct {
 	keys:        Key_Map, // key sent by each held physical key's press
 }
 
+@(private)
+attached :: proc(app: ^App) -> bool {
+	return app != nil && (app.window != nil || app.driver.size != nil)
+}
+
 // Window size in window units and framebuffer extent in pixels. ok=false while the window has no area.
 @(private)
-window_size :: proc(window: glfw.WindowHandle) -> (w, h: c.int, extent: vk.Extent2D, ok: bool) {
+window_size :: proc(app: ^App) -> (w, h: c.int, extent: vk.Extent2D, ok: bool) {
+	if app.driver.size != nil do return app.driver.size(app.driver.user)
+	window := app.window
 	fw, fh: c.int
 	w, h = glfw.GetWindowSize(window)
 	fw, fh = glfw.GetFramebufferSize(window)
@@ -52,7 +71,7 @@ drain :: proc(app: ^App) {
 
 // Keep app at a stable address. Call GLFW-facing procedures on the main thread.
 open :: proc(app: ^App, options: Options) -> (result: vk.Result) {
-	if app == nil || app.window != nil do return .ERROR_INITIALIZATION_FAILED
+	if app == nil || attached(app) do return .ERROR_INITIALIZATION_FAILED
 	host.open(&app.host, options.title, options.width, options.height, !options.hidden) or_return
 	h := &app.host
 	result = attach(app, h.window, host.present_handles(h), options.root)
@@ -68,21 +87,35 @@ attach :: proc(
 	app: ^App, window: glfw.WindowHandle, destination: present.Handles,
 	root := bifrost.Style{}, images: []vk.DescriptorImageInfo = nil,
 ) -> vk.Result {
+	if window == nil do return .ERROR_INITIALIZATION_FAILED
+	return attach_host(app, window, {}, destination, root, images)
+}
+
+@(private)
+attach_host :: proc(
+	app: ^App, window: glfw.WindowHandle, driver: Driver, destination: present.Handles,
+	root: bifrost.Style, images: []vk.DescriptorImageInfo,
+) -> vk.Result {
 	h := destination
-	if app == nil || app.window != nil || window == nil || h.instance == nil ||
+	if app == nil || attached(app) || h.instance == nil ||
 	   h.physical == nil || h.device == nil || h.queue == nil || h.surface == {} ||
 	   h.api == nil || (h.lock == nil) != (h.unlock == nil) ||
-	   h.resolve == nil || glfw.GetWindowUserPointer(window) != nil {
+	   h.resolve == nil || (window != nil && glfw.GetWindowUserPointer(window) != nil) {
 		return .ERROR_INITIALIZATION_FAILED
 	}
 	if !bifrost.init(&app.ui) do return .ERROR_INITIALIZATION_FAILED
-	app.window, app.destination, app.images = window, destination, images
+	app.window, app.driver = window, driver
+	app.destination, app.images = destination, images
 	app.font_pixels, app.font_width, app.font_height = app.ui.font.pixels, app.ui.font.width, app.ui.font.height
 	app.root = root
 	app.events = make([dynamic]bifrost.Event, context.allocator)
 	app.callback_ctx = context
-	app.ui.updates.wake = proc() { glfw.PostEmptyEvent() }
-	connect(app)
+	if window != nil {
+		app.ui.updates.wake = proc() { glfw.PostEmptyEvent() }
+		connect(app)
+	} else {
+		app.ui.updates.wake = driver.wake
+	}
 	return .SUCCESS
 }
 
@@ -94,20 +127,20 @@ release_target :: proc(app: ^App) {
 }
 
 close :: proc(app: ^App) {
-	if app == nil || app.window == nil do return
-	disconnect(app.window)
+	if !attached(app) do return
+	if app.window != nil do disconnect(app.window)
 	if app.render != nil do close_threaded(app)
 	release_target(app)
 	gpu.destroy(&app.renderer)
 	bifrost.destroy(&app.ui)
 	delete(app.events)
-	if app.host.glfw_owned do host.close(&app.host)
-	app^ = {}
+	if app.window != nil && app.host.glfw_owned do host.close(&app.host)
+	app^ = {host = app.host} // a custom host may still need to release its Vulkan objects
 }
 
 // Borrow this window's Vulkan handles. The application retains their lifetime.
 handles :: proc(app: ^App) -> gpu.Handles {
-	if app == nil || app.window == nil do return {}
+	if !attached(app) do return {}
 	return present.gpu_handles(app.destination)
 }
 
@@ -121,7 +154,7 @@ target :: proc(app: ^App, extent: vk.Extent2D) -> vk.Result {
 // Updates the descriptor slice borrowed at attach. On success the previous
 // view is no longer used by this app. Other users retire their own work.
 set_image :: proc(app: ^App, index: u32, image: vk.DescriptorImageInfo) -> vk.Result {
-	if app == nil || app.window == nil do return .ERROR_INITIALIZATION_FAILED
+	if !attached(app) do return .ERROR_INITIALIZATION_FAILED
 	graphics_set_image(&app.graphics, index, image) or_return
 	bifrost.notify(&app.ui)
 	return .SUCCESS
@@ -133,11 +166,11 @@ set_image :: proc(app: ^App, index: u32, image: vk.DescriptorImageInfo) -> vk.Re
 // invalidate and the callback returns, its borrowed state may be freed, otherwise keep it
 // alive until the rebuild. The caller controls event pumping.
 frame :: proc(app: ^App, view: View, model: rawptr = nil) -> (result: vk.Result) {
-	if app == nil || app.window == nil || view == nil do return .ERROR_INITIALIZATION_FAILED
+	if !attached(app) || view == nil do return .ERROR_INITIALIZATION_FAILED
 	if app.render != nil do return publish(app, view, model)
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	drain(app)
-	w, h, extent, ok := window_size(app.window)
+	w, h, extent, ok := window_size(app)
 	if !ok {
 		app.ui.dirty = false
 		return .NOT_READY

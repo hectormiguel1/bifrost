@@ -323,11 +323,15 @@ render_fatal_failure_notifies_main :: proc(t: ^testing.T) {
 	f := Render_Test_Fake{results = []vk.Result{.ERROR_DEVICE_LOST}}
 	if !render_test_direct(t, &r, &f) do return
 	defer mailbox_destroy(&r.mail)
+	wakes: int
+	context.user_ptr = &wakes
+	r.wake_ui = proc() { (cast(^int)context.user_ptr)^ += 1 }
 	render_test_publish(&r, 3, {3, 3})
 	testing.expect_value(t, render_step(&r), time.Duration(0))
 	testing.expect_value(t, render_failure(&r), vk.Result.ERROR_DEVICE_LOST)
-	// Main is parked in WaitEvents; this flag is what wakes it.
+	// A waiting host gets both the acquire wake and the error notification.
 	testing.expect(t, sync.atomic_load(&r.repaint))
+	testing.expect_value(t, wakes, 2)
 }
 
 @(test)

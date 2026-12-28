@@ -72,6 +72,7 @@ Element :: struct {
 
 @(private)
 Item :: struct {
+	keep_focus: bool,
 	style:  Style,
 	value:  string,
 	editor: ^edit.Edit,

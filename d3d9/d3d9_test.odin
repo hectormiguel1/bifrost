@@ -1,6 +1,6 @@
 package d3d9
 
-import "base:runtime"
+@(require) import "base:runtime"
 import "core:testing"
 @(require) import "core:dynlib"
 @(require) import "core:fmt"
@@ -8,6 +8,7 @@ import "core:testing"
 @(require) import "core:sync"
 @(require) import "core:thread"
 @(require) import "vendor:glfw"
+@(require) import sdl "vendor:sdl3"
 @(require) import vk "vendor:vulkan"
 @(require) import "../dxvk"
 
@@ -226,7 +227,7 @@ when ODIN_OS == .Windows || ODIN_OS == .Linux {
 
 when ODIN_OS == .Linux {
 	// Opens d with DXVK_WSI_DRIVER set to driver, then restores the variable. Caller holds live_glfw_lock.
-	open_with_wsi_driver :: proc(t: ^testing.T, d: ^Device, driver: string) -> bool {
+	open_with_wsi_driver :: proc(t: ^testing.T, d: ^Device, driver: string, use_sdl := false) -> bool {
 		saved, found := os.lookup_env("DXVK_WSI_DRIVER", context.temp_allocator)
 		defer if found {
 			_ = os.set_env("DXVK_WSI_DRIVER", saved)
@@ -234,7 +235,7 @@ when ODIN_OS == .Linux {
 			_ = os.unset_env("DXVK_WSI_DRIVER")
 		}
 		testing.expect_value(t, os.set_env("DXVK_WSI_DRIVER", driver), nil)
-		return open(d)
+		return open_sdl(d) if use_sdl else open(d)
 	}
 }
 
@@ -512,6 +513,74 @@ unit_open_refuses_busy_device :: proc(t: ^testing.T) {
 		expected.error = "d3d9: driver busy"
 		testing.expect(t, !open(&dev))
 		testing.expect_value(t, dev, expected)
+		testing.expect(t, !open_sdl(nil))
+		testing.expect(t, !open_sdl(&dev))
+		testing.expect_value(t, dev, expected)
+	}
+}
+
+when ODIN_OS == .Windows || ODIN_OS == .Linux {
+	@(private = "file")
+	@(thread_local)
+	fake_sdl_destroyed: ^sdl.Window
+	@(private = "file")
+	@(thread_local)
+	fake_sdl_cleanup_calls: int
+
+	@(private = "file")
+	fake_sdl_cleanup :: proc(window: ^sdl.Window) {
+		fake_sdl_destroyed = window
+		fake_sdl_cleanup_calls += 1
+	}
+}
+
+@(test)
+unit_open_sdl_guards_and_lifetime :: proc(t: ^testing.T) {
+	when ODIN_OS != .Windows && ODIN_OS != .Linux {
+		return
+	} else {
+		when ODIN_OS == .Windows {
+			#assert(!SDL3_WSI)
+		}
+		when !SDL3_WSI {
+			unavailable: Device
+			testing.expect(t, !open_sdl(&unavailable))
+			testing.expect_value(t, unavailable, Device{error = "d3d9: SDL3 WSI unavailable"})
+		} else when !BIFROST_LIVE_TESTS {
+			sync.mutex_lock(&live_glfw_lock)
+			defer sync.mutex_unlock(&live_glfw_lock)
+			driver_guard: Device
+			testing.expect(t, !open_with_wsi_driver(t, &driver_guard, "GLFW", true))
+			testing.expect_value(t, driver_guard, Device{error = "d3d9: DXVK_WSI_DRIVER must be SDL3"})
+			video_guard: Device
+			testing.expect(t, !open_with_wsi_driver(t, &video_guard, "SDL3", true))
+			testing.expect(t, video_guard.error == "d3d9: SDL unavailable" || video_guard.error == "d3d9: library not found")
+			testing.expect(t, video_guard.library == nil && video_guard.sdl_window == nil)
+		}
+
+		// Refused close must keep the SDL window and video ref alive; closing after targets drop cleans up once.
+		fake_sdl_destroyed = nil
+		fake_sdl_cleanup_calls = 0
+		sentinel := cast(^sdl.Window)rawptr(uintptr(2))
+		dev := Device{sdl_window = sentinel, sdl_cleanup = fake_sdl_cleanup, targets = 1}
+		testing.expect(t, !close(&dev))
+		testing.expect_value(t, dev.error, "d3d9: targets live")
+		testing.expect_value(t, dev.sdl_window, sentinel)
+		testing.expect_value(t, fake_sdl_cleanup_calls, 0)
+		dev.targets = 0
+		testing.expect(t, close(&dev))
+		testing.expect_value(t, fake_sdl_cleanup_calls, 1)
+		testing.expect_value(t, fake_sdl_destroyed, sentinel)
+		testing.expect_value(t, dev, Device{})
+
+		// Video-ref-only state matches CreateWindow failing after InitSubSystem succeeded: cleanup still runs with nil.
+		fake_sdl_destroyed = sentinel
+		fake_sdl_cleanup_calls = 0
+		ref_only := Device{sdl_cleanup = fake_sdl_cleanup}
+		testing.expect(t, close(&ref_only))
+		testing.expect_value(t, fake_sdl_cleanup_calls, 1)
+		testing.expect_value(t, fake_sdl_destroyed, (^sdl.Window)(nil))
+		testing.expect_value(t, ref_only, Device{})
 	}
 }
 
@@ -547,9 +616,27 @@ unit_open_refuses_without_vulkan :: proc(t: ^testing.T) {
 			defer dxvk_library = saved
 		}
 
+		saved_driver, had_driver := os.lookup_env("DXVK_WSI_DRIVER", context.temp_allocator)
+		defer if had_driver {
+			_ = os.set_env("DXVK_WSI_DRIVER", saved_driver)
+		} else {
+			_ = os.unset_env("DXVK_WSI_DRIVER")
+		}
+
+		// Failed open restores an unset or empty DXVK_WSI_DRIVER instead of leaving GLFW behind.
+		testing.expect(t, os.unset_env("DXVK_WSI_DRIVER"))
 		dev: Device
-		testing.expect(t, !open_with_wsi_driver(t, &dev, "GLFW"))
+		testing.expect(t, !open(&dev))
 		testing.expect_value(t, dev, Device{error = "d3d9: Vulkan unavailable"})
+		_, found := os.lookup_env("DXVK_WSI_DRIVER", context.temp_allocator)
+		testing.expect(t, !found)
+
+		testing.expect_value(t, os.set_env("DXVK_WSI_DRIVER", ""), nil)
+		dev = {}
+		testing.expect(t, !open(&dev))
+		testing.expect_value(t, dev, Device{error = "d3d9: Vulkan unavailable"})
+		val, found_empty := os.lookup_env("DXVK_WSI_DRIVER", context.temp_allocator)
+		testing.expect(t, found_empty && val == "")
 	}
 }
 
@@ -724,27 +811,35 @@ live_glfw_hints_restored_after_open :: proc(t: ^testing.T) {
 
 @(test)
 d3d9_defrag_off_config :: proc(t: ^testing.T) {
-	cases := [?]struct{ user, want: string }{
-		{"", "dxvk.enableMemoryDefrag = False"},
-		{"dxvk.numCompilerThreads = 2", "dxvk.enableMemoryDefrag = False;dxvk.numCompilerThreads = 2"},
-		{"dxvk.numCompilerThreads = 2;", "dxvk.enableMemoryDefrag = False;dxvk.numCompilerThreads = 2;"},
-		{"dxvk.enableMemoryDefragX = True", "dxvk.enableMemoryDefrag = False;dxvk.enableMemoryDefragX = True"},
-		{"dxvk.numCompilerThreads = 2;[other.exe];dxvk.hud = fps", "dxvk.enableMemoryDefrag = False;dxvk.numCompilerThreads = 2;[other.exe];dxvk.hud = fps"},
-		{"dxvk.enableMemoryDefrag = True", ""},
-		{"dxvk.hud = fps;dxvk.enableMemoryDefrag=Auto;dxvk.x = 1", ""},
-	}
-	for c in cases {
-		got, err := defrag_off_config(c.user)
-		testing.expect_value(t, err, runtime.Allocator_Error.None)
-		testing.expect_value(t, got, c.want)
-		delete(got)
+	when ODIN_OS != .Windows && ODIN_OS != .Linux {
+		return
+	} else {
+		cases := [?]struct{ user, want: string }{
+			{"", "dxvk.enableMemoryDefrag = False"},
+			{"dxvk.numCompilerThreads = 2", "dxvk.enableMemoryDefrag = False;dxvk.numCompilerThreads = 2"},
+			{"dxvk.numCompilerThreads = 2;", "dxvk.enableMemoryDefrag = False;dxvk.numCompilerThreads = 2;"},
+			{"dxvk.enableMemoryDefragX = True", "dxvk.enableMemoryDefrag = False;dxvk.enableMemoryDefragX = True"},
+			{"dxvk.numCompilerThreads = 2;[other.exe];dxvk.hud = fps", "dxvk.enableMemoryDefrag = False;dxvk.numCompilerThreads = 2;[other.exe];dxvk.hud = fps"},
+			{"dxvk.enableMemoryDefrag = True", ""},
+			{"dxvk.hud = fps;dxvk.enableMemoryDefrag=Auto;dxvk.x = 1", ""},
+		}
+		for c in cases {
+			got, err := defrag_off_config(c.user)
+			testing.expect_value(t, err, runtime.Allocator_Error.None)
+			testing.expect_value(t, got, c.want)
+			delete(got)
+		}
 	}
 }
 
 @(test)
 d3d9_config_fits :: proc(t: ^testing.T) {
-	buf: [260]u8
-	testing.expect(t, config_fits(string(buf[:259]), true))
-	testing.expect(t, !config_fits(string(buf[:]), true))
-	testing.expect(t, config_fits(string(buf[:]), false))
+	when ODIN_OS != .Windows && ODIN_OS != .Linux {
+		return
+	} else {
+		buf: [260]u8
+		testing.expect(t, config_fits(string(buf[:259]), true))
+		testing.expect(t, !config_fits(string(buf[:]), true))
+		testing.expect(t, config_fits(string(buf[:]), false))
+	}
 }

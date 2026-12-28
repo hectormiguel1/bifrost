@@ -2,6 +2,7 @@
 package sdl
 
 import "core:c"
+import "core:math"
 import s "vendor:sdl3"
 import bf "../.."
 
@@ -38,15 +39,27 @@ region :: proc "contextless" (width, height, x, y: c.int, resize: bool) -> (hit:
 	return .DRAGGABLE, .None
 }
 
-window_region :: proc "contextless" (win: ^s.Window, x, y: c.int) -> (hit: s.HitTestResult, button: Control) {
+window_scale :: proc "contextless" (w: ^Window) -> f32 {
+	if w != nil && w.scale > 0 do return w.scale
+	return 1
+}
+
+logical_size :: proc "contextless" (width, height: c.int, scale: f32) -> (c.int, c.int) {
+	return max(1, c.int(math.round(f32(width) / scale))), max(1, c.int(math.round(f32(height) / scale)))
+}
+
+window_region :: proc "contextless" (win: ^s.Window, w: ^Window, x, y: f32) -> (hit: s.HitTestResult, button: Control) {
 	width, height: c.int
 	flags := s.GetWindowFlags(win)
 	if .FULLSCREEN in flags || !s.GetWindowSize(win, &width, &height) do return
-	return region(width, height, x, y, .MAXIMIZED not_in flags && .RESIZABLE in flags)
+	scale := window_scale(w)
+	width, height = logical_size(width, height, scale)
+	resize := .MAXIMIZED not_in flags && .RESIZABLE in flags
+	return region(width, height, c.int(math.floor(x / scale)), c.int(math.floor(y / scale)), resize)
 }
 
 hit_test :: proc "c" (win: ^s.Window, point: ^s.Point, data: rawptr) -> s.HitTestResult {
-	hit, _ := window_region(win, point.x, point.y)
+	hit, _ := window_region(win, cast(^Window)data, f32(point.x), f32(point.y))
 	return hit
 }
 
@@ -55,16 +68,7 @@ build :: proc(root: bf.Element, user: rawptr) {
 	ui := root.ui
 	size := ui.viewport
 	body := w.style
-	bar := bf.div(root, {width = size.w, height = BAR, bg = bf.rgb(0x1c2331), direction = .Row, clip = true})
-	title := string(s.GetWindowTitle(w.handle))
-	when ODIN_OS == .Darwin {
-		controls(bar, w)
-	}
-	bf.label(bar, title, {grow = 1, shrink = 1, height = BAR, padding = bf.xy(14, 0), font_size = 14, fg = bf.rgb(0xe5eaf2), clip = true})
-	when ODIN_OS != .Darwin {
-		controls(bar, w)
-	}
-	size.h = max(0, size.h - BAR)
+	size.h = max(0, size.h - title_bar(root, w))
 	body.width, body.height, body.clip = size.w, size.h, true
 	w.view(bf.div(root, body), w.model)
 }

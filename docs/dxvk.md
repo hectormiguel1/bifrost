@@ -6,14 +6,16 @@ On macOS, use the [Vulkan viewer](../examples/viewport/main.odin) with MoltenVK.
 
 ## Linux with DXVK Native
 
-Install Git, a C++ toolchain, Meson, Ninja, glslang, pkg-config and the GLFW development files. The helper builds [DXVK Native 3.2.1](https://github.com/doitsujin/dxvk/tree/v3.2.1#dxvk-native) under `build/`.
+Install Git, a C++ toolchain, Meson, Ninja, glslang, pkg-config, and the GLFW and SDL3 development files. The helper builds [DXVK Native 3.2.1](https://github.com/doitsujin/dxvk/tree/v3.2.1#dxvk-native) under `build/` with both native WSI backends enabled.
 
 ```sh
 tools/build-dxvk.sh
 odin run examples/d3d9 -o:speed -out:build/d3d9
 ```
 
-The viewer links `build/libdxvk_d3d9.a` if present. Otherwise the loader must be able to find `libdxvk_d3d9.so.0`. If you build DXVK yourself, enable its GLFW backend and use the same shared GLFW library as the app. Leave `DXVK_WSI_DRIVER` unset or set it to `GLFW`.
+The helper writes `build/libdxvk_d3d9_sdl3.a` with both GLFW and SDL3 backends, and keeps the shared `build/libdxvk_d3d9.so.0`. Only that static archive enables `d3d9.SDL3_WSI` on Linux. Older `build/libdxvk_d3d9.a` archives still work.
+
+Pair the opener with its driver. `d3d9.open` uses `GLFW` and `d3d9.open_sdl` uses `SDL3`. Leaving `DXVK_WSI_DRIVER` unset is fine and each opener sets the variable itself. A driver set to the other opener's value refuses before anything loads. Start SDL video before `open_sdl`. The device then owns a hidden 1×1 SDL window. Do not change the variable while a device is live. A self-built DXVK needs both native backends for the SDL3 path, and the GLFW path needs the same shared GLFW library as the app.
 
 ## Windows and Wine
 

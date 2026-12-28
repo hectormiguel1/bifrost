@@ -1,5 +1,6 @@
 package desktop
 
+import "core:c"
 @(require) import "core:math/bits"
 @(require) import "core:mem"
 @(require) import "core:sync"
@@ -11,6 +12,107 @@ package desktop
 @(require) import ui ".."
 @(require) import "../host"
 @(require) import "../present"
+
+// The render thread inherits context.user_ptr, so wake needs no global test state.
+@(test)
+threaded_driver_events_and_lifetime :: proc(t: ^testing.T) {
+	Probe :: struct {
+		app:              ^App,
+		timeout:          f64,
+		minimized, quit:  bool,
+		woken, drawn:     sync.Sema,
+		extent:           vk.Extent2D,
+		width, height:    f32,
+		calls:            int,
+	}
+	view :: proc(root: ui.Element, model: rawptr) {
+		(cast(^Probe)model).calls += 1
+	}
+	app: App
+	probe := Probe{app = &app, minimized = true}
+	context.user_ptr = &probe
+	driver := Driver{
+		user = &probe,
+		size = proc(user: rawptr) -> (w, h: c.int, extent: vk.Extent2D, ok: bool) {
+			if (cast(^Probe)user).minimized do return
+			return 160, 90, {320, 180}, true
+		},
+		wait = proc(user: rawptr, timeout: f64) {
+			f := cast(^Probe)user
+			f.timeout = timeout
+			if f.quit do f.app.ui.close_requested = true
+			if !f.minimized do ui.notify(&f.app.ui)
+		},
+		wake = proc() {
+			sync.sema_post(&(cast(^Probe)context.user_ptr).woken)
+		},
+	}
+	// Install a fake draw from the render thread before its first mailbox read.
+	hooks := Render_Hooks{user = &probe, poll = proc(r: ^Render, user: rawptr) -> time.Duration {
+		r.draw = proc(r: ^Render, p: ^Packet) -> vk.Result {
+			f := cast(^Probe)r.hooks.user
+			f.extent, f.width, f.height = p.framebuffer, p.width, p.height
+			sync.sema_post(&f.drawn)
+			return .SUCCESS
+		}
+		return 0
+	}}
+	memory :: proc "system" (_: vk.PhysicalDevice, props: ^vk.PhysicalDeviceMemoryProperties) {
+		props^ = {}
+	}
+	resolve :: proc "system" (instance: vk.Instance, name: cstring) -> vk.ProcVoidFunction {
+		if name == "vkGetPhysicalDeviceMemoryProperties" do return auto_cast memory
+		return stale_resolve(instance, name)
+	}
+	queue: Queue_Fake
+	api := vk.Device_VTable{QueueWaitIdle = queue_fake_wait_idle}
+	app.host.surface = vk.SurfaceKHR(7)
+	dst := present.Handles{
+		instance = vk.Instance(rawptr(&app)), physical = vk.PhysicalDevice(rawptr(&app)),
+		device = vk.Device(rawptr(&app)), queue = vk.Queue(rawptr(&queue)),
+		surface = app.host.surface, api = &api, resolve = resolve,
+	}
+	bad_drivers := [?]Driver{
+		{size = driver.size, wait = driver.wait},
+		{size = driver.size, wake = driver.wake},
+		{wait = driver.wait, wake = driver.wake},
+	}
+	for bad in bad_drivers {
+		testing.expect_value(t, attach_driver_threaded(&app, bad, dst), vk.Result.ERROR_INITIALIZATION_FAILED)
+	}
+	testing.expect_value(t, attach_driver_threaded(&app, driver, {}), vk.Result.ERROR_INITIALIZATION_FAILED)
+	if !testing.expect_value(t, attach_driver_threaded(&app, driver, dst, {}, hooks), vk.Result.SUCCESS) do return
+	defer close(&app)
+	testing.expect_value(t, attach_driver_threaded(&app, driver, dst), vk.Result.ERROR_INITIALIZATION_FAILED)
+	testing.expect_value(t, app.window, nil)
+	testing.expect_value(t, handles(&app).device, dst.device)
+	testing.expect_value(t, app.ui.updates.wake, driver.wake)
+
+	app.ui.dirty = true
+	testing.expect_value(t, pump(&app, view, &probe), vk.Result.SUCCESS)
+	testing.expect_value(t, probe.timeout, f64(0))
+	testing.expect_value(t, probe.calls, 0)
+	testing.expect(t, sync.sema_wait_with_timeout(&probe.woken, RENDER_WAIT)) // zero packet acquired
+	testing.expect_value(t, pump(&app, view, &probe, 0.25), vk.Result.SUCCESS)
+	testing.expect_value(t, probe.timeout, f64(0.25))
+
+	probe.minimized = false
+	probe.timeout = -1
+	testing.expect_value(t, pump(&app, view, &probe, 0), vk.Result.SUCCESS)
+	testing.expect_value(t, probe.timeout, f64(0))
+	testing.expect_value(t, probe.calls, 1)
+	if !testing.expect(t, sync.sema_wait_with_timeout(&probe.drawn, RENDER_WAIT)) do return
+	testing.expect_value(t, probe.extent, vk.Extent2D{320, 180})
+	testing.expect(t, probe.width == 160 && probe.height == 90)
+	testing.expect(t, sync.sema_wait_with_timeout(&probe.woken, RENDER_WAIT))
+
+	probe.quit = true
+	testing.expect_value(t, pump(&app, view, &probe), vk.Result.SUCCESS)
+	testing.expect(t, app.ui.close_requested && probe.calls == 1)
+	close(&app)
+	testing.expect(t, sync.sema_wait_with_timeout(&probe.woken, RENDER_WAIT)) // render shutdown
+	testing.expect(t, !attached(&app) && app.render == nil && app.host.surface == dst.surface && queue.waits == 1)
+}
 
 when #config(BIFROST_WSI, false) {
 	THREADED_WAIT :: 5 * time.Second

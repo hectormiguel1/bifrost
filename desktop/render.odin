@@ -109,6 +109,7 @@ Render :: struct {
 	mail:           Mailbox,
 	hooks:          Render_Hooks,
 	wake:           sync.Sema,
+	wake_ui:        proc(), // immutable while rendering
 	wake_pending, stop, done, repaint: bool, // atomics
 	failure:        i32, // atomic vk.Result
 	pending:        bool, // render only: newest packet not yet presented
@@ -137,9 +138,18 @@ render_wake :: proc(r: ^Render) {
 	if !sync.atomic_exchange(&r.wake_pending, true) do sync.sema_post(&r.wake)
 }
 
+@(private)
+wake_host :: proc(r: ^Render) {
+	if r.wake_ui != nil {
+		r.wake_ui()
+	} else {
+		glfw.PostEmptyEvent() // standalone Render without an attached App
+	}
+}
+
 render_notify :: proc(r: ^Render) {
 	sync.atomic_store(&r.repaint, true)
-	glfw.PostEmptyEvent()
+	wake_host(r)
 }
 
 render_failure :: proc(r: ^Render) -> vk.Result {
@@ -174,8 +184,8 @@ render_step :: proc(r: ^Render) -> time.Duration {
 	if left := time.tick_diff(time.tick_now(), r.not_before); left > 0 do return left
 	if mailbox_acquire(&r.mail) {
 		r.pending = true
-		// Main may be parked in WaitEvents with a UI change it could now publish.
-		glfw.PostEmptyEvent()
+		// Main may be waiting for events with a UI change it could now publish.
+		wake_host(r)
 	}
 	p := mailbox_read(&r.mail)
 	if p.framebuffer.width == 0 || p.framebuffer.height == 0 {
@@ -236,7 +246,7 @@ render_main :: proc(data: rawptr) {
 	if r.hooks.close != nil do r.hooks.close(r, r.hooks.user)
 	gpu.destroy(&r.renderer)
 	sync.atomic_store(&r.done, true)
-	glfw.PostEmptyEvent()
+	wake_host(r)
 	// core:thread leaves this to us when given an init_context.
 	if context.temp_allocator.procedure == runtime.default_temp_allocator_proc {
 		runtime.default_temp_allocator_destroy(&runtime.global_default_temp_allocator_data)

@@ -31,6 +31,7 @@ invalidate :: view.invalidate
 begin :: view.begin
 div :: view.div
 label :: view.label
+keep_focus_on_press :: view.keep_focus_on_press
 image :: view.image
 button :: view.button
 field :: view.field

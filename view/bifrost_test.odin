@@ -462,3 +462,19 @@ page_keys_scroll_the_focused_container_and_chain :: proc(t: ^testing.T) {
 	dispatch(&ui, down)
 	testing.expect(t, inner.y == 0 && outer.y == 100 && seen.keys == 4, "handler consumes first")
 }
+
+@(test)
+pointer_keeps_editor_focus :: proc(t: ^testing.T) {
+	ui := init_ui(t)
+	defer destroy(&ui)
+	root := begin(&ui, 120, 90)
+	button(root, 11, "editor", {width = 90, height = 30})
+	keep_focus_on_press(div(root, {id = 12, width = 90, height = 30}))
+	finish(&ui)
+	testing.expect(t, focus(&ui, 11))
+	dispatch(&ui, {kind = .Down, x = 10, y = 45})
+	testing.expect_value(t, ui.state.focused, u64(11))
+	r := dispatch(&ui, {kind = .Up, x = 10, y = 45})
+	testing.expect_value(t, r.clicked, u64(12))
+	testing.expect_value(t, ui.state.focused, u64(11))
+}
