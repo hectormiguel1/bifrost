@@ -74,7 +74,7 @@ view :: proc(root: ui.Element, model: rawptr) {
 }
 ```
 
-The example uses the [counter's imports](../examples/counter/main.odin). When a job reports progress, update the model on the UI thread and call `ui.notify(&app.ui)`. Bifröst checks the key the next time the view runs.
+The example uses the [counter's imports](../examples/counter/main.odin). When a job reports progress, [wake the desktop loop](../desktop/README.md#requesting-a-frame) and update the model on the UI thread. Bifröst checks the key the next time the view runs.
 
 ### Choose the key
 

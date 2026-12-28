@@ -1,6 +1,6 @@
 # Running a desktop window
 
-Start with `desktop.run`. It handles GLFW events, builds the view and submits Vulkan commands on the main thread. To drive the loop yourself, use `open` or `attach`, then `frame` and `close`. For a custom title bar, see the [SDL3 host](sdl/README.md).
+Start with `desktop.run`. It handles GLFW events, builds the view and submits Vulkan commands on the main thread. To drive the loop yourself, use `open` or `attach`, then `frame` and `close`. For a client-drawn title bar, see the [SDL3 host](sdl/README.md).
 
 If presentation stalls input, try `run_threaded`. The main thread still builds and paints the view. The render thread picks up the latest draw list, records commands and waits for presentation.
 
@@ -34,14 +34,18 @@ render_redraw    :: proc(r: ^Render) // present the current packet again
 
 ## Requesting a frame
 
-Cast the `rawptr` passed to `View` once in your view callback. Builders and hashes passed to [`mount`](../docs/views.md#mount-a-widget-model) use typed model pointers.
+`bifrost.notify` sets the UI's dirty flag. During an animation, call it from the [view](../README.md#animating-a-widget) until the motion ends. A sleeping GLFW loop also needs an event to wake it.
+
+With `open_threaded` or `attach_threaded`, pass `app.render` to workers that need to signal the window. Keep `app.ui` on the main thread.
 
 | What changed | What to call |
 | --- | --- |
 | A model changed on the UI thread | Call `bifrost.notify(&app.ui)` and let the next `pump` check the model hashes. Use `bifrost.set_state(&app.ui, model.id)` to force a particular builder to run. |
-| A worker has data for the UI | Transfer the result through a thread-safe queue and call `render_notify`. Read it on the main thread before building the affected widgets. |
+| A worker has data for the UI | Transfer the result through a thread-safe queue and call `render_notify(render)`. Read it on the main thread before building the affected widgets. |
 | A worker has data for the render thread | Call `render_wake` to schedule `hooks.poll`. |
 | Only an image's contents changed | From a render hook, call `render_redraw` to present the last draw list again without calling the view. Synchronize writes to the image before sampling it. |
+
+For a single-threaded window with background jobs, use `open` and drive the event loop yourself. Have the worker queue its result and call `glfw.PostEmptyEvent()`. After `glfw.WaitEvents()` returns, drain the queue into the model and call `frame` on the main thread. An empty event alone won't make `desktop.run` call the view.
 
 `publish` dispatches queued events, builds the view and hands off a draw list without waiting for the GPU. On a threaded app, `frame` calls `publish`.
 

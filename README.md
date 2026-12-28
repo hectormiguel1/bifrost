@@ -1,10 +1,10 @@
 # Bifröst
 
-Bifröst is a declarative UI toolkit for Odin with a Vulkan renderer. Mounted widgets can update independently, so a counter can change without rebuilding the toolbar around it.
+Bifröst is a declarative UI toolkit for Odin. It draws with Vulkan and can reuse parts of your view between frames. For example, a mounted counter inside a cached toolbar can update without running the toolbar builder again.
 
 For tables, trees, a file picker or an interactive 3D viewport, see [Bifröst UI](https://github.com/hectormiguel1/bifrost-ui).
 
-[Quick start](#quick-start) · [Architecture](docs/architecture.md) · [Writing views](docs/views.md) · [Embedding](docs/embedding.md) · [Render thread](desktop/README.md) · [DXVK](docs/dxvk.md) · [Performance](docs/performance.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[Quick start](#quick-start) · [Animation](#animating-a-widget) · [Architecture](docs/architecture.md) · [Writing views](docs/views.md) · [Embedding](docs/embedding.md) · [Render thread](desktop/README.md) · [DXVK](docs/dxvk.md) · [Performance](docs/performance.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 ![Color studio built with Bifröst. The painted hills respond to the palette swatches and RGB sliders.](docs/studio.png)
 
@@ -77,13 +77,41 @@ The [counter](examples/counter/main.odin) lives two directories below the reposi
   <img src="docs/figures/frame@2x.png" width="100%" alt="Dispatch events against the last tree, build the view, finish layout and paint, then record Vulkan commands. The finished tree receives the next events.">
 </picture>
 
-A click updates `count`. On the next frame, `ui.mount` sees a different hash and calls `counter_body` again. Moving the pointer over the button changes its color without rebuilding the counter.
+The desktop loop calls `view` for each UI update. Clicking **Increment** changes `count`, so `ui.mount` sees a new hash and runs `counter_body` again. Moving the pointer over the button changes its color while Bifröst reuses the label and button. Changing a field by itself won't wake the app.
 
-The desktop loop sleeps between events. When a background job finishes, deliver the result to the UI thread and call `ui.notify`. If a callback removes a control, call `ui.invalidate` before freeing anything the old view still references. See [widget lifetimes](docs/views.md#choose-a-lifetime).
+Bifröst assembles the tree each frame, reuses layout when the inputs match, and paints the visible controls. A cached parent still visits its mounted children, each with its own hash.
+
+| On the UI thread | What to call |
+| --- | --- |
+| The model changed outside an input handler | `ui.notify(&app.ui)` requests a frame. |
+| One widget needs to rebuild even though its hash is unchanged | `ui.set_state(&app.ui, widget.id)` forces its builder to run on the next visit. |
+| A callback is about to free data used by the current tree | `ui.invalidate(&app.ui)` stops further input to that tree and drops cached builds at the start of the next frame. |
+
+For worker results, see [waking the desktop loop](desktop/README.md#requesting-a-frame). For drag and keyboard state, see [widget lifetimes](docs/views.md#choose-a-lifetime).
+
+## Animating a widget
+
+Give the counter a bar that fills over a quarter of a second after each click. Import `"core:time"`, add `started: time.Tick` to `Counter`, and set `c.started = time.tick_now()` in `increment`. Replace `view` with this version.
+
+```odin
+view :: proc(root: ui.Element, model: rawptr) {
+	c := cast(^Counter)model
+	ui.mount(root, c, counter_body)
+
+	track := ui.div(root, {width = 180, height = 4, bg = ui.rgb(0x293346)})
+	if c.count == 0 do return
+
+	t := clamp(f32(time.duration_seconds(time.tick_since(c.started))) / 0.25, 0, 1)
+	ui.div(track, {width = max(1, 180*t), height = 4, bg = ui.rgb(0x87acff)})
+	if t < 1 do ui.notify(root.ui)
+}
+```
+
+The bar reads the clock outside `counter_body`, so the counter can stay cached while the bar moves. A late frame picks up at the current position. Once the bar fills, the view stops requesting frames and the desktop loop can sleep.
 
 ## Choosing a window host
 
-[desktop.run](examples/counter/main.odin) opens a GLFW window with system decorations. For a custom title bar, use the [SDL3 host](desktop/sdl/README.md) with `decorations = .Client`. SDL handles dragging and resizing on Windows, macOS, X11 and Wayland.
+[desktop.run](examples/counter/main.odin) opens a GLFW window with system decorations. For a built-in client-drawn title bar, use the [SDL3 host](desktop/sdl/README.md) with `decorations = .Client`. SDL handles dragging and resizing on Windows, macOS, X11 and Wayland.
 
 If you already have a GLFW window and a Vulkan surface, [attach Bifröst](docs/embedding.md#borrow-a-surface) to them. If your engine owns the render pass, [record the UI](docs/embedding.md#record-in-an-existing-pass) after the scene. A custom renderer can read the [quad list](docs/architecture.md#custom-renderer) directly.
 
@@ -95,7 +123,7 @@ For an editor that needs to handle input while the GPU finishes a frame, see [th
 | --- | --- |
 | [Client-side decorations](desktop/sdl/README.md) | Drag the title bar, resize from the edges, and use the window controls. Requires SDL3. |
 | [Color studio](examples/studio/main.odin) | Pick a swatch, move a slider and copy the resulting hex color. |
-| [Vulkan viewer](examples/viewport/main.odin) | Drag the model or use the arrow keys. The model and controls share a graphics queue. |
+| [Vulkan viewer](examples/viewport/main.odin) | Drag the model or focus the viewport and press Left or Right. The model and controls share a graphics queue. |
 | [D3D9 viewer](examples/d3d9/main.odin) | Render the same geometry through DXVK and sample the resulting Vulkan image in the UI. |
 
 ```sh
