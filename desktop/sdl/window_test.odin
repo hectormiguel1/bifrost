@@ -260,3 +260,101 @@ window_ids_scope_events :: proc(t: ^testing.T) {
 		bf.destroy(ui)
 	}
 }
+
+// Nil and handle-less windows never reach SDL, so these run without a display.
+@(test)
+fullscreen_nil_and_no_handle_are_false :: proc(t: ^testing.T) {
+	testing.expect(t, !is_fullscreen(nil))
+	testing.expect(t, !set_fullscreen(nil, true))
+	testing.expect(t, !set_fullscreen(nil, false))
+	testing.expect(t, !toggle_fullscreen(nil))
+	w: Window
+	testing.expect(t, !is_fullscreen(&w))
+	testing.expect(t, !set_fullscreen(&w, true))
+	testing.expect(t, !set_fullscreen(&w, false))
+	testing.expect(t, !toggle_fullscreen(&w))
+}
+
+Fullscreen_Probe :: struct {
+	hover, pressed: Control,
+	buttons:        bit_set[bf.Button],
+	calls:          int,
+}
+
+// Records the pointer state the resize callback sees, after fullscreen dispatch has run.
+probe_fullscreen :: proc(w: ^Window) {
+	p := cast(^Fullscreen_Probe)w.model
+	p.calls += 1
+	p.hover, p.pressed, p.buttons = w.hover, w.pressed, w.buttons
+}
+
+@(test)
+fullscreen_events_clear_pointer_and_keep_buttons :: proc(t: ^testing.T) {
+	for kind in ([2]s.EventType{.WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN}) {
+		app: desktop.App
+		probe: Fullscreen_Probe
+		w := Window{app = &app, model = &probe, resize = probe_fullscreen}
+		ui := &app.ui
+		if !testing.expect(t, bf.init(ui)) do return
+		w.hover, w.pressed, w.buttons = .Close, .Close, {.Middle}
+		ui.dirty = false
+		ev := s.Event{type = kind}
+		dispatch(&w, &ev)
+		testing.expect_value(t, probe.calls, 1)
+		testing.expect_value(t, probe.hover, Control.None)
+		testing.expect_value(t, probe.pressed, Control.None)
+		testing.expect_value(t, probe.buttons, bit_set[bf.Button]{.Middle})
+		testing.expect_value(t, w.hover, Control.None)
+		testing.expect_value(t, w.pressed, Control.None)
+		testing.expect_value(t, w.buttons, bit_set[bf.Button]{.Middle})
+		testing.expect(t, ui.dirty, "fullscreen change not notified")
+		bf.destroy(ui)
+	}
+}
+
+@(test)
+fullscreen_shortcut_dispatch :: proc(t: ^testing.T) {
+	for tc in ([]struct {
+		shortcut: bool,
+		mod:      s.Keymod,
+		want:     int,
+	}{
+		{shortcut = false, want = 3},
+		{shortcut = true, mod = {.LCTRL}, want = 3},
+		{shortcut = true, mod = {.NUM, .CAPS}, want = 0},
+		{shortcut = true, want = 0},
+	}) {
+		app: desktop.App
+		count := 0
+		w := Window{app = &app, fullscreen_shortcut = tc.shortcut}
+		ui := &app.ui
+		if !testing.expect(t, bf.init(ui)) do return
+		root := bf.begin(ui, 400, 200)
+		bf.button(root, 17, "Click", {
+			width = 120, height = 40, user = &count,
+			on_event = proc(user: rawptr, id: u64, ev: bf.Event) -> bool {
+				if ev.key == .F11 && (ev.kind == .Key_Down || ev.kind == .Key_Up) {
+					(cast(^int)user)^ += 1
+				}
+				return false
+			},
+		})
+		bf.finish(ui)
+		ui.state.focused = 17
+
+		ev: s.Event
+		ev.key = {scancode = .F11, key = s.K_F11, mod = tc.mod, down = true}
+		ev.key.type = .KEY_DOWN
+		dispatch(&w, &ev)
+		ev.key = {scancode = .F11, key = s.K_F11, down = true, repeat = true}
+		ev.key.type = .KEY_DOWN
+		dispatch(&w, &ev)
+		ev.key = {scancode = .F11}
+		ev.key.type = .KEY_UP
+		dispatch(&w, &ev)
+		testing.expect_value(t, count, tc.want)
+		_, tracked := w.keys[int(s.Scancode.F11)].?
+		testing.expect(t, !tracked, "F11 release left key tracked")
+		bf.destroy(ui)
+	}
+}

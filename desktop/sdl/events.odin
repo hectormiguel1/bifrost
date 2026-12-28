@@ -147,6 +147,10 @@ dispatch :: proc(w: ^Window, ev: ^s.Event) {
 		return
 	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_RESTORED, .WINDOW_MAXIMIZED,
 	     .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN:
+		if ev.type == .WINDOW_ENTER_FULLSCREEN || ev.type == .WINDOW_LEAVE_FULLSCREEN {
+			w.hover, w.pressed = .None, .None
+			reset_cursor(w)
+		}
 		if w.resize != nil do w.resize(w)
 		bf.notify(ui)
 		return
@@ -160,6 +164,19 @@ dispatch :: proc(w: ^Window, ev: ^s.Event) {
 			e.kind = .Blur
 		}
 	case .KEY_DOWN, .KEY_UP:
+		if ev.key.scancode == s.Scancode.F11 {
+			code := int(ev.key.scancode)
+			// .Unknown marks a shortcut-consumed press so repeats and release stay suppressed.
+			if held, found := w.keys[code].?; found && held == .Unknown {
+				if !ev.key.down do w.keys[code] = nil
+				return
+			}
+			if ev.key.down && !ev.key.repeat && ev.key.mod - {.CAPS, .NUM, .SCROLL} == {} && w.fullscreen_shortcut {
+				w.keys[code] = .Unknown
+				_ = toggle_fullscreen(w)
+				return
+			}
+		}
 		key, ok := keyboard(w, ev.key)
 		if ok do bf.dispatch(ui, key)
 		return

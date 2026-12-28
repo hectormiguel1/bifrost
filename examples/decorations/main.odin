@@ -17,12 +17,13 @@ view :: proc(root: ui.Element, model: rawptr) {
 		bg = ui.rgb(0x4761dd), hover = ui.rgb(0x5874ef), radius = 8,
 		on_click = increment, user = model,
 	})
+	ui.label(root, "F11 fullscreen", {font_size = 14, fg = ui.rgb(0xaabdd4)})
 }
 
 main :: proc() {
 	count := 0
 	result := desktop.run({
-		decorations = .Client, title = "Bifröst", width = 420, height = 260,
+		decorations = .Client, fullscreen_shortcut = true, title = "Bifröst", width = 420, height = 260,
 		root = {bg = ui.rgb(0x141b28), align = .Center, justify = .Center, gap = 20},
 	}, view, &count)
 	if result != .SUCCESS {

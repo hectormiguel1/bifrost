@@ -16,11 +16,13 @@ import "../../input"
 import "../../present"
 
 Options :: struct {
-	title:         cstring,
-	width, height: int,
-	root:          bf.Style,
-	decorations:   enum {System, Client},
-	hidden:        bool,
+	title:               cstring,
+	width, height:       int,
+	root:                bf.Style,
+	decorations:         enum {System, Client},
+	hidden:              bool,
+	fullscreen:          bool,
+	fullscreen_shortcut: bool,
 }
 
 // Keep the window at a stable address from create through destroy. SDL's
@@ -39,8 +41,9 @@ Window :: struct {
 	buttons: bit_set[bf.Button],
 	keys:    [512]Maybe(input.Key),
 	cursors: [s.SystemCursor]^s.Cursor,
-	shape:   s.SystemCursor,
-	native_failed: bool,
+	shape:               s.SystemCursor,
+	fullscreen_shortcut: bool,
+	native_failed:       bool,
 }
 
 @(private)
@@ -59,12 +62,16 @@ create :: proc(w: ^Window, options: Options) -> (result: vk.Result) {
 	flags := s.WindowFlags{.VULKAN, .RESIZABLE, .HIGH_PIXEL_DENSITY}
 	if options.decorations == .Client do flags += {.BORDERLESS}
 	if options.hidden do flags += {.HIDDEN}
+	if options.fullscreen do flags += {.FULLSCREEN}
 	win := s.CreateWindow(title, c.int(options.width), c.int(options.height), flags)
 	if win == nil {
 		s.QuitSubSystem({.VIDEO})
 		return .ERROR_INITIALIZATION_FAILED
 	}
-	w^ = {handle = win, style = options.root, scale = w.scale, resize = w.resize}
+	w^ = {
+		handle = win, style = options.root, scale = w.scale, resize = w.resize,
+		fullscreen_shortcut = options.fullscreen_shortcut,
+	}
 	defer if result != .SUCCESS do destroy(w)
 	if options.decorations == .Client {
 		w.client = s.SetWindowHitTest(win, hit_test, w)
@@ -146,8 +153,23 @@ title_bar :: proc(root: bf.Element, w: ^Window) -> f32 {
 }
 
 bar_height :: proc(w: ^Window) -> f32 {
-	if w == nil || !w.client || w.handle == nil || .FULLSCREEN in s.GetWindowFlags(w.handle) do return 0
+	if w == nil || !w.client || w.handle == nil || is_fullscreen(w) do return 0
 	return BAR
+}
+
+// Query whether SDL reports the window as fullscreen on the main thread.
+is_fullscreen :: proc(w: ^Window) -> bool {
+	return w != nil && w.handle != nil && .FULLSCREEN in s.GetWindowFlags(w.handle)
+}
+
+// Request native desktop fullscreen asynchronously on the main thread.
+set_fullscreen :: proc(w: ^Window, enabled: bool) -> bool {
+	return w != nil && w.handle != nil && s.SetWindowFullscreen(w.handle, enabled)
+}
+
+// Flip the fullscreen state reported by SDL; call on the main thread.
+toggle_fullscreen :: proc(w: ^Window) -> bool {
+	return set_fullscreen(w, !is_fullscreen(w))
 }
 
 @(private)

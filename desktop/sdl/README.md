@@ -53,3 +53,11 @@ If a view uses window-relative overlay anchors, pass `manual_bar = true` to
 `sdl.pump`. Start the overlay stack on the full root, call `sdl.title_bar(page, &w)`
 once in its base layer, and subtract the returned height from page content.
 This keeps menus and pointer positions in the same coordinates.
+
+## Fullscreen
+
+Set `fullscreen = true` in the window options to start at the display's current resolution. SDL hides the system frame. With client decorations, the title bar takes zero space and the view receives pointer input all the way to the edges.
+
+Set `fullscreen_shortcut = true` to let F11 enter and leave fullscreen, as in the [decorations example](../../examples/decorations/main.odin). Both options default to false. Modified shortcuts such as Ctrl+F11 still reach your view.
+
+If you own the window, call `sdl.toggle_fullscreen(&w)` from a menu action or use `sdl.set_fullscreen(&w, enabled)` on the main thread. A true return means SDL accepted the request. The window manager may apply it later. Read `sdl.is_fullscreen(w)` in your `resize` callback to update a menu checkmark when the window changes.

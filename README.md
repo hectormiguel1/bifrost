@@ -136,7 +136,7 @@ For an editor that needs to handle input while the GPU finishes a frame, see [th
 
 | Package | Try it |
 | --- | --- |
-| [Client-side decorations](desktop/sdl/README.md) | Drag the title bar, resize from the edges, and use the window controls. Requires SDL3. |
+| [Client-side decorations](desktop/sdl/README.md) | Drag the title bar, resize from the edges, or press F11 to enter and leave fullscreen. Requires SDL3. |
 | [Color studio](examples/studio/main.odin) | Pick a swatch, move a slider and copy the resulting hex color. |
 | [Vulkan viewer](examples/viewport/main.odin) | Drag the model or focus the viewport and press Left or Right. The model and controls share a graphics queue. |
 | [D3D9 viewer](examples/d3d9/main.odin) | Render the same geometry through DXVK and sample the resulting Vulkan image in the UI. |
