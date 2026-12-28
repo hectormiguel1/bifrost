@@ -1,23 +1,23 @@
 # Embedding Bifröst
 
-Choose the boundary that matches the engine. Borrowed Vulkan and GLFW objects belong to the caller. Initialize structs to zero, keep them at stable addresses and destroy them in reverse dependency order.
+If you already draw the scene with Vulkan, the simplest integration is to draw the UI at the end of the same pass. Your engine keeps ownership of the window, device and queue.
 
 | Application already has | Entry point | Bifröst owns |
 | --- | --- | --- |
 | No window or device | `desktop.run`, `desktop.run_threaded` or `desktop.open` | GLFW window, Vulkan instance, device, surface, presenter and renderer |
-| A view with custom window decorations | [SDL3 host](../desktop/sdl/README.md) | SDL window, input, Vulkan device and presentation |
+| A custom title bar | [SDL3 host](../desktop/sdl/README.md) | SDL window, input, Vulkan device and presentation |
 | GLFW window and Vulkan surface | `desktop.attach` | GLFW callbacks, UI, presenter and renderer |
 | Native window, events and Vulkan surface | `present.init` with `gpu.init` | Swapchain, compatible pass, command resources and renderer |
 | Render pass, framebuffer and command buffer | `gpu.init` and `gpu.record` | Renderer buffers, descriptors and pipelines |
 | Its own renderer | `ui.init`, `ui.begin`, `ui.finish` | Font atlas, layout, input and draw-list storage |
 
-The core UI, renderer and presenter can run without a window library. The default desktop loop and [D3D9 integration](dxvk.md) use GLFW. The SDL3 host handles its own window and events. For a standalone host, `host.present_handles(&h)` returns a view of the window's Vulkan objects. `desktop.handles(&app)` exposes the equivalent GPU handles to other renderers.
+Keep borrowed objects at stable addresses. Use `host.present_handles(&h)` for the host window's Vulkan objects or `desktop.handles(&app)` to share a desktop device with another renderer. The [D3D9 bridge](dxvk.md) uses GLFW.
 
 ## Record in an existing pass
 
-Set up one `ui.UI` and one `gpu.Renderer` per view. Fill `gpu.Handles` with a live device, a pointer to its `vk.Device_VTable` and memory properties for its physical device. A window surface is optional here. The renderer uses its borrowed dispatch table exclusively. It never submits, presents or waits on a queue. Pass a compatible render pass with one single-sample color attachment in subpass zero. Set `srgb = true` for an sRGB attachment. Initialize the renderer with the UI's font pixels, width and height. Use `slots` equal to the number of in-flight recordings that need independent storage.
+Create one `ui.UI` and one `gpu.Renderer` per view. Set `gpu.Handles` to the device, its `vk.Device_VTable` pointer and the physical device's memory properties. Initialize the renderer with the font pixels and dimensions from the UI.
 
-Inside the host's active render pass, after the fence for this slot retires, record the UI as follows.
+Use a render pass with one single-sample color attachment in subpass zero. Set `srgb = true` for an sRGB attachment. Allocate one stream slot per concurrent recording. Wait for the chosen slot's fence before calling this function inside your render pass.
 
 ```odin
 record_ui :: proc(
@@ -32,15 +32,15 @@ record_ui :: proc(
 }
 ```
 
-Use physical framebuffer pixels for `extent` and logical window coordinates for layout, pointer positions, `w` and `h`. Pass framebuffer height divided by logical height as the optional `pixel_ratio` to `ui.begin`. The desktop loop passes that ratio to choose a glyph mask and snap the baseline. Layout remains in window units. On Windows and X11 these can be framebuffer pixels. Supply application-scale sizes if the UI appears small on high-density screens.
+Pass the framebuffer size in pixels as `extent`. Use the same logical units for pointer positions, `w` and `h`. The height ratio lets Bifröst choose a glyph mask and snap the text baseline.
 
-The renderer sets the viewport, scissor, pipeline, vertex buffer, descriptor sets and push constants. Rebind the engine's state before later draws. End and submit the pass yourself. For an overlay, preserve existing attachment contents with a load operation or draw the UI last in the same subpass. The [offscreen test](../integration/offscreen_test.odin) checks blending, clipping, glyph coverage and reuse after teardown.
+`gpu.record` changes the viewport, scissor, pipeline, vertex buffer, descriptor sets and push constants. Rebind them if you draw more geometry afterwards. For a separate overlay pass, load the existing color attachment so the UI preserves the scene. Your engine ends and submits the pass.
 
-The mapped stream is host-visible, coherent device memory. Pass the mapped slice directly to `finish` and pass its return value to `record`. If the frame outgrows the stream, painting spills into owned memory once. The renderer grows the buffer and copies that frame. Later frames use the enlarged mapped storage. Keep each slot valid and untouched until all recordings and submissions using it have retired.
+Always record the slice that `finish` returns. If a frame outgrows the mapped stream, Bifröst finishes painting in CPU memory, enlarges the stream and copies that frame. Leave each slot untouched until its last submission completes.
 
-Read the atlas dimensions from `ctx.font.width` and `ctx.font.height`. The atlas is 2,048 pixels wide and up to 4,096 rows tall. Regular and mono use seven sizes between 12 and 64 physical pixels. Bold uses 16, 24, 32 and 48 pixels. Custom fonts use the regular face.
+### Updating the font atlas
 
-The example above draws a Latin-1 label already in the atlas. When a view uses other runes, compare `ctx.font.atlas_gen` after `ui.finish` with the last generation you uploaded. If it changed, retire **all** submissions using this atlas, call `gpu.update_atlas(renderer, ctx.font.pixels)` before recording and save the new generation on success. A slot fence alone may leave other readers active. Keep the pixels stable throughout the upload. [Desktop rendering](../desktop/render.odin) handles this automatically.
+The label above already fits in the initial atlas. For text outside Latin-1, compare `ctx.font.atlas_gen` after `ui.finish` with the last generation you uploaded. If it changed, retire **all** submissions using this atlas, call `gpu.update_atlas(renderer, ctx.font.pixels)` before recording and save the new generation on success. A slot fence alone may leave other readers active. Keep the pixels stable throughout the upload. [Desktop rendering](../desktop/render.odin) handles this automatically.
 
 After the last frame retires, call `gpu.destroy`, then `ui.destroy`.
 
@@ -61,14 +61,14 @@ Use `present.Handles` with instance, physical device, logical device, queue, fam
 3. Recreate the presenter on resize or `.ERROR_OUT_OF_DATE_KHR`. If acquisition is suboptimal, `begin` still returns a usable command buffer. Finish the frame and handle `.SUBOPTIMAL_KHR` from `end` by rebuilding before the next frame. Retry acquisition after `.TIMEOUT` or `.NOT_READY`. For a minimized window with zero extent, wait for a resize event. Reuse pipelines only if the render pass remains compatible.
 4. If recording fails after acquisition, destroy the presenter to abandon that frame. `present.destroy` drains its presentation queue when needed and releases the swapchain. The host still owns its surface and device.
 
-With `desktop.attach`, Bifröst manages that sequence. Reserve the GLFW window user pointer and input, focus, refresh and framebuffer-size callbacks for the app. Pump GLFW events on the main thread and call `desktop.frame`. Keep the root state, image slice, queue callback data and Vulkan dispatch table alive until `desktop.close`. Close disconnects the callbacks and releases toolkit resources. The borrowed window, device and surface remain available to the host. The [desktop tests](../desktop/desktop_test.odin) exercise two attachments in succession.
+With `desktop.attach`, Bifröst manages that sequence. Reserve the GLFW window user pointer and input, focus, refresh and framebuffer-size callbacks for the app. Pump GLFW events on the main thread and call `desktop.frame`. Keep the root state, image slice, queue callback data and Vulkan dispatch table alive until `desktop.close`. Close disconnects the callbacks and releases toolkit resources. The borrowed window, device and surface remain available to the host.
 
 ### Frame pacing
 
 Bifröst uses FIFO presentation. The graphics fence tells `present.begin` when it can reuse the command buffer and mapped draw stream. The window system may still have frames queued for display.
 
-The standalone host enables `VK_KHR_present_id` and `VK_KHR_present_wait` together when the device supports both extensions and their feature bits. The presenter assigns each presentation an increasing ID. Before frame 103, for example, the presenter waits up to 16 ms for frame 101. On timeout it proceeds to normal image acquisition. If either extension, feature, or the wait function is unavailable, presentation uses the graphics-fence path. Each new swapchain starts with a fresh sequence.
+When the device supports `VK_KHR_present_id` and `VK_KHR_present_wait`, the standalone host enables both. The presenter waits up to 16 ms for the frame two places back before acquiring another image. A timeout lets acquisition proceed. IDs start over with each swapchain.
 
-For a borrowed device, leave `present.Handles.present_wait` at its default of `false` unless you enabled both extensions and their feature bits at device creation. A missing `WaitForPresentKHR` function also selects the graphics-fence path. Both paths keep the same buffer lifetime rules.
+If you supply the device, set `present.Handles.present_wait` only if you enabled both extensions and their feature bits. Otherwise leave it false. Without that support or the `WaitForPresentKHR` function, Bifröst uses the graphics fence alone. The fence protects the command buffer and draw stream in both cases.
 
-The standalone `host.open` path initializes the SDK's global Vulkan instance dispatch while creating its device. Serialize creation on the main thread. Hosts with their own loader can use the embedded paths above without calling `host.open`.
+Call `host.open` on the main thread, one window at a time. It initializes the SDK's global Vulkan dispatch table. If your engine has its own loader, skip `host.open` and pass the handles directly.

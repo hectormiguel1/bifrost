@@ -2,7 +2,7 @@
 
 [Counter](../examples/counter/main.odin) · [Color studio](../examples/studio/main.odin) · [Desktop API](../desktop/README.md) · [Embedding](embedding.md)
 
-The application owns the model. Each call to your view describes the current screen. Input arrives against the last finished screen, so a button can handle a click before the next call to the view.
+A view builds the screen from your model. A button you build now can receive a click long after the view returns. That difference matters when you decide where to store the button's data.
 
 ## Choose a lifetime
 
@@ -36,13 +36,17 @@ counter_body :: proc(parent: ui.Element, self: ^Counter) {
 }
 ```
 
-1. Initialize once with `counter := Counter{widget = ui.widget(counter_hash)}`. This gives the instance a nonzero ID. Alternatively, set `counter.widget.hash = counter_hash` on a zero-initialized model. The first mount then assigns the ID.
-2. Pass `&counter` to `desktop.run`. In the view callback, call `ui.mount(root, cast(^Counter)model, counter_body)`. Both the builder and the hash take `^Counter` directly. Hash the values that affect the output. Leave the widget metadata out of the hash.
-3. Change `counter.count` on the UI thread. If the host is idle, request a frame with `ui.notify(&app.ui)`. To force a rebuild even with an unchanged hash, call `ui.set_state(&app.ui, counter.id)`.
+Create the counter once, before starting the desktop loop.
 
-`using` makes `counter.id` available directly. With `#subtype widget: ui.Widget(Counter)`, use `counter.widget.id`. You can use that ID for one control and derive more with `ui.sub(counter.id, "reset")`. Generated IDs use the high 16 bits `0xb1f1`. Leave this range free when assigning IDs by hand.
+```odin
+counter := Counter{widget = ui.widget(counter_hash)}
+```
 
-Keep the model at a stable address while mounted. Copying an initialized widget copies its ID. Give each placement a fresh widget, even when two views share the same underlying data. The compiler checks the hash signature. Mounting with a nil hash panics. See [ownership](#keep-ownership-clear) for nested models and removal.
+Pass `&counter` to `desktop.run`. Inside the view, call `ui.mount(root, cast(^Counter)model, counter_body)`. The hash and builder both take a `^Counter`. Hash the count and leave the widget metadata out.
+
+The embedded `widget` gives the counter its ID. With `using`, the button can use `counter.id` and a reset button can use `ui.sub(counter.id, "reset")`. With `#subtype`, access the ID through `counter.widget.id`. If you set only `counter.widget.hash` on a zero-initialized model, the first mount assigns the ID. Mounting without a hash panics.
+
+Keep the counter at a stable address. Copying it also copies its ID, so initialize a fresh widget for each placement. If you assign IDs by hand, reserve the high-bit prefix `0xb1f1` for generated IDs.
 
 ## Reuse a component
 
@@ -70,7 +74,7 @@ view :: proc(root: ui.Element, model: rawptr) {
 }
 ```
 
-Use the imports from the [counter](../examples/counter/main.odin). Update the model on the UI thread, then call `ui.notify(&app.ui)` if the host needs a frame. For work completed in the background, deliver the result to the UI thread first. Bifröst reads the key when the view runs. It never polls idle models.
+The example uses the [counter's imports](../examples/counter/main.odin). When a job reports progress, update the model on the UI thread and call `ui.notify(&app.ui)`. Bifröst checks the key the next time the view runs.
 
 ### Choose the key
 
@@ -82,9 +86,11 @@ Equal keys promise equivalent builder output. Include changes to theme, filterin
 
 ### Keep ownership clear
 
-When calling `component` directly, supply a stable, nonzero ID unique among components in this UI. With `mount`, the widget supplies this ID. Interactive element IDs have a separate namespace. Keep the model at a stable address while mounted. Bifröst copies label bytes and borrows the model. Replacing a model, removing a component or freeing callback data during input requires the same `invalidate` precautions as other views. Finish an active build before freeing its inputs.
+Give each `component` a unique nonzero ID. Interactive controls have a separate ID namespace. Bifröst copies the label text and borrows the model. Finish the current build before freeing its inputs. If a callback removes a component, follow the [invalidation rules](#choose-a-lifetime).
 
-A parent can mount other components. Bifröst checks each child key even when the parent builder is skipped. When adding, removing or relocating child models, change the parent key as well. Otherwise a cached parent can revisit the old child pointer. Keep the builder free of side effects such as consuming commands. Attach handlers to the model and let them run during dispatch.
+A cached parent still holds pointers to its child models. If you add, remove or move a child, change the parent key too. For example, growing a dynamic array can move every model in it.
+
+A builder can be skipped, so keep side effects in event handlers. A builder that drains a command queue could leave commands waiting indefinitely.
 
 ### Pick a boundary
 
@@ -140,12 +146,17 @@ Import the checkout's `edit` package. Call `keep` on every build that still uses
 
 Give each interactive element a unique nonzero ID. `ui.sub` derives a child ID from a parent ID, a part name and an optional index. Read state with `hovered`, `pressed`, `focused` and `captured`.
 
-- During a primary `.Up` callback, `ui.released_from(&ctx)` returns the ID that held the press, even if the pointer moved outside its bounds. Use `ui.released_from(&ctx) == id` to decide whether a drag can commit. Capture has already cleared by then. An uncaptured release over the same element returns zero, as does a call outside primary release dispatch.
-- Tab and Shift+Tab move focus. Press Enter or Space to activate a focused button. `ui.focus(&ctx, id)` reveals the target in vertical scroll containers. ID zero clears focus.
-- Escape routes to the previously focused element. Without focus, Escape invalidates the tree. `state.key_fallback` can direct key events to a container when focus is empty.
-- Page Up and Page Down move the focused scroll container by one viewport. Without focus, they use the last paged container or the one under the pointer.
-- Set `aux_buttons` for middle and secondary drags. If a child under the pointer has no auxiliary handler enabled, the nearest enabled ancestor with `aux_buttons` under the pointer can capture the press. The capturing element receives those events through `on_event` without bubbling or clicking. Drop held input on `.Blur`, invalidation, removal and disable. A programmatic focus change can also end the interaction without a blur callback.
-- A batch can contain several events. Guard one-shot actions and return true from `on_event` when the event is consumed. Never rebuild the view from a callback.
+Use Tab and Shift+Tab to move focus, then Enter or Space to activate a button. `ui.focus(&ctx, id)` scrolls the target into view. ID zero clears focus.
+
+Escape routes to the previously focused element. With no focus, Escape invalidates the tree. Use `state.key_fallback` to send key events to a container when focus is empty. Page Up and Page Down use the focused scroll container, the last one paged or the one under the pointer.
+
+### Finishing a drag
+
+By the time the primary `.Up` handler runs, capture has cleared. Commit the drag if `ui.released_from(&ctx) == id`, even when the pointer is outside the control. If capture was lost, the call returns zero. It also returns zero outside primary release dispatch.
+
+For middle and secondary drags, set `aux_buttons`. A child without that flag lets the nearest enabled ancestor under the pointer capture the press. Its `on_event` receives the events directly. They neither bubble nor trigger a click.
+
+Clear held keys and drags on `.Blur`, invalidation, removal or disable. A programmatic focus change can end an interaction without a blur callback. Return true from `on_event` to consume an event. Several events can arrive together, so guard one-shot actions and leave rebuilding to the next frame.
 
 ## Text and images
 

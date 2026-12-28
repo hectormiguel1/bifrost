@@ -1,8 +1,8 @@
 # Bifröst
 
-Bifröst is a declarative, immediate-mode UI toolkit for Odin and Vulkan. Your view describes the screen on each requested frame. Bifröst keeps focus and interaction state between frames and can reuse unchanged parts of the view.
+Bifröst is a declarative, immediate-mode UI toolkit for Odin. Write a view that reads your model and builds the controls you want on screen. Bifröst remembers which control has focus, can reuse unchanged parts of the view, and draws the result with Vulkan.
 
-Use [Bifröst UI](https://github.com/hectormiguel1/bifrost-ui) for ready-made controls, file pickers and a 3D viewport. The counter below uses only the core toolkit.
+For tables, trees, a file picker or an interactive 3D viewport, see [Bifröst UI](https://github.com/hectormiguel1/bifrost-ui).
 
 [Quick start](#quick-start) · [Architecture](docs/architecture.md) · [Writing views](docs/views.md) · [Embedding](docs/embedding.md) · [Render thread](desktop/README.md) · [DXVK](docs/dxvk.md) · [Performance](docs/performance.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
@@ -10,7 +10,7 @@ Use [Bifröst UI](https://github.com/hectormiguel1/bifrost-ui) for ready-made co
 
 ## Quick start
 
-Use Odin with its matching SDK. The tested compiler is `dev-2026-12-nightly:709b1cf`. On Linux, install GLFW 3, the Vulkan loader and a driver with swapchain support. Run the counter in a desktop session with a display available.
+You'll need Odin [709b1cf](https://github.com/odin-lang/Odin/tree/709b1cf510c95f4890976aae2f57e06e2efde230) with its SDK, GLFW 3 and a Vulkan driver. On macOS, install MoltenVK as well.
 
 ```sh
 git clone https://github.com/hectormiguel1/bifrost.git
@@ -19,7 +19,7 @@ mkdir -p build
 odin run examples/counter -o:speed -out:build/counter
 ```
 
-Click **Increment** or press Tab and Enter. The counter owns its value and its button ID. The ID stays the same when the count changes, so the button keeps keyboard focus.
+Click **Increment**, then press Enter a few times. The label changes, but the button keeps focus because its ID belongs to the counter and stays the same.
 
 ```odin
 package main
@@ -68,7 +68,7 @@ main :: proc() {
 }
 ```
 
-The snippet is the [complete counter](examples/counter/main.odin). Its imports assume a package two directories below the checkout root. For your own app, put the checkout beside the app directory and import `ui "../bifrost"` and `"../bifrost/desktop"`.
+The [counter](examples/counter/main.odin) lives two directories below the repository root. If your app and `bifrost` are siblings, use `import ui "../bifrost"` and `import "../bifrost/desktop"`.
 
 ## How a frame works
 
@@ -77,19 +77,17 @@ The snippet is the [complete counter](examples/counter/main.odin). Its imports a
   <img src="docs/figures/frame@2x.png" width="100%" alt="Dispatch events against the last tree, build the view, finish layout and paint, then record Vulkan commands. The finished tree receives the next events.">
 </picture>
 
-A click changes `counter.count`. On the next frame, `ui.mount` passes the counter to `counter_hash`. A changed hash runs `counter_body` again. Moving the pointer over the button can reuse the same label and button while painting a different hover color.
+A click updates `count`. On the next frame, `ui.mount` sees a different hash and calls `counter_body` again. Moving the pointer over the button changes its color without rebuilding the counter.
 
-The desktop loop sleeps when idle. Call `ui.notify` on the UI thread when new data arrives. If a callback removes a control, call `ui.invalidate` before freeing data that the previous frame still references. See [widget lifetimes](docs/views.md#choose-a-lifetime) and [how views update](docs/architecture.md#how-views-update).
+The desktop loop sleeps between events. When a background job finishes, deliver the result to the UI thread and call `ui.notify`. If a callback removes a control, call `ui.invalidate` before freeing anything the old view still references. See [widget lifetimes](docs/views.md#choose-a-lifetime).
 
-| What your app owns | Start with | You keep control of |
-| --- | --- | --- |
-| A model and a view | [desktop.run](examples/counter/main.odin) | View and callbacks |
-| A view that needs a title bar drawn by Bifröst | [SDL3 host](desktop/sdl/README.md) | Choice of system or client decorations |
-| A GLFW window and Vulkan surface | [desktop.attach](docs/embedding.md#borrow-a-surface) | Event loop, device and surface lifetime |
-| A render pass and command buffer | [gpu.record](docs/embedding.md#record-in-an-existing-pass) | Synchronization, submission and presentation |
-| A custom renderer | [ui.finish](paint.odin) | Drawing the [quad stream](scene/scene.odin) |
+## Choosing a window host
 
-For a UI that must stay responsive while presentation waits, see [threaded rendering](desktop/README.md). The main thread handles input and layout. A three-slot mailbox gives the render thread the latest frame.
+[desktop.run](examples/counter/main.odin) opens a GLFW window with system decorations. For a custom title bar, use the [SDL3 host](desktop/sdl/README.md) with `decorations = .Client`. SDL handles dragging and resizing on Windows, macOS, X11 and Wayland.
+
+If you already have a GLFW window and a Vulkan surface, [attach Bifröst](docs/embedding.md#borrow-a-surface) to them. If your engine owns the render pass, [record the UI](docs/embedding.md#record-in-an-existing-pass) after the scene. A custom renderer can read the [quad list](docs/architecture.md#custom-renderer) directly.
+
+For an editor that needs to handle input while the GPU finishes a frame, see [threaded rendering](desktop/README.md).
 
 ## Examples
 
@@ -109,49 +107,25 @@ odin run examples/viewport -o:speed -out:build/viewport
 
 The D3D9 viewer needs [DXVK 3.x setup](docs/dxvk.md). The model stays on the GPU. Bifröst draws the controls over it and presents once.
 
-## Window decorations
-
-The default desktop host uses GLFW and system decorations. For a Bifröst title bar, use the [SDL3 host](desktop/sdl/README.md) with `decorations = .Client`. SDL handles window movement and resizing on Windows, macOS, X11 and native Wayland. Both hosts use the same view procedures and Vulkan renderer.
-
 ## Platform support
 
-| Target | Requirements and verification |
+| Target | Desktop dependencies |
 | --- | --- |
-| Linux x86-64 | GLFW 3 and Vulkan. The full graphics suite ran on Intel Graphics with DXVK Native 3.2.1. |
-| Windows x86 and x86-64 | Windows SDK, Odin's GLFW library and a Vulkan driver. Use `.exe` output names. Object builds checked. |
-| macOS Intel and Apple Silicon | Xcode command line tools, GLFW and a Vulkan loader with MoltenVK. Object builds checked. |
+| Linux x86-64 | GLFW 3, Vulkan loader and driver |
+| Windows x86 and x86-64 | Windows SDK, Odin's GLFW library and a Vulkan driver |
+| macOS Intel and Apple Silicon | Xcode command line tools, GLFW and a Vulkan loader with MoltenVK |
 
-Run the window event loop on the main thread. The core `field` edits one line. For multiline editing, use [Bifröst UI's `text_area`](https://github.com/hectormiguel1/bifrost-ui#text-and-input). Text rendering lacks complex shaping, IME composition and a platform accessibility bridge.
+If the linker can't find the stb archives, build them from the SDK's `vendor/stb/src` directory. Run `sh build_stb.sh unix` on Linux, `sh build_stb.sh darwin` on macOS or `build.bat` in a Windows developer prompt.
 
-The SDK supplies `vendor:vulkan`, `vendor:glfw` and `vendor:stb/truetype`. If your SDK lacks the stb archives, build them in its `vendor/stb/src` directory with `sh build_stb.sh unix` on Linux, `sh build_stb.sh darwin` on macOS, or `build.bat` in a Windows developer prompt.
+The built-in `field` edits one line. Use [`text_area`](https://github.com/hectormiguel1/bifrost-ui#text-and-input) for multiline text. Bifröst doesn't support complex text shaping, IME composition or platform accessibility APIs.
 
 ### Planned platforms
 
-Native Metal, iOS and browser WebGPU support are planned. The desktop examples use Vulkan, including through MoltenVK on macOS.
+Native Metal, iOS and WebGPU for browsers are on the roadmap.
 
-## Verify a checkout
+## Contributing
 
-Install SDL3 development files as well as GLFW for the combined test suite. The counter uses the GLFW host and does not require SDL3.
-
-```sh
-tools/verify.sh unit
-tools/verify.sh live
-tools/verify.sh full
-tools/check-platforms.sh
-```
-
-- `unit` runs strict checks and tests without a display. Set `ODIN` to select the compiler.
-- `live` adds GPU readback, presentation, resize and texture replacement. On Linux install Xvfb, xauth and mcookie. The script uses a private display.
-- `full` adds SPIR-V checks, Vulkan synchronization validation, AddressSanitizer, leak detection and a minimum of 80% coverage in both the unit and full suites. Install SPIR-V Tools, the Khronos validation layer, Python 3 and GDB with Python support. See the [Intel hardware setup](docs/dxvk.md#intel-hardware-lane-opt-in) for the tested configuration and the lavapipe limitation.
-- `check-platforms.sh` compiles Windows and macOS objects. It does not link or run foreign binaries.
-
-For complete Linux coverage, install the [local DXVK library](docs/dxvk.md#linux-with-dxvk-native) and set `BIFROST_DXVK=1`. Otherwise check the log for skipped DXVK stages.
-
-## Development and contributions
-
-[Hector R.](https://github.com/hectormiguel1) designed Bifröst's architecture, made the engineering decisions and guided development through review and feedback. Large language models generated the code under his direction.
-
-We welcome human-written, AI-assisted and AI-generated contributions, including bug reports, tests, documentation and code. The [contribution guide](CONTRIBUTING.md) explains how to report a problem, run checks and submit a change.
+[Hector R.](https://github.com/hectormiguel1) designed Bifröst and guided its development through engineering review and feedback. Language models generated the code. See [Contributing](CONTRIBUTING.md) to report a bug or submit a patch.
 
 ## License
 

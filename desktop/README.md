@@ -1,8 +1,8 @@
-# desktop
+# Running a desktop window
 
-The default desktop loop uses GLFW. `run` handles events, builds the view and submits Vulkan commands on the calling thread. Use `open` or `attach` with `frame` and `close` to drive that loop yourself.
+Start with `desktop.run`. It handles GLFW events, builds the view and submits Vulkan commands on the main thread. To drive the loop yourself, use `open` or `attach`, then `frame` and `close`. For a custom title bar, see the [SDL3 host](sdl/README.md).
 
-With `run_threaded`, the main thread still handles events, checks widget hashes, runs builders and paints the draw list. A render thread records commands and waits for presentation. For client-side decorations, see the separate [SDL3 loop](sdl/README.md).
+If presentation stalls input, try `run_threaded`. The main thread still builds and paints the view. The render thread picks up the latest draw list, records commands and waits for presentation.
 
 ## Threaded API
 
@@ -49,73 +49,26 @@ Cast the `rawptr` passed to `View` once in your view callback. Builders and hash
 
 ## Render hooks
 
-`hooks.poll` runs on the render thread each time it wakes. Collect ready work there. Blocking the hook also delays presentation.
-Return `0` to sleep until woken, or a duration that bounds only that sleep. A draw between polls can
-delay the next poll. [Frame pacing](../docs/embedding.md#frame-pacing) can add a wait of up to 16 ms
-before image acquisition. Acquisition waits up to 100 ms. The GPU fence wait has no timeout.
+Collect ready work in `hooks.poll`. Returning zero lets the render thread sleep until something wakes it. A positive duration limits that sleep. Drawing can still delay the next poll, so avoid blocking inside the hook.
 
-`hooks.poll` runs while the window is idle or minimized, and at least once before `hooks.close`, even if
-close has already started (no frame is drawn after stop). `hooks.close` runs on the render thread
-after the queue is idle and the swapchain is retired, before the renderer is destroyed. The render thread waits for the queue to become idle even if it never submitted a frame. If the render thread
-never starts, neither hook runs. Stop every thread that calls `render_wake` or `render_notify`
-before `hooks.close` returns.
+The hook can run while the window is minimized and even during shutdown. Once the render thread starts, it calls `poll` at least once before `hooks.close`. If startup fails before the thread starts, neither callback runs.
 
 ## Ownership
 
-| Owner  | State |
-| ------ | ----- |
-| Main   | GLFW (all calls except `glfw.PostEmptyEvent`), events, `app.ui`, model, `view`, layout, paint, the write slot |
-| Render | presenter, renderer, descriptors, the borrowed `images` slice, recording, submit, waits, teardown, the read slot |
-| Shared | one atomic mailbox word, wake/stop/done/repaint/failure atomics |
-| Immutable | host handles, baked font pixels |
+Keep GLFW, the model and `app.ui` on the main thread. The renderer owns the swapchain and uses the borrowed image descriptors on its thread. Replace an image from a hook with `render_set_image`. The synchronous `set_image` call fails on a threaded app.
 
-Use `render_set_image` from a render hook to replace an image. The synchronous `set_image` call fails on a threaded app.
+The render thread inherits the caller's context. Use a thread-safe logger and allocators that outlive `close`. If you share a Vulkan queue, supply `lock` and `unlock`. Release the lock before calling `close` or a synchronous `frame`, since each can take it again.
 
-The render thread copies the caller's `context` at open or attach. The logger, allocator and any custom temporary allocator must support both threads and outlive `close`. For a shared Vulkan queue, provide `lock` and `unlock` callbacks. Release that lock before calling `close` or a synchronous `frame`. Those calls can need the same lock to submit, present or drain the queue.
+Three slots let the main thread write a draw list while the renderer reads another. A newer frame can replace the third, pending list. Don't rely on every intermediate frame reaching the display. A list larger than `MAX_QUADS` makes `publish` return `.ERROR_OUT_OF_HOST_MEMORY`.
 
-The main thread opens or borrows the host. The render thread creates the swapchain and renderer on the first frame. Three reusable slots hold draw lists. The main thread writes one while the render thread reads another. A newer frame can replace the pending list before the renderer picks it up. If a list exceeds `MAX_QUADS`, `publish` returns `.ERROR_OUT_OF_HOST_MEMORY` without publishing it.
+## Resize and shutdown
 
-## Errors, retry, resize, close
+A zero framebuffer size suspends presentation. When the window returns, the renderer recreates the swapchain if the size changed. During a modal move or resize, layout resumes when the window system returns control to the event loop.
 
-- `TIMEOUT` and `NOT_READY` mean the render thread retries the newest frame after 16 ms. Wakes and new
-  publishes do not shorten that retry deadline.
-- `SUBOPTIMAL_KHR` means the first report at an extent rebuilds the swapchain and draws again after
-  16 ms. A repeat at the same extent is accepted as presented only if the built swapchain still
-  matches what the surface would give now (`currentExtent`, or the requested size clamped to the
-  surface limits when `currentExtent` is unbounded). Otherwise it rebuilds again. So a surface
-  that truly clamps rebuilds once, then is accepted. A stale swapchain is rebuilt. Sync mode
-  follows the same rule.
-- `ERROR_OUT_OF_DATE_KHR` means the swapchain is rebuilt, retried after 16 ms, and main is asked to
-  repaint with fresh sizes.
-- Any other result is fatal. Drawing stops and the next `publish` or `pump` returns it. Call `close`.
-- On resize, each frame carries logical and framebuffer sizes. Render rebuilds when the framebuffer
-  size changes. A zero size suspends presentation until a nonzero frame arrives.
-- On close, main disconnects callbacks, sets stop, and keeps pumping events until the render thread
-  has retired GPU work and run `hooks.close`. It then joins the thread and only then closes the
-  host. A hook that never returns, or a GPU wait the driver never completes, hangs `close`.
+The render thread retries the latest frame after 16 ms on `.TIMEOUT` or `.NOT_READY`. It rebuilds an out-of-date swapchain and asks the main thread for a fresh frame. A repeated `.SUBOPTIMAL_KHR` is harmless if the rebuilt swapchain already matches the size the surface allows. For other failures, `publish` or `pump` returns the error. Call `close`.
 
-## Tests
+During shutdown the main thread pumps events while the renderer drains the queue. The renderer calls `hooks.close` after retiring the swapchain and before destroying the renderer. Stop workers that call `render_wake` or `render_notify` before this hook returns. A blocked hook or GPU fence can keep `close` waiting indefinitely.
 
-With Xvfb and a Vulkan driver installed, run the desktop tests from the repository root.
+## Display scale and keyboard shortcuts
 
-```sh
-mkdir -p build
-xvfb-run -a -s "-screen 0 1280x800x24 -noreset" odin test desktop -vet -strict-style -define:BIFROST_WSI=true -define:BIFROST_X11=true \
-	-define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true \
-	-sanitize:address -out:build/desktop
-```
-
-Pixel readback tests exist only with `-define:BIFROST_X11=true` and need an X11 session. Without
-it they are not compiled, so a Wayland run does not report them as passing.
-
-One test thread because GLFW window tests must not run in parallel. `-noreset` keeps Xvfb alive
-after the last client disconnects, so the screen and window state survive between test
-processes. Without it Xvfb resets on that disconnect.
-
-## Limits
-
-The presenter uses FIFO with one frame in flight. Threaded mode copies each CPU packet into the mapped stream once. The synchronous path paints directly. There is no image upload queue.
-
-Threaded `publish` uses the framebuffer ratio. The main thread does not receive the final swapchain extent. Supply application-scale sizes if the UI appears small on high-density Windows or X11 displays. During modal moves and resizes, a refresh marks the window dirty and layout resumes after the event wait.
-
-Ctrl and Super shortcuts use the active keyboard layout's key labels. Other keys use physical positions. Windows and macOS object builds passed. Native execution remains unverified.
+Threaded layout uses the framebuffer ratio. On high-density Windows and X11 displays, supply scaled logical dimensions if controls appear too small. Ctrl and Super shortcuts follow the active keyboard layout. Other keys use physical positions.

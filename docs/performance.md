@@ -16,11 +16,9 @@ The [CPU benchmark](../examples/bench/main.odin) measures two layouts and a labe
 | 256 labels | 34.066 µs | 32.757–38.62 µs | Build 256 labels with IDs, lay out and emit 2,304 quads |
 | Color studio | 42.1 µs | 41.1–42.9 µs | Build 52 nodes and paint 2,987 quads |
 
-Each row summarizes [nine runs](cpu.csv) of the [v0.1.0 source](https://github.com/hectormiguel1/bifrost/tree/v0.1.0). Each run reports the mean time per iteration. The range shows variation between processes on a shared host, so it cannot tell you how long the slowest frame took. Each studio run reported zero steady-state allocations through the tracked heap allocator. The temporary arena resets each frame.
+The table shows the median and range of [nine process averages](cpu.csv) per workload. The range tells you how much those averages varied across runs. To find a slow frame, use [per-frame timings](#first-frame-and-single-updates).
 
-The machine ran Linux x86-64 on an Intel Core Ultra 9 386H. Both programs used CPU 0 and Odin nightly `709b1cf` with `-o:speed`. The first program warms up once, then runs 2,000 iterations per workload. It prints the workload, microseconds per iteration and a checksum. Expect checksums of 4000128, 6000192 and 4608000. The studio warms up for 60 frames and measures 5,000.
-
-From the v0.1.0 checkout, build once and run each executable nine times.
+To reproduce these numbers, check out [v0.1.0](https://github.com/hectormiguel1/bifrost/tree/v0.1.0) and build with Odin `709b1cf`. The reference machine used an Intel Core Ultra 9 386H on Linux, pinned to CPU 0. The layout and label tests time 2,000 iterations each. The studio warms up for 60 frames and measures 5,000.
 
 ```sh
 mkdir -p build
@@ -34,7 +32,7 @@ done
 
 ## Component builds
 
-Use this test to measure how much work a subtree can skip. Both `mount` and `component` use the same cache. The [component benchmark](../examples/components_bench/main.odin) builds 100 groups of 100 visible labels. After a warmup, each update changes one group. The program alternates which path runs first and checks that one cached group builder runs, that each update changes the output and that every quad matches a full rebuild.
+The [component benchmark](../examples/components_bench/main.odin) changes one group out of 100, each with 100 visible labels. A full rebuild calls every group builder. With caching, just one should run. The benchmark compares every quad to catch stale or missing updates.
 
 ```sh
 mkdir -p build
@@ -54,28 +52,21 @@ python3 -I examples/frame_bench/run.py --pairs 10 --out build/frames.csv
 python3 -I examples/frame_bench/run.py --pairs 10 --present DESKTOP --out build/frames-present.csv
 ```
 
-Timing starts at `bf.notify`. Frame 0 includes the first build and component capture. UI initialization and window opening happen beforehand. Frame 1 changes the counter for the first time. In the cached run, the grid replays and Bifröst saves the layout bounds. Frames 2 through 30 measure subsequent updates.
+Read frame 0 separately. It includes building the grid and saving the cache. Frame 1 changes the counter and lets Bifröst save the layout for reuse. Frames 2 through 30 show the ongoing cost of a counter update.
 
-- In CPU mode, both times end when `bf.finish` returns the draw list.
-- On the desktop, the first time ends when `desktop.frame` returns. The second includes the wait for the Vulkan graphics fence. Both can include [presentation pacing](embedding.md#frame-pacing). Neither tells you when pixels reached the display.
+Both timers start at `bf.notify`. The CPU run stops at `bf.finish`. On the desktop, the first column stops when `desktop.frame` returns and the second waits for the graphics fence. [Presentation pacing](embedding.md#frame-pacing) affects both. Neither measures when the image appeared on screen.
 
-The [runner](../examples/frame_bench/run.py) alternates which variant runs first and checks each pair's quad counts and digests outside the timed interval. It reports the median across processes, using each process's median for later updates. Positive paired savings mean the cached version finished sooner. The CSV preserves both timings in nanoseconds.
+The [runner](../examples/frame_bench/run.py) alternates run order and compares quad counts and digests. It reports the median of each process's update medians. Positive paired savings mean the cached version finished sooner. The CSV stores nanoseconds.
 
-By default both variants use the current library. To compare with an older version, pass `--baseline PATH` pointing at a disposable source export with `bifrost.odin` and an `examples` directory. The runner supplies the benchmark temporarily if absent and rejects a different copy of the benchmark.
+Both builds use the current source by default. To compare an older version, pass `--baseline PATH` with a disposable source export containing `bifrost.odin` and `examples/`. The runner may temporarily add the benchmark to that copy.
 
-## Offscreen rendering
+## Model viewer
 
-Use the [model viewer](../examples/viewer/viewer.odin) to measure GPU work alongside the CPU cost of building a frame. It draws an icosphere into a texture and composites it with the controls. The Vulkan and D3D9 examples use the same geometry.
+The [viewer](../examples/viewer/viewer.odin) renders the same icosphere with Vulkan or D3D9. Both runs include event polling, scene rendering, UI construction and submission. D3D9 also includes the DXVK image handoff.
 
-With `BIFROST_BENCH_OFFSCREEN=true`, each sample includes event polling, scene rendering, layout, painting, command recording, queue submission and a wait for the composition fence. The D3D9 path also includes the DXVK image handoff and submission of the return transition. The target stays on the GPU throughout. The loop omits pixel readback and display pacing.
+Set `BIFROST_BENCH_OFFSCREEN=true` to wait for the composition fence without presenting. Omit it to include image acquisition and FIFO presentation. A refresh interval can dominate that timing even for a cheap frame.
 
-## Window presentation
-
-Leave off the offscreen flag to include image acquisition and presentation. The viewer uses FIFO presentation with one frame in flight. A refresh interval can dominate this measurement even when rendering takes a fraction of a millisecond. The timer ends after presentation is queued and the producer handoff finishes, before the image necessarily appears on screen.
-
-## Running the viewer benchmarks
-
-Use a display, select the intended GPU and disable validation while timing. Run these commands at the repository root on Linux. Set up [DXVK](dxvk.md) first for the D3D9 runs.
+Run with a display and validation disabled. The D3D9 commands require [DXVK](dxvk.md).
 
 ```sh
 mkdir -p build

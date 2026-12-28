@@ -17,15 +17,4 @@ Added `released_from(ui)` for [drag controls](docs/views.md#input). During a pri
 
 ## 0.1.0 · 2026-12-27
 
-First native desktop release. Linux and Windows use Vulkan. macOS uses Vulkan through MoltenVK. Native Metal, iOS and browser WebGPU support are [planned](README.md#planned-platforms).
-
-### Views and rendering
-
-- Build row and column layouts, virtualized lists and single-line editors with stable IDs. Keep widget state across frames or allocate scratch data that survives input dispatch.
-- Choose direct mapped painting or a separate render thread. Embed the UI in an existing Vulkan render pass, or let the desktop package own presentation.
-- Draw sampled images and translucent panels. Backdrop blur samples the nearest image ancestor, with a maximum radius of eight logical pixels.
-
-### Integration
-
-- Use the [desktop loop](examples/counter/main.odin) for a standalone window, or [record into an existing Vulkan pass](docs/embedding.md#record-in-an-existing-pass).
-- Display Vulkan textures and D3D9 content through the [optional DXVK integration](docs/dxvk.md).
+The first desktop release includes row and column layouts, virtualized lists, single-line editors and a Vulkan renderer. Run a [standalone window](examples/counter/main.odin) or [draw into an existing render pass](docs/embedding.md#record-in-an-existing-pass). The [DXVK bridge](docs/dxvk.md) lets the UI sample a D3D9 render target.
