@@ -1,8 +1,8 @@
 # desktop
 
-Two ways to run a window. The synchronous one (`open`, `attach`, `frame`, `run`, `close`) does
-everything on the calling thread and paints straight into the mapped vertex stream. The threaded
-one is opt-in and moves all Vulkan work to a render thread.
+The default desktop loop uses GLFW. `run` handles events, builds the view and submits Vulkan commands on the calling thread. Use `open` or `attach` with `frame` and `close` to drive that loop yourself.
+
+With `run_threaded`, the main thread still handles events, checks widget hashes, runs builders and paints the draw list. A render thread records commands and waits for presentation. For client-side decorations, see the separate [SDL3 loop](sdl/README.md).
 
 ## Threaded API
 
@@ -32,21 +32,31 @@ render_set_image :: proc(r: ^Render, index: u32, image: vk.DescriptorImageInfo) 
 render_redraw    :: proc(r: ^Render) // present the current packet again
 ```
 
-`publish` dispatches queued events, lays out, paints and publishes one frame. It never waits for
-the render thread or the GPU. `pump` handles GLFW events, then publishes when input is queued or
-render asked for a repaint. A dirty UI alone waits while the pending frame is unread. Render takes
-it and posts an event, so main resumes without polling. `timeout < 0` sleeps until an event, `0`
-only polls, `> 0` sleeps at most that many seconds. `frame` on a threaded app is `publish`.
+## Requesting a frame
 
-`hooks.poll` runs on the render thread each time it wakes. Submit and drain your own I/O there.
+Cast the `rawptr` passed to `View` once in your view callback. Builders and hashes passed to [`mount`](../docs/views.md#mount-a-widget-model) use typed model pointers.
+
+| What changed | What to call |
+| --- | --- |
+| A model changed on the UI thread | Call `bifrost.notify(&app.ui)` and let the next `pump` check the model hashes. Use `bifrost.set_state(&app.ui, model.id)` to force a particular builder to run. |
+| A worker has data for the UI | Transfer the result through a thread-safe queue and call `render_notify`. Read it on the main thread before building the affected widgets. |
+| A worker has data for the render thread | Call `render_wake` to schedule `hooks.poll`. |
+| Only an image's contents changed | From a render hook, call `render_redraw` to present the last draw list again without calling the view. Synchronize writes to the image before sampling it. |
+
+`publish` dispatches queued events, builds the view and hands off a draw list without waiting for the GPU. On a threaded app, `frame` calls `publish`.
+
+`pump` processes GLFW events and publishes when input or a repaint request arrives. If only the UI dirty flag is set, it waits for the render thread to take the pending frame. A negative timeout waits for an event, zero polls, and a positive timeout bounds the wait in seconds.
+
+## Render hooks
+
+`hooks.poll` runs on the render thread each time it wakes. Collect ready work there. Blocking the hook also delays presentation.
 Return `0` to sleep until woken, or a duration that bounds only that sleep. A draw between polls can
 delay the next poll. [Frame pacing](../docs/embedding.md#frame-pacing) can add a wait of up to 16 ms
 before image acquisition. Acquisition waits up to 100 ms. The GPU fence wait has no timeout.
 
 `hooks.poll` runs while the window is idle or minimized, and at least once before `hooks.close`, even if
 close has already started (no frame is drawn after stop). `hooks.close` runs on the render thread
-after the queue is idle and the swapchain is retired, before the renderer is destroyed. The queue
-is waited on even when no frame was ever submitted, so hooks may use it. If the render thread
+after the queue is idle and the swapchain is retired, before the renderer is destroyed. The render thread waits for the queue to become idle even if it never submitted a frame. If the render thread
 never starts, neither hook runs. Stop every thread that calls `render_wake` or `render_notify`
 before `hooks.close` returns.
 
@@ -59,21 +69,11 @@ before `hooks.close` returns.
 | Shared | one atomic mailbox word, wake/stop/done/repaint/failure atomics |
 | Immutable | host handles, baked font pixels |
 
-Neither side reads the other's mutable state. Main must not call `set_image` on a threaded app
-(it fails). Use `render_set_image` from a hook. The render thread copies the caller's `context`
-when the thread starts (at open or attach), so `context.logger`, `context.allocator` and a custom
-`context.temp_allocator` are used from both threads. They must be thread-safe and outlive `close`.
-A borrowed queue shared with other users needs `lock` and `unlock`. Never hold the queue lock when
-calling `close` or any sync `frame`. A frame takes that lock around its submit and present, and render
-waits for the queue to go idle under it, so holding it deadlocks.
+Use `render_set_image` from a render hook to replace an image. The synchronous `set_image` call fails on a threaded app.
 
-Main runs `host.open` or the caller supplies a host, then starts the thread.
-The render thread creates the swapchain and renderer on the first frame.
+The render thread copies the caller's `context` at open or attach. The logger, allocator and any custom temporary allocator must support both threads and outlive `close`. For a shared Vulkan queue, provide `lock` and `unlock` callbacks. Release that lock before calling `close` or a synchronous `frame`. Those calls can need the same lock to submit, present or drain the queue.
 
-Frames pass through three slots. Main writes one, render reads one, and an atomic exchange swaps
-the third. A newer frame replaces an unread one. Slots keep their storage and grow only when a
-frame is larger than any before. A frame above `MAX_QUADS` is not published and `publish`
-returns `.ERROR_OUT_OF_HOST_MEMORY`.
+The main thread opens or borrows the host. The render thread creates the swapchain and renderer on the first frame. Three reusable slots hold draw lists. The main thread writes one while the render thread reads another. A newer frame can replace the pending list before the renderer picks it up. If a list exceeds `MAX_QUADS`, `publish` returns `.ERROR_OUT_OF_HOST_MEMORY` without publishing it.
 
 ## Errors, retry, resize, close
 

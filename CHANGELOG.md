@@ -2,13 +2,10 @@
 
 ## Unreleased
 
-[Widget models](docs/views.md#mount-a-widget-model) can own their IDs and supply a typed hash. Use `widget` to initialize an instance and `mount` to build or reuse its subtree.
-
-The optional [SDL3 window host](desktop/sdl/README.md) supports client-side title bars, resizing and window controls. Try the [decorations example](examples/decorations/main.odin).
-
-Views can [reuse components](docs/views.md#reuse-a-component) using application-defined keys. Call `set_state` to force a particular builder to run. Existing views can keep calling their builders directly.
-
-The Vulkan host now uses [present IDs and bounded waits](docs/embedding.md#frame-pacing) to pace frames on supported devices. Borrowed devices keep their existing behavior unless the owner opts in.
+- [Widget models](docs/views.md#mount-a-widget-model) can own their IDs and supply a typed hash. Use `widget` to initialize an instance and `mount` to reuse its subtree. For existing models with explicit IDs, use [`component`](docs/views.md#reuse-a-component).
+- `set_state` schedules a rebuild even when the model hash stays the same. Nested components can update independently. Bifröst reuses layout bounds when the layout inputs match.
+- The optional [SDL3 host](desktop/sdl/README.md) supports client-side title bars, resizing and window controls. Try the [decorations example](examples/decorations/main.odin).
+- The Vulkan host uses [present IDs and bounded waits](docs/embedding.md#frame-pacing) for frame pacing on supported devices. Borrowed devices require explicit opt-in.
 
 ## 0.1.2 · 2026-12-27
 

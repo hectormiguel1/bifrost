@@ -34,14 +34,14 @@ done
 
 ## Component builds
 
-The [component benchmark](../examples/components_bench/main.odin) builds 100 groups of 100 visible labels. After a warmup, each update changes one group. The program alternates which path runs first and checks that one cached group builder runs, that each update changes the output and that every quad matches a full rebuild.
+Use this test to measure how much work a subtree can skip. Both `mount` and `component` use the same cache. The [component benchmark](../examples/components_bench/main.odin) builds 100 groups of 100 visible labels. After a warmup, each update changes one group. The program alternates which path runs first and checks that one cached group builder runs, that each update changes the output and that every quad matches a full rebuild.
 
 ```sh
 mkdir -p build
 odin run examples/components_bench -o:speed -out:build/components-bench
 ```
 
-The build time includes formatting, text measurement and cache lookup or replay. Finish time includes layout and painting all 120,000 quads. Output comparisons and GPU work are outside both measurements.
+The build time includes formatting, text measurement and cache lookup or replay. Finish time includes checking or recomputing layout and painting all 120,000 quads. Output comparisons and GPU work are outside both measurements.
 
 ## First frame and single updates
 
@@ -54,7 +54,7 @@ python3 -I examples/frame_bench/run.py --pairs 10 --out build/frames.csv
 python3 -I examples/frame_bench/run.py --pairs 10 --present DESKTOP --out build/frames-present.csv
 ```
 
-Timing starts at `bf.notify`. Frame 0 includes the first build and component capture. UI initialization and window opening happen beforehand. Frame 1 changes the counter for the first time and saves layout bounds on the first component replay. Frames 2 through 30 measure subsequent updates.
+Timing starts at `bf.notify`. Frame 0 includes the first build and component capture. UI initialization and window opening happen beforehand. Frame 1 changes the counter for the first time. In the cached run, the grid replays and Bifröst saves the layout bounds. Frames 2 through 30 measure subsequent updates.
 
 - In CPU mode, both times end when `bf.finish` returns the draw list.
 - On the desktop, the first time ends when `desktop.frame` returns. The second includes the wait for the Vulkan graphics fence. Both can include [presentation pacing](embedding.md#frame-pacing). Neither tells you when pixels reached the display.

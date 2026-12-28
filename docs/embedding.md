@@ -4,13 +4,14 @@ Choose the boundary that matches the engine. Borrowed Vulkan and GLFW objects be
 
 | Application already has | Entry point | Bifröst owns |
 | --- | --- | --- |
-| No window or device | `desktop.run` or `desktop.open` | GLFW window, Vulkan instance, device, surface, presenter and renderer |
+| No window or device | `desktop.run`, `desktop.run_threaded` or `desktop.open` | GLFW window, Vulkan instance, device, surface, presenter and renderer |
+| A view with custom window decorations | [SDL3 host](../desktop/sdl/README.md) | SDL window, input, Vulkan device and presentation |
 | GLFW window and Vulkan surface | `desktop.attach` | GLFW callbacks, UI, presenter and renderer |
 | Native window, events and Vulkan surface | `present.init` with `gpu.init` | Swapchain, compatible pass, command resources and renderer |
 | Render pass, framebuffer and command buffer | `gpu.init` and `gpu.record` | Renderer buffers, descriptors and pipelines |
 | Its own renderer | `ui.init`, `ui.begin`, `ui.finish` | Font atlas, layout, input and draw-list storage |
 
-The desktop, host and D3D9 device packages use GLFW. The UI, GPU renderer and presenter work without it. For D3D9 and DXVK, start with the [interop guide](dxvk.md). For a standalone host, `host.present_handles(&h)` returns a view of the window's Vulkan objects. `desktop.handles(&app)` exposes the equivalent GPU handles to other renderers.
+The core UI, renderer and presenter can run without a window library. The default desktop loop and [D3D9 integration](dxvk.md) use GLFW. The SDL3 host handles its own window and events. For a standalone host, `host.present_handles(&h)` returns a view of the window's Vulkan objects. `desktop.handles(&app)` exposes the equivalent GPU handles to other renderers.
 
 ## Record in an existing pass
 
@@ -57,7 +58,7 @@ Use `present.Handles` with instance, physical device, logical device, queue, fam
 
 1. Call `present.init` with a nonzero framebuffer size. Use the resulting `pass`, `format` and `extent`.
 2. Call `present.begin`. It waits for the previous graphics submission, acquires a swapchain image and starts the render pass. Record and call `present.end` once. The presenter submits and presents on the supplied queue.
-3. On resize, `.SUBOPTIMAL_KHR` or `.ERROR_OUT_OF_DATE_KHR`, destroy the presenter and recreate it for the new size. A minimized window may have zero extent. Wait for a resize event in that case. Reuse pipelines only when the render pass remains compatible. Treat `.TIMEOUT` and `.NOT_READY` as retryable.
+3. Recreate the presenter on resize or `.ERROR_OUT_OF_DATE_KHR`. If acquisition is suboptimal, `begin` still returns a usable command buffer. Finish the frame and handle `.SUBOPTIMAL_KHR` from `end` by rebuilding before the next frame. Retry acquisition after `.TIMEOUT` or `.NOT_READY`. For a minimized window with zero extent, wait for a resize event. Reuse pipelines only if the render pass remains compatible.
 4. If recording fails after acquisition, destroy the presenter to abandon that frame. `present.destroy` drains its presentation queue when needed and releases the swapchain. The host still owns its surface and device.
 
 With `desktop.attach`, Bifröst manages that sequence. Reserve the GLFW window user pointer and input, focus, refresh and framebuffer-size callbacks for the app. Pump GLFW events on the main thread and call `desktop.frame`. Keep the root state, image slice, queue callback data and Vulkan dispatch table alive until `desktop.close`. Close disconnects the callbacks and releases toolkit resources. The borrowed window, device and surface remain available to the host. The [desktop tests](../desktop/desktop_test.odin) exercise two attachments in succession.
@@ -66,8 +67,8 @@ With `desktop.attach`, Bifröst manages that sequence. Reserve the GLFW window u
 
 Bifröst uses FIFO presentation. The graphics fence tells `present.begin` when it can reuse the command buffer and mapped draw stream. The window system may still have frames queued for display.
 
-When the host can enable both `VK_KHR_present_id` and `VK_KHR_present_wait`, it assigns each presentation an increasing ID. Before frame 103, for example, the presenter waits up to 16 ms for frame 101. This targets two outstanding presentations. On timeout it proceeds to normal image acquisition. Each new swapchain starts with a fresh sequence.
+The standalone host enables `VK_KHR_present_id` and `VK_KHR_present_wait` together when the device supports both extensions and their feature bits. The presenter assigns each presentation an increasing ID. Before frame 103, for example, the presenter waits up to 16 ms for frame 101. On timeout it proceeds to normal image acquisition. If either extension, feature, or the wait function is unavailable, presentation uses the graphics-fence path. Each new swapchain starts with a fresh sequence.
 
-For a borrowed device, leave `present.Handles.present_wait` at its default of `false` unless you enabled both extensions and their feature bits at device creation. A missing wait function also selects the fence-only path. Both paths keep the same buffer lifetime rules.
+For a borrowed device, leave `present.Handles.present_wait` at its default of `false` unless you enabled both extensions and their feature bits at device creation. A missing `WaitForPresentKHR` function also selects the graphics-fence path. Both paths keep the same buffer lifetime rules.
 
 The standalone `host.open` path initializes the SDK's global Vulkan instance dispatch while creating its device. Serialize creation on the main thread. Hosts with their own loader can use the embedded paths above without calling `host.open`.

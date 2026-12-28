@@ -19,7 +19,7 @@ Use `ui.notify` when another frame is enough. Use `ui.invalidate` when the old t
 
 ## Mount a widget model
 
-Use `ui.Widget(T)` when a model should own its identity. Give the embedded field the name `widget`. The [counter](../examples/counter/main.odin) creates the model once, before the event loop starts.
+Use `ui.Widget(T)` when a model should own its identity. Give the embedded field the name `widget`. The [counter](../examples/counter/main.odin) creates its model once before the event loop starts. Here is the part that displays the count.
 
 ```odin
 Counter :: struct {
@@ -37,20 +37,18 @@ counter_body :: proc(parent: ui.Element, self: ^Counter) {
 ```
 
 1. Initialize once with `counter := Counter{widget = ui.widget(counter_hash)}`. This gives the instance a nonzero ID. Alternatively, set `counter.widget.hash = counter_hash` on a zero-initialized model. The first mount then assigns the ID.
-2. Call `ui.mount(root, &counter, counter_body)` in your view. The builder and hash receive a typed `^Counter`. Hash the values that affect the output. Leave the widget metadata out of the hash.
+2. Pass `&counter` to `desktop.run`. In the view callback, call `ui.mount(root, cast(^Counter)model, counter_body)`. Both the builder and the hash take `^Counter` directly. Hash the values that affect the output. Leave the widget metadata out of the hash.
 3. Change `counter.count` on the UI thread. If the host is idle, request a frame with `ui.notify(&app.ui)`. To force a rebuild even with an unchanged hash, call `ui.set_state(&app.ui, counter.id)`.
 
 `using` makes `counter.id` available directly. With `#subtype widget: ui.Widget(Counter)`, use `counter.widget.id`. You can use that ID for one control and derive more with `ui.sub(counter.id, "reset")`. Generated IDs use the high 16 bits `0xb1f1`. Leave this range free when assigning IDs by hand.
 
-Keep the model at a stable address while mounted. Copying an initialized widget copies its ID. Give each placement a fresh widget, even when two views share the same underlying data. A model needs a hash before its first mount. See [ownership](#keep-ownership-clear) for nested models and removal.
+Keep the model at a stable address while mounted. Copying an initialized widget copies its ID. Give each placement a fresh widget, even when two views share the same underlying data. The compiler checks the hash signature. Mounting with a nil hash panics. See [ownership](#keep-ownership-clear) for nested models and removal.
 
 ## Reuse a component
 
 If your model already has an ID or you want to keep UI fields out of it, use `ui.component` directly. It shares the same cache as `ui.mount`.
 
-A status panel may format the same filenames hundreds of times while the user moves the pointer over a toolbar. You can let Bifröst reuse the panel's elements on those frames.
-
-Start with a view procedure that only builds children. Replace its call, such as `status(root, job)`, with `ui.component(root, 20, status, job, status_key)`. The builder keeps its signature. The component adds no layout box or input target.
+For example, a job status panel only needs fresh text when the filename or progress changes. Replace `status(root, job)` with the component call below. Both `mount` and `component` build directly under the parent without adding a layout box or an input target.
 
 ```odin
 Job :: struct {
@@ -84,9 +82,9 @@ Equal keys promise equivalent builder output. Include changes to theme, filterin
 
 ### Keep ownership clear
 
-Give each component a stable, nonzero ID unique among components in this UI. Interactive element IDs have a separate namespace. Keep the model at a stable address while mounted. Bifröst copies label bytes and borrows the model. Replacing a model, removing a component or freeing callback data during input requires the same `invalidate` precautions as other views. Finish an active build before freeing its inputs.
+When calling `component` directly, supply a stable, nonzero ID unique among components in this UI. With `mount`, the widget supplies this ID. Interactive element IDs have a separate namespace. Keep the model at a stable address while mounted. Bifröst copies label bytes and borrows the model. Replacing a model, removing a component or freeing callback data during input requires the same `invalidate` precautions as other views. Finish an active build before freeing its inputs.
 
-A parent can contain other components. Bifröst checks each child key even when the parent builder is skipped. If a child moves to another model address, appears or disappears, change the parent's key too. Keep the builder free of side effects such as consuming commands. Attach handlers to the model and let them run during dispatch.
+A parent can mount other components. Bifröst checks each child key even when the parent builder is skipped. When adding, removing or relocating child models, change the parent key as well. Otherwise a cached parent can revisit the old child pointer. Keep the builder free of side effects such as consuming commands. Attach handlers to the model and let them run during dispatch.
 
 ### Pick a boundary
 
@@ -123,7 +121,7 @@ Import `"core:fmt"` and the same `ui` package as the counter. If rows can move, 
 
 ## Widget state
 
-Use `keep` to retain state for as long as a widget appears. The following field owns an editor. Its cleanup releases the editor's contents. Bifröst frees the state object.
+Use `keep` to retain state for as long as a widget appears. Here the UI owns the editor. When the field disappears, Bifröst calls `drop_editor` to release the text, then frees the editor.
 
 ```odin
 drop_editor :: proc(data: rawptr) {
