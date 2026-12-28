@@ -1,6 +1,6 @@
 # Bifröst
 
-Bifröst is a declarative, immediate-mode UI toolkit for Odin. Write a view that reads your model and builds the controls you want on screen. Bifröst remembers which control has focus, can reuse unchanged parts of the view, and draws the result with Vulkan.
+Bifröst is a declarative UI toolkit for Odin with a Vulkan renderer. Mounted widgets can update independently, so a counter can change without rebuilding the toolbar around it.
 
 For tables, trees, a file picker or an interactive 3D viewport, see [Bifröst UI](https://github.com/hectormiguel1/bifrost-ui).
 

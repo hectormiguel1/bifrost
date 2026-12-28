@@ -9,7 +9,9 @@ A click lands on the button you saw in the last frame. Its handler updates the m
 
 ## How views update
 
-Bifröst uses a declarative, immediate-mode API. A small app can keep a counter in a struct and increment it in the button handler. In an MVVM app, the same handler can invoke a command on the view model. Either way, changes made outside input dispatch need a frame. Deliver background results to the UI thread and call `ui.notify`.
+Bifröst combines a per-frame view with retained components. Each UI build starts at the root. Calls such as `ui.label` and `ui.button` describe elements for that frame. At a [mounted widget](views.md#mount-a-widget-model), Bifröst can reuse the elements and text it saved on an earlier build. It checks nested widgets independently.
+
+In a small app, a click handler can update a struct directly. In an MVVM app, it can invoke a command on the view model. When data arrives from a background task, update the model on the UI thread and call `ui.notify` to request a frame. Use `ui.set_state` to force a particular widget's builder to run even if its model hash hasn't changed.
 
 ### One tree per frame
 
@@ -19,11 +21,11 @@ The [dispatcher](../events.odin) uses the last finished tree until you start a n
 
 ### What a counter update costs
 
-Suppose a toolbar contains a [counter](views.md#mount-a-widget-model). The root view runs each frame. If the toolbar's key still matches, Bifröst can reuse its saved elements and text while checking the counter separately. When the count changes, only the counter builder needs to run.
+Suppose you mount a counter inside a cached toolbar. Clicking the counter changes its hash. Bifröst runs the counter builder again and reuses the rest of the toolbar if its inputs still match.
 
 Going from 9 to 10 can make the label wider and push the next button over. [Layout](../layout/layout.odin) checks for that change independently. It can reuse bounds when the viewport, tree structure, layout styles and relevant text sizes match. Giving the counter a fixed width keeps the extra digit from moving its neighbors.
 
-Each frame still applies scroll offsets, updates hit targets and [paints](../paint.odin) the visible elements. `ui.finish` returns the resulting [quads](../scene/scene.odin) in draw order. See [component keys](views.md#choose-the-key) for the rules that govern reuse.
+Each UI build still applies scroll offsets, updates hit targets and [paints](../paint.odin) the visible elements. `ui.finish` returns the resulting [quads](../scene/scene.odin) in draw order. See [component keys](views.md#choose-the-key) for the rules that govern reuse.
 
 ## Where to connect a renderer
 
