@@ -17,7 +17,36 @@ The application owns the model. Each call to your view describes the current scr
 
 Use `ui.notify` when another frame is enough. Use `ui.invalidate` when the old tree can no longer handle input safely. For example, a delete button can mark the row for removal, invalidate the tree, and let the next view release the row. Invalidation suppresses later actions in the same input batch. It keeps focus but clears hover and capture. Clear any application-owned drag or held key at the same time, since its release event may never reach you.
 
+## Mount a widget model
+
+Use `ui.Widget(T)` when a model should own its identity. Give the embedded field the name `widget`. The [counter](../examples/counter/main.odin) creates the model once, before the event loop starts.
+
+```odin
+Counter :: struct {
+    using widget: ui.Widget(Counter),
+    count: int,
+}
+
+counter_hash :: proc(self: ^Counter) -> u64 {
+    return ui.hash_bits(&self.count)
+}
+
+counter_body :: proc(parent: ui.Element, self: ^Counter) {
+    ui.label(parent, fmt.tprintf("Count   %d", self.count))
+}
+```
+
+1. Initialize once with `counter := Counter{widget = ui.widget(counter_hash)}`. This gives the instance a nonzero ID. Alternatively, set `counter.widget.hash = counter_hash` on a zero-initialized model. The first mount then assigns the ID.
+2. Call `ui.mount(root, &counter, counter_body)` in your view. The builder and hash receive a typed `^Counter`. Hash the values that affect the output. Leave the widget metadata out of the hash.
+3. Change `counter.count` on the UI thread. If the host is idle, request a frame with `ui.notify(&app.ui)`. To force a rebuild even with an unchanged hash, call `ui.set_state(&app.ui, counter.id)`.
+
+`using` makes `counter.id` available directly. With `#subtype widget: ui.Widget(Counter)`, use `counter.widget.id`. You can use that ID for one control and derive more with `ui.sub(counter.id, "reset")`. Generated IDs use the high 16 bits `0xb1f1`. Leave this range free when assigning IDs by hand.
+
+Keep the model at a stable address while mounted. Copying an initialized widget copies its ID. Give each placement a fresh widget, even when two views share the same underlying data. A model needs a hash before its first mount. See [ownership](#keep-ownership-clear) for nested models and removal.
+
 ## Reuse a component
+
+If your model already has an ID or you want to keep UI fields out of it, use `ui.component` directly. It shares the same cache as `ui.mount`.
 
 A status panel may format the same filenames hundreds of times while the user moves the pointer over a toolbar. You can let Bifröst reuse the panel's elements on those frames.
 

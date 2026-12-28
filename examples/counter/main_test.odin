@@ -10,10 +10,10 @@ counter_root :: proc() -> ui.Style {
 }
 
 @(private)
-rebuild :: proc(ctx: ^ui.UI, count: ^int) {
+rebuild :: proc(ctx: ^ui.UI, c: ^Counter) {
 	free_all(context.temp_allocator)
 	root := ui.begin(ctx, 420, 260, counter_root())
-	view(root, count)
+	view(root, c)
 	ui.finish(ctx)
 }
 
@@ -25,6 +25,11 @@ label_text :: proc(ctx: ^ui.UI) -> string {
 		}
 	}
 	return ""
+}
+
+@(private)
+new_counter :: proc() -> Counter {
+	return Counter{widget = ui.widget(counter_hash)}
 }
 
 @(test)
@@ -44,32 +49,32 @@ counter_view :: proc(t: ^testing.T) {
 		mem.tracking_allocator_destroy(&track)
 	}
 
-	count := 0
-	rebuild(&ctx, &count)
+	counter := new_counter()
+	rebuild(&ctx, &counter)
 	testing.expect_value(t, label_text(&ctx), "Count   0")
 
-	// Releasing over the button activates it once.
-	b := ui.bounds({&ctx, ctx.indices[1]})
+	// Releasing over the button activates it once, through the counter passed to view.
+	b := ui.bounds({&ctx, ctx.indices[counter.id]})
 	x, y := b.x + b.w / 2, b.y + b.h / 2
 	ui.dispatch(&ctx, ui.Event{kind = .Down, x = x, y = y})
-	testing.expect_value(t, count, 0)
+	testing.expect_value(t, counter.count, 0)
 	ui.dispatch(&ctx, ui.Event{kind = .Up, x = x, y = y})
-	testing.expect_value(t, count, 1)
+	testing.expect_value(t, counter.count, 1)
 
-	rebuild(&ctx, &count)
+	rebuild(&ctx, &counter)
 	testing.expect_value(t, label_text(&ctx), "Count   1")
 
 	// Keyboard focus via Tab, then Enter and Space each activate once.
 	ui.dispatch(&ctx, ui.Event{kind = .Key_Down, key = .Escape})
 	testing.expect_value(t, ctx.state.focused, u64(0))
 	ui.dispatch(&ctx, ui.Event{kind = .Key_Down, key = .Tab})
-	testing.expect_value(t, ctx.state.focused, u64(1))
+	testing.expect_value(t, ctx.state.focused, counter.id)
 	ui.dispatch(&ctx, ui.Event{kind = .Key_Down, key = .Enter})
-	testing.expect_value(t, count, 2)
+	testing.expect_value(t, counter.count, 2)
 	ui.dispatch(&ctx, ui.Event{kind = .Key_Down, key = .Space})
-	testing.expect_value(t, count, 3)
+	testing.expect_value(t, counter.count, 3)
 
-	rebuild(&ctx, &count)
+	rebuild(&ctx, &counter)
 	testing.expect_value(t, label_text(&ctx), "Count   3")
 }
 
@@ -90,16 +95,16 @@ counter_secondary_and_middle_do_nothing :: proc(t: ^testing.T) {
 		mem.tracking_allocator_destroy(&track)
 	}
 
-	count := 0
-	rebuild(&ctx, &count)
-	b := ui.bounds({&ctx, ctx.indices[1]})
+	counter := new_counter()
+	rebuild(&ctx, &counter)
+	b := ui.bounds({&ctx, ctx.indices[counter.id]})
 	x, y := b.x + b.w / 2, b.y + b.h / 2
 	for button in ([?]ui.Button{.Secondary, .Middle}) {
 		ui.dispatch(&ctx, ui.Event{kind = .Down, x = x, y = y, button = button})
 		ui.dispatch(&ctx, ui.Event{kind = .Up, x = x, y = y, button = button})
 	}
-	testing.expect_value(t, count, 0)
+	testing.expect_value(t, counter.count, 0)
 	testing.expect_value(t, ctx.state.focused, u64(0))
 	ui.dispatch(&ctx, ui.Event{kind = .Key_Down, key = .Enter})
-	testing.expect_value(t, count, 0)
+	testing.expect_value(t, counter.count, 0)
 }

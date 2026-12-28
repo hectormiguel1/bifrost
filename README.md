@@ -1,6 +1,6 @@
 # Bifröst
 
-Bifröst is a Vulkan UI toolkit for Odin. Write a view as a procedure that reads your model. Bifröst lays out the elements, routes input by ID and turns the view into a list of quads. Open a window with `desktop.run` or draw into a render pass your engine already owns.
+Bifröst is a **declarative, immediate-mode UI toolkit** for Odin and Vulkan. Your view describes the screen from your application's model. Bifröst keeps focus and interaction state across frames and can reuse unchanged widget subtrees. Open a window with `desktop.run` or draw into a render pass your engine already owns.
 
 [Quick start](#quick-start) · [Architecture](docs/architecture.md) · [Writing views](docs/views.md) · [Embedding](docs/embedding.md) · [Render thread](desktop/README.md) · [DXVK](docs/dxvk.md) · [Performance](docs/performance.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
@@ -17,7 +17,7 @@ mkdir -p build
 odin run examples/counter -o:speed -out:build/counter
 ```
 
-Click **Increment** or press Tab and Enter. The number belongs to the application. Button ID `1` lets Bifröst keep keyboard focus when the label changes.
+Click **Increment** or press Tab and Enter. The counter owns its value and its button ID. The ID stays the same when the count changes, so the button keeps keyboard focus.
 
 ```odin
 package main
@@ -27,29 +27,38 @@ import "core:os"
 import ui "../.."
 import "../../desktop"
 
+Counter :: struct {
+	using widget: ui.Widget(Counter),
+	count:        int,
+}
+
+counter_hash :: proc(self: ^Counter) -> u64 {
+	return ui.hash_bits(&self.count)
+}
+
 increment :: proc(user: rawptr, id: u64) {
-	count := cast(^int)user
-	count^ += 1
+	c := cast(^Counter)user
+	c.count += 1
 }
 
-count_label :: proc(parent: ui.Element, count: ^int) {
-	ui.label(parent, fmt.tprintf("Count   %d", count^), {font_size = 30})
-}
-
-view :: proc(root: ui.Element, model: rawptr) {
-	ui.component(root, 2, count_label, cast(^int)model, ui.hash_bits)
-	ui.button(root, 1, "Increment", {
+counter_body :: proc(parent: ui.Element, c: ^Counter) {
+	ui.label(parent, fmt.tprintf("Count   %d", c.count), {font_size = 30})
+	ui.button(parent, c.id, "Increment", {
 		bg = ui.rgb(0x4761dd), hover = ui.rgb(0x5874ef), radius = 8,
-		on_click = increment, user = model,
+		on_click = increment, user = c,
 	})
 }
 
+view :: proc(root: ui.Element, model: rawptr) {
+	ui.mount(root, cast(^Counter)model, counter_body)
+}
+
 main :: proc() {
-	count := 0
+	counter := Counter{widget = ui.widget(counter_hash)}
 	result := desktop.run({
 		title = "Bifröst  /  Counter", width = 420, height = 260,
 		root = {bg = ui.rgb(0x141b28), align = .Center, justify = .Center, gap = 20},
-	}, view, &count)
+	}, view, &counter)
 	if result != .SUCCESS {
 		fmt.eprintln("Could not run Bifröst", result)
 		os.exit(1)
@@ -66,7 +75,7 @@ The snippet is the [complete counter](examples/counter/main.odin). Its imports a
   <img src="docs/figures/frame@2x.png" width="100%" alt="Dispatch events against the last tree, build the view, finish layout and paint, then record Vulkan commands. The finished tree receives the next events.">
 </picture>
 
-The counter uses [a component](docs/views.md#reuse-a-component) for its label. While the count stays the same, Bifröst reuses the measured text. The button still responds to hover, focus and clicks on every frame.
+On each requested frame, `ui.mount` calls `counter_hash` with a `^Counter`. If the count and layout environment are unchanged, Bifröst can reuse the label and button without calling `counter_body`. Hover, focus and clicks still work. See [Mount a widget model](docs/views.md#mount-a-widget-model).
 
 The [architecture guide](docs/architecture.md) explains which parts of the frame you can replace. The desktop loop waits when idle. Call `ui.notify(root.ui)` in a view to animate continuously. When a callback removes a widget or changes what later clicks should target, call `ui.invalidate` before releasing its state. The [view guide](docs/views.md) covers callback lifetimes, text fields, scrolling and keyboard input.
 

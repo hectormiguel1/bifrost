@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+[Widget models](docs/views.md#mount-a-widget-model) can own their IDs and supply a typed hash. Use `widget` to initialize an instance and `mount` to build or reuse its subtree.
+
 The optional [SDL3 window host](desktop/sdl/README.md) supports client-side title bars, resizing and window controls. Try the [decorations example](examples/decorations/main.odin).
 
 Views can [reuse components](docs/views.md#reuse-a-component) using application-defined keys. Call `set_state` to force a particular builder to run. Existing views can keep calling their builders directly.

@@ -7,6 +7,23 @@ The same view can draw a standalone window or an overlay in a game. The choice c
   <img src="figures/architecture@2x.png" width="100%" alt="A view produces a draw list. The desktop loop can present it, an engine can record it in a Vulkan pass, or a custom renderer can read the quads directly.">
 </picture>
 
+## How views update
+
+Bifröst has a declarative, immediate-mode API with retained state. Your application owns the data and decides when to request a frame. The view describes what to draw from that data. A small app can pass a single struct to the view. In an MVVM application, the view can read a view model that exposes display values and commands. Bifröst has no automatic property bindings. After a background task completes, apply its result on the UI thread and call `ui.notify`.
+
+### How the tree works
+
+Bifröst uses **one logical hierarchy** for the current frame. If you know [Flutter’s widget, element and render trees](https://docs.flutter.dev/resources/architectural-overview), here’s where their responsibilities live in Bifröst.
+
+| Responsibility | Where it lives in Bifröst |
+| --- | --- |
+| Describe a widget | The view calls procedures such as `label` and `button`. An optional [widget model](views.md#mount-a-widget-model) supplies identity and a typed hash. |
+| Connect children to parents | An `Element` holds a UI pointer and a frame-local index. At that index, `ui.items` holds content, styles and handlers, and `ui.nodes` holds the parent link and layout data. |
+| Preserve state | Stable IDs connect input and kept state across frames. A cached component owns a snapshot of its builder output and checks nested components independently. |
+| Render | Layout computes bounds, then paint emits an ordered list of quads. The Vulkan renderer consumes that list. |
+
+For example, a counter inside a toolbar can rebuild while the toolbar builder stays idle. A change from 9 to 10 can still widen the counter and move its siblings. Bifröst checks the layout inputs and paints the visible elements on every requested frame.
+
 ## What survives a rebuild?
 
 The application owns the model. In the [counter](../examples/counter/main.odin), a click changes an integer. The next call to the view reads that integer and builds a fresh label. The button keeps the same ID, so keyboard focus can follow it across rebuilds.
