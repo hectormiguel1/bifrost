@@ -2,7 +2,7 @@
 
 Bifröst is a declarative UI toolkit for Odin. It draws with Vulkan on the desktop and [WebGPU in the browser](docs/renderers.md). A mounted counter inside a cached toolbar can update without running the toolbar builder again.
 
-For tables, trees, a file picker or an interactive 3D viewport, see [Bifröst UI](https://github.com/hectormiguel1/bifrost-ui).
+**[Open the engine playground](https://hectormiguel1.github.io/bifrost/)** to inspect a layout, draw a scene, compare easing curves, or scroll through 100,000 rows. For ready-made controls, open the [Bifröst UI widget gallery](https://hectormiguel1.github.io/bifrost-ui/).
 
 [Quick start](#quick-start) · [Animation](#animating-a-widget) · [Architecture](docs/architecture.md) · [Writing views](docs/views.md) · [Embedding](docs/embedding.md) · [Render thread](desktop/README.md) · [DXVK](docs/dxvk.md) · [Performance](docs/performance.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
@@ -164,9 +164,13 @@ The built-in `field` edits one line. Use [`text_area`](https://github.com/hector
 
 ### Browser
 
-Try the [live widget gallery](https://hectormiguel1.github.io/bifrost-ui/) or build the [WebAssembly counter](examples/web/) with `tools/build-web.sh`. Your view still receives a `bifrost.Element`. The host handles input, presentation and GPU resources. See [browser setup and limitations](docs/renderers.md).
+In the [playground](https://hectormiguel1.github.io/bifrost/), click a region, choose **Parent** and move the gap slider. The inspector reads the actual bounds and layout settings from the last frame. Each demo links to its [Odin source](examples/playground/). See [browser setup](docs/renderers.md) to build the playground or the smaller counter example.
 
-Native Metal and iOS are on the roadmap.
+[![Nested panels in the layout demo, captured from the WebGPU renderer](docs/layout.png)](https://hectormiguel1.github.io/bifrost/#layout)
+
+### Experimental Metal renderer
+
+On macOS, [the Metal counter](examples/metal/) renders the same [Odin view](examples/counter_view/) as the browser counter. It uses a native Metal layer without loading Vulkan. The [renderer](metal/) is opt-in. The default desktop path still uses Vulkan. See [setup and limitations](docs/renderers.md#experimental-metal-on-macos).
 
 ## Contributing
 

@@ -27,3 +27,9 @@ The test uses the same Wasm module, JavaScript bridge and WGSL pipeline as the [
 ## Image and blur test
 
 With the same Node binding installed, run `WEBGPU_MODULE="$PWD/build/node_modules/webgpu/index.js" node tests/webgpu/images.mjs`. This checks texture order, blur across a color boundary and rejection of missing image bindings. It uses synthetic quads and needs no Wasm build.
+
+## Engine playground
+
+Run `node tests/webgpu/playground.mjs` against the checked-in [playground](../../docs/index.html) or regenerate its Wasm module with `tools/playground.sh build` first. The smoke test exercises the five demos, inspector geometry, cache and list interactions in Node.
+
+With the same WebGPU binding installed, run the test with `WEBGPU_MODULE="$PWD/build/node_modules/webgpu/index.js"` to enable GPU readback. Set `PLAYGROUND_SHOTS` to an existing directory to save the five 900 × 520 RGBA frames. Frame 0 is the layout preview used when the live canvas is unavailable.

@@ -2,6 +2,9 @@
 
 ## 0.1.0-next
 
+- Added an [interactive engine playground](https://hectormiguel1.github.io/bifrost/) with a layout inspector, Odin examples and live frame statistics.
+- Added an [experimental macOS Metal renderer](docs/renderers.md#experimental-metal-on-macos) for text, shapes, textures and backdrop blur.
+
 - Added a [WebGPU renderer and WebAssembly counter](docs/renderers.md). Browser builds use embedded fonts and skip native font discovery.
 
 - You can import [individual packages](README.md#packages) or keep using the same names through `bifrost`.
