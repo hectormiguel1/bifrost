@@ -9,3 +9,6 @@ build/
 __pycache__/
 /bifrost
 /*_d3d9.log
+
+# Local Graphify indexes, memories and reflections
+/graphify-out/
