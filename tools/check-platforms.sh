@@ -16,6 +16,12 @@ for target in "${targets[@]}"; do
     echo "Compiling $target"
     args=("${flags[@]}" "-target:$target")
     ext=o
+    if [[ "$target" == darwin_* ]]; then
+        # Metal is experimental; check only, no object emit.
+        for pkg in examples/metal tests/metal; do
+            "$odin" check "$pkg" "-target:$target" -vet -strict-style -thread-count:2
+        done
+    fi
     if [[ "$target" == windows_* ]]; then
         ext=obj
         "$odin" test examples/dxvk_probe "${args[@]}" "${tests[@]}" -out:"$out/d3d11.$ext"
