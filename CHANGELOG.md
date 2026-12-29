@@ -2,6 +2,8 @@
 
 ## 0.1.0-next
 
+- Added a [WebGPU renderer and WebAssembly counter](docs/renderers.md). Browser builds use embedded fonts and skip native font discovery.
+
 - You can import [individual packages](README.md#packages) or keep using the same names through `bifrost`.
 
 - [Stateful widgets](docs/views.md#update-a-mounted-widget) accept typed mutations and queued worker results.

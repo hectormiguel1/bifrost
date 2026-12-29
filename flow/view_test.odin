@@ -1,3 +1,4 @@
+#+build !js
 package flow
 
 import view "../view"

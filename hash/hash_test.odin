@@ -1,3 +1,4 @@
+#+build !js
 package component_hash
 
 import "core:fmt"

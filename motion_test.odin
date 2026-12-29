@@ -1,3 +1,4 @@
+#+build !js
 package bifrost
 
 import "core:testing"

@@ -1,3 +1,4 @@
+#+build !js
 package drawing
 
 import "core:testing"

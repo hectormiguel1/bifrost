@@ -1,6 +1,6 @@
 # Bifröst
 
-Bifröst is a declarative UI toolkit for Odin. It draws with Vulkan and can reuse parts of your view between frames. For example, a mounted counter inside a cached toolbar can update without running the toolbar builder again.
+Bifröst is a declarative UI toolkit for Odin. It draws with Vulkan on the desktop and [WebGPU in the browser](docs/renderers.md). A mounted counter inside a cached toolbar can update without running the toolbar builder again.
 
 For tables, trees, a file picker or an interactive 3D viewport, see [Bifröst UI](https://github.com/hectormiguel1/bifrost-ui).
 
@@ -162,9 +162,11 @@ If the linker can't find the stb archives, build them from the SDK's `vendor/stb
 
 The built-in `field` edits one line. Use [`text_area`](https://github.com/hectormiguel1/bifrost-ui#text-and-input) for multiline text. Bifröst doesn't support complex text shaping, IME composition or platform accessibility APIs.
 
-### Planned platforms
+### Browser
 
-Native Metal, iOS and WebGPU for browsers are on the roadmap.
+Try the [live widget gallery](https://hectormiguel1.github.io/bifrost-ui/) or build the [WebAssembly counter](examples/web/) with `tools/build-web.sh`. Your view still receives a `bifrost.Element`. The host handles input, presentation and GPU resources. See [browser setup and limitations](docs/renderers.md).
+
+Native Metal and iOS are on the roadmap.
 
 ## Contributing
 
