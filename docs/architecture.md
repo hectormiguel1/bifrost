@@ -29,9 +29,19 @@ Each UI build still applies scroll offsets, updates hit targets and [paints](../
 
 ## Where to connect a renderer
 
+The model and widget builders stay on the CPU. `ui.finish` hands the host an ordered slice of `scene.Quad` values. The host chooses how to upload the draw list and font atlas, map image IDs to textures and present the frame.
+
+| Host | Renderer entry point | Example |
+| --- | --- | --- |
+| GLFW or SDL3 desktop | Vulkan via `desktop` or `desktop/sdl` | [Desktop counter](../examples/counter/) |
+| Browser canvas | [WebGPU](renderers.md#embed-a-view) | [Wasm counter](../examples/web/) |
+| Native macOS window | [Experimental Metal](renderers.md#experimental-metal-on-macos) | [Metal counter](../examples/metal/) |
+
+The browser and Metal examples share [one counter model and view](../examples/counter_view/view.odin). Each host translates events, supplies the logical viewport and pixel ratio, and schedules the next frame.
+
 ### Standalone application
 
-[desktop.run](../examples/counter/main.odin) opens a GLFW window. For a client-drawn title bar and native drag and resize gestures, use the [SDL3 host](../desktop/sdl/README.md). Both hosts pass the same view and model to the renderer. The [presenter](../present/present.odin) manages the swapchain, acquires images and submits frames.
+[desktop.run](../examples/counter/main.odin) opens a GLFW window. For a client-drawn title bar and native drag and resize gestures, use the [SDL3 host](../desktop/sdl/README.md). Both hosts call your view with its model and submit the resulting draw list to Vulkan. The [presenter](../present/present.odin) manages the swapchain, acquires images and submits frames.
 
 If your application already owns a GLFW window, [desktop.attach](embedding.md#borrow-a-surface) borrows the window, surface and Vulkan handles.
 
@@ -55,10 +65,10 @@ Consume the slice returned by `ui.finish` in order, back to front. For each quad
 | Zero | Atlas coordinates | Glyph coverage |
 | Positive | Image coordinates | External image, indexed from one |
 
-Colors use straight alpha and sRGB. A negative border width encodes a backdrop blur radius on a sampled image. The [fragment shader](../gpu/shaders/quad.frag) shows the coverage and color conversions.
+Colors use straight alpha and sRGB. A negative border width encodes a backdrop blur radius on a sampled image. See the [Vulkan fragment shader](../gpu/shaders/quad.frag), [WebGPU shader](../webgpu/renderer.mjs) and [Metal shader](../metal/quad.metal) for coverage, sampling and color handling. Blur reads the bound image, so its contents must be available before drawing the UI.
 
 ## Buffer lifetimes
 
 Always draw from the slice returned by `finish`. If the supplied buffer fills up, Bifröst moves the list to its own storage. Consume the slice before you reuse the buffer, begin another frame or destroy the UI.
 
-Give each concurrent GPU submission its own stream slot. Wait for that slot's fence before writing to it again. A shared font atlas or image can have readers in several slots, so wait for all of them before replacing its contents. The [desktop renderer](../desktop/render.odin) handles these waits.
+For Vulkan, give each concurrent GPU submission its own stream slot. Wait for that slot's fence before writing to it again. A shared font atlas or image can have readers in several slots, so wait for all of them before replacing its contents. The [desktop renderer](../desktop/render.odin) handles these waits.

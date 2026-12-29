@@ -2,20 +2,20 @@
 
 The [D3D9 viewer](../examples/d3d9/main.odin) draws a model into a texture through DXVK. Bifröst samples the same `VkImage`, draws the controls over it and presents the window once. The model stays on the GPU.
 
-On macOS, use the [Vulkan viewer](../examples/viewport/main.odin) with MoltenVK. DXVK has [additional driver requirements](https://github.com/doitsujin/dxvk/wiki/Driver-support).
+The D3D9 viewer and the `d3d9` package build only on Windows and Linux. On macOS, use the [Vulkan viewer](../examples/viewport/main.odin) with MoltenVK. DXVK has [additional driver requirements](https://github.com/doitsujin/dxvk/wiki/Driver-support).
 
 ## Linux with DXVK Native
 
-Install Git, a C++ toolchain, Meson, Ninja, glslang, pkg-config, and the GLFW and SDL3 development files. The helper builds [DXVK Native 3.2.1](https://github.com/doitsujin/dxvk/tree/v3.2.1#dxvk-native) under `build/` with both native WSI backends enabled.
+Install Git, g++ with its static `libstdc++` and `libgcc` archives, GNU binutils (`ld`, `ar`, `objcopy`), Meson, Ninja, glslang, pkg-config, and the GLFW and SDL3 development files. The helper builds [DXVK Native 3.2.1](https://github.com/doitsujin/dxvk/tree/v3.2.1#dxvk-native) under `build/` with both native WSI backends enabled.
 
 ```sh
 tools/build-dxvk.sh
 odin run examples/d3d9 -o:speed -out:build/d3d9
 ```
 
-The helper writes `build/libdxvk_d3d9_sdl3.a` with both GLFW and SDL3 backends, and keeps the shared `build/libdxvk_d3d9.so.0`. Only that static archive enables `d3d9.SDL3_WSI` on Linux. Older `build/libdxvk_d3d9.a` archives still work.
+The helper writes `build/libdxvk_d3d9_sdl3.a` with both GLFW and SDL3 backends, keeps the shared `build/libdxvk_d3d9.so.0`, and copies DXVK's license to `build/DXVK-LICENSE.txt`. Only that static archive enables `d3d9.SDL3_WSI` on Linux. Older `build/libdxvk_d3d9.a` archives still link statically, but `open_sdl` refuses with them. With either archive, the app can run without the DXVK shared library. Without an archive, `d3d9` loads `libdxvk_d3d9.so.0` by name, so put `build/` on `LD_LIBRARY_PATH`.
 
-Pair the opener with its driver. `d3d9.open` uses `GLFW` and `d3d9.open_sdl` uses `SDL3`. Leaving `DXVK_WSI_DRIVER` unset is fine and each opener sets the variable itself. A driver set to the other opener's value refuses before anything loads. Start SDL video before `open_sdl`. The device then owns a hidden 1×1 SDL window. Do not change the variable while a device is live. A self-built DXVK needs both native backends for the SDL3 path, and the GLFW path needs the same shared GLFW library as the app.
+Pair the opener with its driver. `d3d9.open` uses `GLFW` and `d3d9.open_sdl` uses `SDL3`. If `DXVK_WSI_DRIVER` is unset or empty, each opener sets it for the process. A failed open restores the previous value. A successful open leaves the choice in place after close. An explicit, conflicting driver makes the open fail. Start SDL video before `open_sdl`, or it refuses. The device then owns a hidden 1×1 SDL window. After the last target is destroyed, `close` destroys that window and releases the video reference acquired by `open_sdl`. Do not change the variable while a device is live. A self-built DXVK needs both native backends for the SDL3 path, and the GLFW path needs the same shared GLFW library as the app.
 
 ## Windows and Wine
 
@@ -28,15 +28,15 @@ odin build examples/d3d9 -vet -strict-style -o:speed -out:build/d3d9/viewer.exe
 ./build/d3d9/viewer.exe
 ```
 
-For a 32-bit client, use the x86 SDK libraries and the `x32` DLL. Under Wine, run `WINEDLLOVERRIDES='d3d9=n' wine build/d3d9/viewer.exe`. If the interop query fails, check the DXVK log. Microsoft's D3D9 library lacks the required interfaces.
+For a 32-bit client, use the x86 SDK libraries and the `x32` DLL. Under Wine, run `WINEDLLOVERRIDES='d3d9=n' wine build/d3d9/viewer.exe`. If `dxvk.open_d3d9` fails, check which `d3d9.dll` the process loaded. Microsoft's DLL does not expose `ID3D9VkInteropDevice`.
 
 ## Reusable `d3d9` package
 
-Initialize GLFW on the main thread with `host.acquire_glfw`. Call `d3d9.open` on that thread and pair it with `d3d9.close` before `host.release_glfw`. The device owns the hidden window and backbuffer. Opening the device resets GLFW window hints to defaults. On Linux the shared library stays loaded for the process lifetime to avoid repeated loader allocations. Windows unloads the DLL on close.
+For the GLFW path, initialize GLFW on the main thread with `host.acquire_glfw`. Call `d3d9.open` on that thread and pair it with `d3d9.close` before `host.release_glfw`. For the SDL3 path, follow the [Linux setup](#linux-with-dxvk-native) and use `d3d9.open_sdl` on the SDL main thread. In both cases, the device owns the hidden window and backbuffer. `d3d9.open` resets GLFW window hints to defaults after it creates its window. On Linux, a dynamically loaded `libdxvk_d3d9.so.0` stays loaded for the process lifetime, because unloading it leaves a libstdc++ emergency-pool allocation that LeakSanitizer reports. Windows unloads the DLL on close.
 
 Create targets with `target_init` and bracket each scene with `begin` and `end`. Targets borrow their device. Destroy every target with `target_destroy` before closing the device. With live targets, `close` returns false and releases nothing. Check `Device.error` or `Target.error` when a call fails. The depth format is D24S8 with D16 as a fallback when the adapter rejects D24S8.
 
-**Keep sampled images stable.** Before `Direct3DCreate9`, `open` prepends `dxvk.enableMemoryDefrag = False` to the process's `DXVK_CONFIG` unless you already specified the option. The setting survives close. Windows builds reject a newly assembled value of 260 UTF-8 bytes or more. For borrowed devices, set the option before creating the device. Avoid sampling a D3D render target while it is still bound, since DXVK could replace its image under an existing Vulkan view.
+**Keep sampled images stable.** Before `Direct3DCreate9`, both openers prepend `dxvk.enableMemoryDefrag = False` to the process's `DXVK_CONFIG` unless you already specified the option. The setting survives close. Windows builds reject a newly assembled value of 260 UTF-8 bytes or more. For a D3D9 device created outside this package, set `dxvk.enableMemoryDefrag = False` in `DXVK_CONFIG` or `dxvk.conf` before its `Direct3DCreate9` call. `dxvk.open_d3d9` does not set it. Avoid sampling a D3D render target while it is still bound, since DXVK could replace its image under an existing Vulkan view.
 
 The [model example](../examples/d3d9/model/model.odin) uses the typed [D3D9 bindings](../d3d9/api.odin). Check each HRESULT before using a returned pointer. A successful COM acquisition needs a matching release.
 
@@ -44,10 +44,10 @@ The [model example](../examples/d3d9/model/model.odin) uses the typed [D3D9 bind
 
 | Object | Owner and lifetime |
 | --- | --- |
-| D3D9 device and texture | Client keeps both live. The adapter retains COM references acquired by `QueryInterface`. |
+| D3D9 device and texture | Client keeps both live. `dxvk.open_d3d9`, `open_texture` and `open_sample` each hold a COM reference from `QueryInterface`, released by `dxvk.close`, `close_texture` and `close_sample`. |
 | Vulkan instance, physical device, logical device and queue | DXVK owns these. `dxvk.open_d3d9` borrows them from the live D3D9 device. |
 | Render-target `VkImage` | DXVK texture owns the backing storage. `dxvk.Sample` owns only its texture reference, Vulkan image view and sampler. |
-| Window `VkSurfaceKHR` | Created by the host on the borrowed instance. Destroy after closing the presenter, before dropping the device. |
+| Window `VkSurfaceKHR` | Created by the host on the borrowed instance. Destroy after closing the presenter and before `dxvk.close`. |
 | Window swapchain | Exactly one presenter. In the example Bifröst owns it. When the application already presents, record into its pass with [gpu](embedding.md) instead. |
 
 In the example, a hidden 1×1 window satisfies D3D9 device creation. Only the Vulkan presenter draws to the visible window. Skip D3D9 `Present`.
@@ -59,7 +59,7 @@ Use the device exported by [ID3D9VkInteropDevice](https://github.com/doitsujin/d
 1. Call `dxvk.open_d3d9(&device, d3d9_device)` with a live in-process `IDirect3DDevice9` or `IDirect3DDevice9Ex`. Check the returned HRESULT. Use `dxvk.open` for a D3D11 device. Keep the structs at stable addresses.
 2. Resolve Vulkan procedures through the same Vulkan loader as the client. Load a `vk.Device_VTable` for `device.device`. To let Bifröst present, create the window surface on `device.instance`. The graphics queue family must support that surface and the device must have the swapchain extension enabled.
 3. Choose a single-sample, sampled 2D texture with RGBA8 or BGRA8 UNORM format. The example uses `D3DUSAGE_RENDERTARGET`, `D3DFMT_A8R8G8B8` and `D3DPOOL_DEFAULT`. Call `dxvk.open_sample(&sample, &device, &api, texture)`. The first mip and layer are exposed directly.
-4. Pass `dxvk.present_handles(&device, &api, surface, resolve)` and `images := [?]vk.DescriptorImageInfo{sample.image}` to `desktop.attach`. Keep the slice alive and use `ui.image(root, 1, style)` where the client output should appear. For an engine-owned renderer use `dxvk.gpu_handles(&device, &api, memory)` with `gpu.init`.
+4. Call `desktop.attach` with the GLFW window, `dxvk.present_handles(&device, &api, surface, resolve)`, a root `bifrost.Style`, and `images := [?]vk.DescriptorImageInfo{sample.image}` passed as `images[:]`. Keep the slice alive and use `ui.image(root, 1, style)` where the client output should appear. For an engine-owned renderer use `dxvk.gpu_handles(&device, &api, memory)` with `gpu.init`.
 5. Each frame, finish the client's D3D draws. Call `dxvk.begin_sample` before Vulkan uses the image. After the UI submission and queue unlock call `dxvk.end_sample`, including when the frame requests a swapchain rebuild. D3D can then use the image again.
 
 ```odin
@@ -76,7 +76,7 @@ draw_ui :: proc(app: ^desktop.App, sample: ^dxvk.Sample, view: desktop.View, mod
 
 `begin_sample` changes the image layout and flushes pending D3D work. After submission, `end_sample` restores DXVK's layout and flushes again. Keep drawing and both handoff calls on one thread per device, or guard them with your application's device lock. See [DXVK's interop code](https://github.com/doitsujin/dxvk/blob/v3.2.1/src/d3d9/d3d9_interop.cpp).
 
-The presenter locks the queue for submission, presentation and draining. For manual submissions, bracket only the queue operations with `dxvk.lock` and `dxvk.unlock`. Calling D3D, flushing, handing off a sample or calling the presenter while holding that lock can deadlock.
+The presenter locks the queue for submission, presentation and draining. For manual submissions, bracket only the queue operations with `dxvk.lock` and `dxvk.unlock`. Calling the presenter while holding that same lock can deadlock.
 
 To change targets between frames, open the new sample and call `desktop.set_image(&app, 1, next.image)`. It waits for the previous UI submission. Wait for any other users before closing the old sample.
 

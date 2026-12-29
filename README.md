@@ -1,21 +1,42 @@
 # Bifröst
 
-Bifröst is a declarative UI toolkit for Odin. It draws with Vulkan on the desktop and [WebGPU in the browser](docs/renderers.md). A mounted counter inside a cached toolbar can update without running the toolbar builder again.
+Bifröst is a declarative UI toolkit for Odin. The same view can run on different hosts. Each host handles input and presentation. The desktop hosts use Vulkan. The browser examples use [WebGPU](docs/renderers.md), and macOS has an [experimental native Metal renderer](docs/renderers.md#experimental-metal-on-macos).
 
 **[Open the engine playground](https://hectormiguel1.github.io/bifrost/)** to inspect a layout, draw a scene, compare easing curves, or scroll through 100,000 rows. For ready-made controls, open the [Bifröst UI widget gallery](https://hectormiguel1.github.io/bifrost-ui/).
 
-[Quick start](#quick-start) · [Animation](#animating-a-widget) · [Architecture](docs/architecture.md) · [Writing views](docs/views.md) · [Embedding](docs/embedding.md) · [Render thread](desktop/README.md) · [DXVK](docs/dxvk.md) · [Performance](docs/performance.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[Quick start](#quick-start) · [Platform support](#platform-support) · [Renderers](docs/renderers.md) · [Animation](#animating-a-widget) · [Architecture](docs/architecture.md) · [Writing views](docs/views.md) · [Embedding](docs/embedding.md) · [Render thread](desktop/README.md) · [DXVK](docs/dxvk.md) · [Performance](docs/performance.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 ![Color studio built with Bifröst. The painted hills respond to the palette swatches and RGB sliders.](docs/studio.png)
 
 ## Quick start
 
-You'll need Odin [709b1cf](https://github.com/odin-lang/Odin/tree/709b1cf510c95f4890976aae2f57e06e2efde230) with its SDK, GLFW 3 and a Vulkan driver. On macOS, install MoltenVK as well.
+To try Bifröst without installing anything, open the [playground](https://hectormiguel1.github.io/bifrost/). To build locally, use Odin [709b1cf](https://github.com/odin-lang/Odin/tree/709b1cf510c95f4890976aae2f57e06e2efde230) with its matching SDK. Choose an example for your renderer.
+
+| Example | What you need |
+| --- | --- |
+| [Desktop counter](examples/counter/) | GLFW 3 and Vulkan. On macOS this path uses a Vulkan loader and MoltenVK. |
+| [Native Mac counter](examples/metal/) | A Metal-capable Mac and GLFW 3. This experimental example runs without Vulkan or MoltenVK. |
+| [Browser counter](examples/web/) | A WebGPU browser and a local or HTTPS server. Follow the [browser instructions](docs/renderers.md#run-the-counter). |
 
 ```sh
 git clone --branch next https://github.com/hectormiguel1/bifrost.git
 cd bifrost
-mkdir -p build
+mkdir -p build/tmp
+export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"
+```
+
+### Metal and WebGPU counters
+
+Both examples use the same [counter view](examples/counter_view/). Click **Add one** or focus the button and press Enter.
+
+- **Native macOS** (experimental). Run `odin run examples/metal -out:build/metal-counter`.
+- **Browser**. Run `tools/build-web.sh`, then [serve the generated site](docs/renderers.md#run-the-counter) from `build/web`.
+
+### Vulkan desktop counter
+
+The walkthrough below uses the GLFW host and adds a meter to the counter.
+
+```sh
 odin run examples/counter -o:speed -out:build/counter
 ```
 
@@ -85,10 +106,16 @@ The [root package](bifrost.odin) exports the view API and its helpers. You can a
 | [interaction](interaction/) | Focus navigation, drag and drop, and the semantic tree visitor |
 | [animation](animation/) | Tweens, playback controls and spring motion |
 | [hash](hash/) | Component keys for model values |
+| [scene](scene/) | The ordered quad list shared by renderers |
+| [gpu](gpu/) and [present](present/) | Vulkan recording and swapchain presentation |
+| [webgpu](webgpu/) | WebGPU uploads and the JavaScript renderer |
+| [metal](metal/) | Experimental macOS pipelines, uploads and draw encoding |
 
 For a standalone window, add a [desktop host](#choosing-a-window-host). To draw in an existing Vulkan pass, see [embedding](docs/embedding.md).
 
 ## How a frame works
+
+The view builds elements. `ui.finish` lays them out and returns a [draw list](docs/architecture.md#custom-renderer). The diagram shows how the Vulkan desktop host submits it. WebGPU and Metal consume the same list in their own render passes.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/figures/frame.light@2x.png">
@@ -126,7 +153,7 @@ Hash the state that selects the target, such as `panel.open`. Leave the tween ou
 
 ## Choosing a window host
 
-[desktop.run](examples/counter/main.odin) opens a GLFW window with system decorations. For a built-in client-drawn title bar, use the [SDL3 host](desktop/sdl/README.md) with `decorations = .Client`. SDL handles dragging and resizing on Windows, macOS, X11 and Wayland.
+`desktop.run` opens a GLFW window with system decorations. Both `desktop` and `desktop/sdl` use Vulkan. To present directly with Metal, use the [Mac example's window and frame loop](examples/metal/main.odin). For a built-in client-drawn title bar, use the [SDL3 host](desktop/sdl/README.md) with `decorations = .Client`. SDL handles dragging and resizing on Windows, macOS, X11 and Wayland.
 
 If you already have a GLFW window and a Vulkan surface, [attach Bifröst](docs/embedding.md#borrow-a-surface) to them. If your engine owns the render pass, [record the UI](docs/embedding.md#record-in-an-existing-pass) after the scene. A custom renderer can read the [quad list](docs/architecture.md#custom-renderer) directly.
 
@@ -136,6 +163,9 @@ For an editor that needs to handle input while the GPU finishes a frame, see [th
 
 | Package | Try it |
 | --- | --- |
+| [Metal counter](examples/metal/main.odin) | Try the experimental native macOS renderer with **Add one**. |
+| [WebGPU counter](docs/renderers.md#run-the-counter) | Run the same view in a browser with WebAssembly. |
+| [Engine playground](examples/playground/) | Inspect live layout, animation, rendering, caching and list virtualization. |
 | [Client-side decorations](desktop/sdl/README.md) | Drag the title bar, resize from the edges, or press F11 to enter and leave fullscreen. Requires SDL3. |
 | [Color studio](examples/studio/main.odin) | Pick a swatch, move a slider and copy the resulting hex color. |
 | [Vulkan viewer](examples/viewport/main.odin) | Drag the model or focus the viewport and press Left or Right. The model and controls share a graphics queue. |
@@ -152,15 +182,19 @@ The D3D9 viewer needs [DXVK 3.x setup](docs/dxvk.md). The model stays on the GPU
 
 ## Platform support
 
-| Target | Desktop dependencies |
-| --- | --- |
-| Linux x86-64 | GLFW 3, Vulkan loader and driver |
-| Windows x86 and x86-64 | Windows SDK, Odin's GLFW library and a Vulkan driver |
-| macOS Intel and Apple Silicon | Xcode command line tools, GLFW and a Vulkan loader with MoltenVK |
+| Target | Renderer | Dependencies for the example |
+| --- | --- | --- |
+| Linux x86-64 | Vulkan | GLFW 3, Vulkan loader and driver |
+| Windows x86 and x86-64 | Vulkan | Windows SDK, Odin's GLFW library and a Vulkan driver |
+| macOS Intel and Apple Silicon | Vulkan | Xcode command line tools, GLFW 3, Vulkan loader and MoltenVK |
+| macOS Intel and Apple Silicon | Metal (experimental) | Xcode command line tools, GLFW 3 and a Metal device |
+| Browser | WebAssembly and WebGPU | The hosted playground also runs on WebGL 2. The standalone counter requires WebGPU. |
+
+The [decorations example](desktop/sdl/README.md) uses SDL3 for its window. Switching window libraries keeps Vulkan as the renderer.
 
 If the linker can't find the stb archives, build them from the SDK's `vendor/stb/src` directory. Run `sh build_stb.sh unix` on Linux, `sh build_stb.sh darwin` on macOS or `build.bat` in a Windows developer prompt.
 
-The built-in `field` edits one line. Use [`text_area`](https://github.com/hectormiguel1/bifrost-ui#text-and-input) for multiline text. Bifröst doesn't support complex text shaping, IME composition or platform accessibility APIs.
+The built-in `field` edits one line. Use [`text_area`](https://github.com/hectormiguel1/bifrost-ui/tree/next#text-and-input) for multiline text. Bifröst doesn't support complex text shaping, IME composition or platform accessibility APIs.
 
 ### Browser
 
@@ -170,7 +204,7 @@ In the [playground](https://hectormiguel1.github.io/bifrost/), click a region, c
 
 ### Experimental Metal renderer
 
-On macOS, [the Metal counter](examples/metal/) renders the same [Odin view](examples/counter_view/) as the browser counter. It uses a native Metal layer without loading Vulkan. The [renderer](metal/) is opt-in. The default desktop path still uses Vulkan. See [setup and limitations](docs/renderers.md#experimental-metal-on-macos).
+If you already have a Metal render pass, use [metal.draw](metal/renderer.odin) with your command encoder. Your app owns presentation and synchronization. The renderer currently targets single-sample BGRA8Unorm or RGBA8Unorm. See [setup and limitations](docs/renderers.md#experimental-metal-on-macos) and the [offscreen pixel test](tests/metal/).
 
 ## Contributing
 

@@ -1,6 +1,6 @@
 # Writing views
 
-[Counter](../examples/counter/main.odin) · [Color studio](../examples/studio/main.odin) · [Desktop API](../desktop/README.md) · [Embedding](embedding.md)
+[Counter](../examples/counter/main.odin) · [Color studio](../examples/studio/main.odin) · [Desktop API](../desktop/README.md) · [Vulkan embedding](embedding.md) · [WebGPU and Metal](renderers.md)
 
 A view builds the screen from your model. A button you build now can receive a click long after the view returns. That difference matters when you decide where to store the button's data.
 
@@ -11,7 +11,8 @@ A view builds the screen from your model. A button you build now can receive a c
 | `ui.Element` | End of this frame. Build fresh elements in every view. |
 | Label text | `ui.finish` has measured and painted it. |
 | `ui.frame_new`, `frame_slice`, `frame_string` and `frame_allocator` storage | The next `begin` or `destroy`. Callbacks can read this storage between frames. |
-| A scroll offset, editor or `Style.user` | The next `begin` or `destroy`, unless you invalidate the tree and the current callback has returned. |
+| A `field` editor or `Style.user` | The next `begin` or `destroy`, unless you invalidate the tree and the current callback has returned. |
+| A `Style.scroll` target, such as a list's `ui.Scroll` | Your model, for as long as the element is built. It must outlive each frame that uses it. |
 | Model and pointers stored in the desktop root style | `desktop.close` returns. |
 | Quads from `finish` | The next `begin`, destruction or reuse of the supplied output buffer, whichever comes first. |
 
@@ -19,7 +20,7 @@ Use `ui.notify` when another frame is enough. Use `ui.invalidate` when the old t
 
 ## Mount a widget model
 
-Use `ui.Widget(T)` when a model should own its identity. Give the embedded field the name `widget`. The [counter](../examples/counter/main.odin) uses explicit updates. If other code writes to the model, you can have Bifröst check a hash instead.
+Use `ui.Widget(T)` when a model should own its identity. Give the embedded field the name `widget`. The [counter](../examples/counter/main.odin) uses `ui.stateful` and explicit updates. The snippet below keys on a hash instead. If other code writes to the model, the hash lets Bifröst notice the change.
 
 ```odin
 Counter :: struct {
@@ -50,11 +51,13 @@ Keep the counter at a stable address. Copying it also copies its ID, so initiali
 
 ## Update a mounted widget
 
-Use `ui.stateful(Counter)` when the widget owns its changes. After mounting it, call `counter->set_state(change)` with a procedure that takes `^Counter`. For a value from outside the callback, pass it explicitly with `ui.set_state(counter, amount, add)`. Here `add` takes the counter pointer followed by the amount. The [two-counter example](../examples/updates) shows both forms.
+Use `ui.stateful(Counter)` when the widget owns its changes. In a UI callback with a mounted `c: ^Counter`, call `c->set_state(change)` with a procedure that takes `^Counter`. To pass an additional value, call `ui.set_state(c, amount, add)` where `add` takes the counter pointer followed by the amount. See the [two-counter example](../examples/updates) for both local and worker updates.
 
 On the UI thread between frames the change runs immediately. Five increments still add five, but the next frame builds that counter once. During a build or paint the change waits for the next batch. Writing directly to a stateful model bypasses the update, so a cached view can keep showing the old value.
 
-From another thread, [send a change to the widget's target](../desktop/README.md#requesting-a-frame). Keep model pointers on the UI thread.
+On the UI thread, copy `c.target` while the widget is mounted. Give the worker that handle and keep the model pointer on the UI thread. The worker calls `ui.set_state(target, amount, add)`. The first queued change wakes the [desktop loop](../desktop/README.md#requesting-a-frame). Join all senders before destroying the UI.
+
+An immediate update returns `.Applied` or `.Stale`. A deferred update returns `.Queued` on acceptance. If the target has gone away by the time the UI drains the queue, it drops the change without running the callback. The queue holds 64 pending changes. Handle `.Full` and `.Failed` at the call site. The queue copies values shallowly, so keep any referenced data alive until the change has run or been discarded.
 
 ## Layout and input
 
@@ -62,7 +65,7 @@ Use [`grid`](../flow/flow.odin) to wrap cells of known widths. For a long list w
 
 [`focus_next` and `focus_direction`](../interaction/interaction.odin) limit navigation to a container ID. Use zero for the whole view. For drag and drop, keep a `Drag(T)` on the model. Start it during the captured primary press, finish it on release and take the payload once at the matching target.
 
-[`visit_semantics`](../interaction/semantics.odin) walks the finished tree in paint order. Call it while the frame's label strings are still alive. A visitor can inspect geometry, focus and roles, or supply names for icon buttons. Editor contents are omitted. Applications still need a platform adapter for screen readers.
+[`visit_semantics`](../interaction/semantics.odin) walks the finished tree in paint order. Call it while the frame's label strings are still alive. A visitor can inspect geometry, focus and roles, or supply names for icon buttons through the `labels` map. Editor contents are omitted unless a label override is supplied. It returns false during a build or after invalidation. Applications still need a platform adapter for screen readers.
 
 ## Reuse a component
 
@@ -156,7 +159,7 @@ rows_view :: proc(root: ui.Element, model: rawptr) {
 }
 ```
 
-Import `"core:fmt"` and the same `ui` package as the counter. If rows can move, derive IDs from a stable record key. Bifröst builds two extra rows at each edge. A row outside that range loses focus. Keep edits that must outlive scrolling in the model. Layout uses `f32`, so precision starts to matter around 16 million pixels of content.
+Import `"core:fmt"` and the same `ui` package as the counter. If rows can move, derive IDs from a stable record key. Bifröst builds two extra rows at each edge. A row outside that range loses hover, press and focus. Keep edits that must outlive scrolling in the model. Layout uses `f32`, so precision starts to matter around 16 million pixels of content.
 
 ## Widget state
 
@@ -173,19 +176,19 @@ search_box :: proc(parent: ui.Element, id: u64) {
 }
 ```
 
-Import the checkout's `edit` package. Call `keep` on every build that still uses the pointer. `finish` drops any entry you skipped. Changing the type at the same ID also drops the old value. `kept` looks up a value without extending its lifetime. `keep_drop` invalidates the pointer immediately.
+Import the `edit` package. Call `keep` on every build that still uses the pointer. `finish` drops any entry you skipped. Changing the type at the same ID also drops the old value. `kept` looks up a value without extending its lifetime. `keep_drop` invalidates the pointer immediately.
 
 ## Input
 
 Give each interactive element a unique nonzero ID. `ui.sub` derives a child ID from a parent ID, a part name and an optional index. Read state with `hovered`, `pressed`, `focused` and `captured`.
 
-Use Tab and Shift+Tab to move focus, then Enter or Space to activate a button. `ui.focus(&ctx, id)` scrolls the target into view. ID zero clears focus.
+Use Tab and Shift+Tab to move focus, then Enter or Space to activate a button. `ui.focus(&app.ui, id)` scrolls the target into view. ID zero clears focus.
 
-Escape routes to the previously focused element. With no focus, Escape invalidates the tree. Use `state.key_fallback` to send key events to a container when focus is empty. Page Up and Page Down use the focused scroll container, the last one paged or the one under the pointer.
+Escape routes to the previously focused element. With no focus, Escape invalidates the tree. Set `app.ui.state.key_fallback` to a container's ID to send key events to it when focus is empty. Use a container that can handle those keys. Page Up and Page Down page the focused scroll container. With nothing focused, they keep paging the last container paged, or else the one under the pointer.
 
 ### Finishing a drag
 
-By the time the primary `.Up` handler runs, capture has cleared. Commit the drag if `ui.released_from(&ctx) == id`, even when the pointer is outside the control. If capture was lost, the call returns zero. It also returns zero outside primary release dispatch.
+By the time the primary `.Up` handler runs, capture has cleared. Commit the drag if `ui.released_from(&app.ui) == id`, even when the pointer is outside the control. If capture was lost, the call returns zero. It also returns zero outside primary release dispatch.
 
 For middle and secondary drags, set `aux_buttons`. A child without that flag lets the nearest enabled ancestor under the pointer capture the press. Its `on_event` receives the events directly. They neither bubble nor trigger a click.
 
@@ -193,9 +196,9 @@ Clear held keys and drags on `.Blur`, invalidation, removal or disable. A progra
 
 ## Text and images
 
-A zero-valued `edit.Edit` supports single-line UTF-8 selection and clipboard operations. Call `edit.destroy` when done. The default font covers Latin-1. Other runes use a system CJK font on demand, up to 2,048 cached glyphs. Missing glyphs fall back to a question mark. `mono` takes priority over `bold`. Both apply to the individual element. Load only trusted font files. Measuring text can update the atlas, so keep a font on one thread.
+A zero-valued `edit.Edit` supports single-line UTF-8 selection and clipboard operations. Call `edit.destroy` when done. The default font covers Latin-1. Other runes load one CJK font on demand, with up to 2,048 cached glyphs. Native builds search the usual system paths for that font. Browser builds use the embedded fonts unless you pass trusted bytes to `text.cjk_load_data` (see [renderers](renderers.md)). Missing glyphs, including those past the cache, fall back to a question mark. `mono` takes priority over `bold`. Both apply to the individual element. Load only trusted font files. Measuring text can update the atlas, so keep a font on one thread.
 
-For a translucent panel over a model, bind a sampled image as described in [external images](embedding.md#external-images). Image indices start at one.
+For a translucent panel over a model, bind a sampled image through [Vulkan](embedding.md#external-images), [WebGPU](renderers.md#embed-a-view) or [experimental Metal](renderers.md#experimental-metal-on-macos). Image indices start at one.
 
 ```odin
 art := ui.image(root, 1, {grow = 1})

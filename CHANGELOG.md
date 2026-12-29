@@ -1,11 +1,10 @@
 # Changelog
 
-## 0.1.0-next
+## Unreleased (next)
 
 - Added an [interactive engine playground](https://hectormiguel1.github.io/bifrost/) with a layout inspector, Odin examples and live frame statistics.
-- Added an [experimental macOS Metal renderer](docs/renderers.md#experimental-metal-on-macos) for text, shapes, textures and backdrop blur.
-
-- Added a [WebGPU renderer and WebAssembly counter](docs/renderers.md). Browser builds use embedded fonts and skip native font discovery.
+- Added an [experimental macOS Metal renderer](docs/renderers.md#experimental-metal-on-macos) for text, shapes, textures and backdrop blur. It runs without MoltenVK. The desktop hosts keep using Vulkan.
+- Added a [WebGPU renderer and WebAssembly counter](docs/renderers.md#run-the-counter). Browser builds use embedded fonts and skip native font discovery. The playground includes a WebGL 2 fallback.
 
 - You can import [individual packages](README.md#packages) or keep using the same names through `bifrost`.
 

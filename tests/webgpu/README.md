@@ -1,9 +1,12 @@
-# WebAssembly draw list test
+# WebAssembly and WebGPU checks
 
-Run from the repository root with Odin and Node.js on PATH.
+Run from the repository root with the [matching Odin SDK](../../README.md#quick-start) and Node.js on PATH. The draw list test uses a mock device. The counter and image readback tests need a WebGPU adapter. The [playground smoke test](#engine-playground) can use the checked-in Wasm without a GPU.
+
+## WebAssembly draw list test
 
 ```sh
-mkdir -p build
+mkdir -p build/tmp
+export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"
 odin build tests/webgpu -target:js_wasm32 -out:build/stream.wasm -o:speed -vet -strict-style
 node tests/webgpu/check.cjs "$(odin root)" build/stream.wasm
 ```
@@ -32,4 +35,4 @@ With the same Node binding installed, run `WEBGPU_MODULE="$PWD/build/node_module
 
 Run `node tests/webgpu/playground.mjs` against the checked-in [playground](../../docs/index.html) or regenerate its Wasm module with `tools/playground.sh build` first. The smoke test exercises the five demos, inspector geometry, cache and list interactions in Node.
 
-With the same WebGPU binding installed, run the test with `WEBGPU_MODULE="$PWD/build/node_modules/webgpu/index.js"` to enable GPU readback. Set `PLAYGROUND_SHOTS` to an existing directory to save the five 900 × 520 RGBA frames. Frame 0 is the layout preview used when the live canvas is unavailable.
+With the same WebGPU binding installed, run the test with `WEBGPU_MODULE="$PWD/build/node_modules/webgpu/index.js"` to enable GPU readback. Set `PLAYGROUND_SHOTS` to an existing directory to save the five 900 × 520 RGBA frames. To refresh the layout preview, convert `0.rgba` to a 900 × 520 PNG with 8-bit RGBA channels and save it as `docs/layout.png`. The build script leaves this preview untouched.

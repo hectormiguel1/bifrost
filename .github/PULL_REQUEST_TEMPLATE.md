@@ -8,4 +8,4 @@
 
 - [ ] I reviewed and tested the full patch, including generated code, and can explain the changes.
 
-[Contributing to Bifröst](https://github.com/hectormiguel1/bifrost/blob/main/CONTRIBUTING.md)
+[Contributing to Bifröst](https://github.com/hectormiguel1/bifrost/blob/next/CONTRIBUTING.md)

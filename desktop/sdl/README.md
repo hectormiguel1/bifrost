@@ -4,7 +4,7 @@ Use the SDL3 host when you want Bifröst to draw a title bar and window controls
 
 ![Bifröst counter with a client-drawn title bar and window controls](../../docs/decorations.png)
 
-Install SDL3 development files and a Vulkan driver. On Windows, make `SDL3.lib` available to the linker and ship `SDL3.dll` with the executable. On macOS, use MoltenVK and an SDL3 library built for your target architecture.
+Install SDL3 development files and a Vulkan driver. On Windows, make `SDL3.lib` available to the linker and ship `SDL3.dll` with the executable. On macOS, install MoltenVK for this Vulkan host and use an SDL3 library built for your target architecture. The [experimental Metal example](../../docs/renderers.md#experimental-metal-on-macos) has a separate window loop and needs no Vulkan loader.
 
 ```sh
 mkdir -p build
@@ -25,7 +25,7 @@ result := desktop.run({
 }, view, &model)
 ```
 
-With `.Client`, the title bar takes the top 36 logical units. Use the root element for content layout. `root.ui.viewport` and pointer coordinates cover the entire window, including the bar. Fullscreen uses the whole window. Omit `decorations` to keep the system frame. SDL also requests a system frame if it can't install the hit test.
+With `.Client`, the title bar takes the top 36 logical units and SDL sets a minimum window size of 176 × 72. By default (`run`, or `pump` with `manual_bar = false`), the `root` element passed to `view` is the content container below the bar, styled with `options.root`. `root.ui.viewport` and pointer coordinates cover the entire window, including the bar. Fullscreen uses the whole window. Omit `decorations` to keep the system frame. If the hit test fails, the host requests a system frame. If that fallback, minimum size setup or text input setup fails, `create` destroys the window and returns `.ERROR_INITIALIZATION_FAILED`.
 
 Call `run` on the main thread. It owns the SDL event queue for one window. Call `ui.notify(root.ui)` to request another frame or set `root.ui.close_requested` to exit. For a borrowed GLFW window, use [desktop](../README.md).
 
@@ -45,14 +45,16 @@ for !app.ui.close_requested {
 }
 ```
 
-To share a device, use `w.handle` to create the Vulkan surface after `create`. Pass the populated `present.Handles` and render hooks to `attach`. Release borrowed resources after `desktop.close` and before `sdl.destroy`. If attachment fails, the caller still owns the window and any supplied Vulkan resources.
+To share a device, use `w.handle` to create the Vulkan surface after `create`. Pass the populated `present.Handles` and render hooks to `attach` (it does not accept an `images` slice). Release borrowed resources after `desktop.close` and before `sdl.destroy`. If attachment fails, it resets `w.app` and closes any window-owned Vulkan host it opened. The caller still owns the window and any supplied Vulkan resources.
 
-Set `w.scale` before pumping to scale the title bar, content and input together. Zero selects 1. The framebuffer keeps its native pixel extent. For views that size from the full viewport, subtract `sdl.bar_height(&w)` from the available height. Call `sdl.wake()` from a worker to interrupt the main thread's wait. A zero pump timeout polls, a positive value waits up to that many seconds and a negative value waits for an event.
+Set `w.scale` before `create` or before pumping to scale the title bar, content and input together. Zero or negative selects 1. The framebuffer keeps its native pixel extent. For views that size from the full viewport, subtract `sdl.bar_height(&w)` from the available height. Call `sdl.wake()` from a worker to interrupt the main thread's wait. A zero pump timeout polls, a positive value waits up to that many seconds and a negative value waits for an event. A failed size query or an error in the indefinite event wait returns `.ERROR_INITIALIZATION_FAILED`. A timed wait can return with no event.
 
 If a view uses window-relative overlay anchors, pass `manual_bar = true` to
 `sdl.pump`. Start the overlay stack on the full root, call `sdl.title_bar(page, &w)`
 once in its base layer, and subtract the returned height from page content.
-This keeps menus and pointer positions in the same coordinates.
+This keeps menus and pointer positions in the same coordinates. With `.Client`
+and `manual_bar = true`, `options.root` is not applied to the outer root, so style
+the page inside `view`.
 
 ## Fullscreen
 
@@ -60,4 +62,4 @@ Set `fullscreen = true` in the window options to start at the display's current 
 
 Set `fullscreen_shortcut = true` to let F11 enter and leave fullscreen, as in the [decorations example](../../examples/decorations/main.odin). Both options default to false. Modified shortcuts such as Ctrl+F11 still reach your view.
 
-If you own the window, call `sdl.toggle_fullscreen(&w)` from a menu action or use `sdl.set_fullscreen(&w, enabled)` on the main thread. A true return means SDL accepted the request. The window manager may apply it later. Read `sdl.is_fullscreen(w)` in your `resize` callback to update a menu checkmark when the window changes.
+If you own the window, call `sdl.toggle_fullscreen(&w)` from a menu action or use `sdl.set_fullscreen(&w, enabled)` on the main thread. A true return means SDL accepted the request. The window manager may apply it later. All three fullscreen helpers return false for a nil or uncreated window. Read `sdl.is_fullscreen(w)` in your `resize` callback to update a menu checkmark when the window changes. `resize` runs on size, pixel-size, maximize/restore and fullscreen events.
