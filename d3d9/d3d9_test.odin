@@ -166,35 +166,41 @@ when ODIN_OS == .Windows || ODIN_OS == .Linux {
 		return 0
 	}
 
-	make_fake_tables :: proc() -> (Unknown_VTable, Texture_VTable, Device_VTable, D3D_VTable) {
-		unknown := Unknown_VTable{release = fake_release}
-		texture := Texture_VTable{get_surface = fake_get_surface}
-		texture.before_get_surface[2] = rawptr(fake_release)
-		device := Device_VTable{
-			create_texture   = fake_create_texture,
-			create_depth     = fake_create_depth,
-			set_target       = fake_set_target,
-			get_target       = fake_get_target,
-			set_depth        = fake_set_depth,
-			begin_scene      = fake_begin_scene,
-			end_scene        = fake_end_scene,
-			set_render_state = fake_set_render_state,
-		}
-		device.before_create_texture[2] = rawptr(fake_release)
-		d3d := D3D_VTable{release = fake_d3d_release, check_depth_stencil_match = fake_check_depth_stencil_match}
-		return unknown, texture, device, d3d
+	Fake_Tables :: struct {
+		unknown: [3]rawptr,
+		texture: [19]rawptr,
+		device:  [58]rawptr,
+		d3d:     [17]rawptr,
 	}
 
-	init_fake_device :: proc(fd: ^Fake_Device, unknown: ^Unknown_VTable, tex_vt: ^Texture_VTable, dev_vt: ^Device_VTable, fd3d: ^Fake_D3D, d3d_vt: ^D3D_VTable) -> Device {
+	make_fake_tables :: proc() -> (tables: Fake_Tables) {
+		tables.unknown[2] = rawptr(fake_release)
+		tables.texture[2] = rawptr(fake_release)
+		tables.texture[18] = rawptr(fake_get_surface)
+		tables.device[2] = rawptr(fake_release)
+		tables.device[23] = rawptr(fake_create_texture)
+		tables.device[29] = rawptr(fake_create_depth)
+		tables.device[37] = rawptr(fake_set_target)
+		tables.device[38] = rawptr(fake_get_target)
+		tables.device[39] = rawptr(fake_set_depth)
+		tables.device[41] = rawptr(fake_begin_scene)
+		tables.device[42] = rawptr(fake_end_scene)
+		tables.device[57] = rawptr(fake_set_render_state)
+		tables.d3d[2] = rawptr(fake_d3d_release)
+		tables.d3d[12] = rawptr(fake_check_depth_stencil_match)
+		return
+	}
+
+	init_fake_device :: proc(fd: ^Fake_Device, fd3d: ^Fake_D3D, tables: ^Fake_Tables) -> Device {
 		fd^ = {
-			vtable     = dev_vt,
+			vtable     = &tables.device[0],
 			refs       = 1,
-			backbuffer = {vtable = unknown, refs = 1},
-			texture    = {vtable = tex_vt},
-			color      = {vtable = unknown},
-			depth      = {vtable = unknown},
+			backbuffer = {vtable = &tables.unknown[0], refs = 1},
+			texture    = {vtable = &tables.texture[0]},
+			color      = {vtable = &tables.unknown[0]},
+			depth      = {vtable = &tables.unknown[0]},
 		}
-		fd3d^ = {vtable = d3d_vt, refs = 1}
+		fd3d^ = {vtable = &tables.d3d[0], refs = 1}
 		return Device{device = fd, backbuffer = &fd.backbuffer, d3d = fd3d}
 	}
 
@@ -217,8 +223,8 @@ when ODIN_OS == .Windows || ODIN_OS == .Linux {
 
 	// Independent of pick_depth_format: the driver's own answer decides which depth format is expected.
 	expected_depth_format :: proc(dev: ^Device) -> u32 {
-		d3d := (cast(^^D3D_VTable)dev.d3d)^
-		if d3d.check_depth_stencil_match(dev.d3d, 0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, D3DFMT_D24S8) >= 0 {
+		check := cast(proc "system" (rawptr, u32, u32, u32, u32, u32) -> i32)((cast(^[^]rawptr)dev.d3d)^[12])
+		if check(dev.d3d, 0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, D3DFMT_D24S8) >= 0 {
 			return D3DFMT_D24S8
 		}
 		return D3DFMT_D16
@@ -244,17 +250,6 @@ unit_lifecycle_and_targets :: proc(t: ^testing.T) {
 	when ODIN_OS != .Windows && ODIN_OS != .Linux {
 		return
 	} else {
-		#assert(offset_of(Unknown_VTable, release) == 2 * size_of(rawptr))
-		#assert(offset_of(Texture_VTable, get_surface) == 18 * size_of(rawptr))
-		#assert(offset_of(Device_VTable, create_texture) == 23 * size_of(rawptr))
-		#assert(offset_of(Device_VTable, create_depth) == 29 * size_of(rawptr))
-		#assert(offset_of(Device_VTable, set_target) == 37 * size_of(rawptr))
-		#assert(offset_of(Device_VTable, get_target) == 38 * size_of(rawptr))
-		#assert(offset_of(Device_VTable, set_depth) == 39 * size_of(rawptr))
-		#assert(offset_of(Device_VTable, begin_scene) == 41 * size_of(rawptr))
-		#assert(offset_of(Device_VTable, end_scene) == 42 * size_of(rawptr))
-		#assert(offset_of(Device_VTable, set_render_state) == 57 * size_of(rawptr))
-
 		testing.expect(t, !open(nil))
 		close(nil)
 		zero: Device
@@ -267,10 +262,10 @@ unit_lifecycle_and_targets :: proc(t: ^testing.T) {
 		testing.expect_value(t, uninit.error, "d3d9: nil target")
 		testing.expect(t, !end(&uninit))
 
-		unknown, tex_vt, dev_vt, d3d_vt := make_fake_tables()
+		tables := make_fake_tables()
 		fd: Fake_Device
 		fd3d: Fake_D3D
-		dev := init_fake_device(&fd, &unknown, &tex_vt, &dev_vt, &fd3d, &d3d_vt)
+		dev := init_fake_device(&fd, &fd3d, &tables)
 
 		testing.expect(t, !target_init(nil, &dev, 1, 1))
 		closed: Device
@@ -322,10 +317,10 @@ unit_single_active_target :: proc(t: ^testing.T) {
 	when ODIN_OS != .Windows && ODIN_OS != .Linux {
 		return
 	} else {
-		unknown, tex_vt, dev_vt, d3d_vt := make_fake_tables()
+		tables := make_fake_tables()
 		fd: Fake_Device
 		fd3d: Fake_D3D
-		dev := init_fake_device(&fd, &unknown, &tex_vt, &dev_vt, &fd3d, &d3d_vt)
+		dev := init_fake_device(&fd, &fd3d, &tables)
 
 		a, b: Target
 		testing.expect(t, target_init(&a, &dev, 16, 16))
@@ -358,10 +353,10 @@ unit_failure_injection_and_closed_destroy :: proc(t: ^testing.T) {
 	when ODIN_OS != .Windows && ODIN_OS != .Linux {
 		return
 	} else {
-		unknown, tex_vt, dev_vt, d3d_vt := make_fake_tables()
+		tables := make_fake_tables()
 		fd: Fake_Device
 		fd3d: Fake_D3D
-		dev := init_fake_device(&fd, &unknown, &tex_vt, &dev_vt, &fd3d, &d3d_vt)
+		dev := init_fake_device(&fd, &fd3d, &tables)
 
 		tgt: Target
 		fd.fail_texture = true
@@ -462,10 +457,10 @@ unit_depth_format_selection :: proc(t: ^testing.T) {
 	when ODIN_OS != .Windows && ODIN_OS != .Linux {
 		return
 	} else {
-		unknown, tex_vt, dev_vt, d3d_vt := make_fake_tables()
+		tables := make_fake_tables()
 		fd: Fake_Device
 		fd3d: Fake_D3D
-		dev := init_fake_device(&fd, &unknown, &tex_vt, &dev_vt, &fd3d, &d3d_vt)
+		dev := init_fake_device(&fd, &fd3d, &tables)
 
 		// D24S8 unsupported by query -> documented D16 fallback (only when unsupported).
 		fd3d.fail_match_d24s8 = true
