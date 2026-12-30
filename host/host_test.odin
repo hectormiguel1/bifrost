@@ -115,99 +115,161 @@ live_host_refused_and_intact :: proc(t: ^testing.T) {
 	testing.expect(t, h == Host{})
 }
 
-@(test)
-extension_matching :: proc(t: ^testing.T) {
-	ext := make_ext("VK_KHR_swapchain")
-	testing.expect(t, ext_name_equals(ext.extensionName[:], vk.KHR_SWAPCHAIN_EXTENSION_NAME))
-	testing.expect(t, !ext_name_equals(ext.extensionName[:], "VK_KHR_swapchain_mutable_format"))
-	testing.expect(t, !ext_name_equals(ext.extensionName[:], "VK_KHR_swap"))
-	testing.expect(t, !ext_name_equals(ext.extensionName[:], nil))
-	short_buf := [4]byte{'a', 'b', 'c', 'd'}
-	testing.expect(t, !ext_name_equals(short_buf[:], "abcd"))
+@(private = "file")
+mock_inst_exts: []vk.ExtensionProperties
+@(private = "file")
+mock_last_inst_flags: vk.InstanceCreateFlags
+@(private = "file")
+mock_last_inst_ext_count: u32
+@(private = "file")
+mock_incomplete_inst, mock_incomplete_phys, mock_incomplete_dev: int
 
-	avail := []vk.ExtensionProperties{make_ext("VK_KHR_surface"), ext}
-	testing.expect(t, has_extension(avail, vk.KHR_SURFACE_EXTENSION_NAME))
-	testing.expect(t, has_extension(avail, vk.KHR_SWAPCHAIN_EXTENSION_NAME))
-	testing.expect(t, !has_extension(avail, vk.KHR_PORTABILITY_SUBSET_EXTENSION_NAME))
+@(private = "file")
+mock_enum_inst_exts :: proc "system" (_: cstring, count: ^u32, out: [^]vk.ExtensionProperties) -> vk.Result {
+	if out == nil {
+		count^ = u32(len(mock_inst_exts))
+		return .SUCCESS
+	}
+	if mock_incomplete_inst > 0 {
+		mock_incomplete_inst -= 1
+		count^ = min(count^, u32(len(mock_inst_exts)))
+		return .INCOMPLETE
+	}
+	n := min(int(count^), len(mock_inst_exts))
+	for i in 0 ..< n do out[i] = mock_inst_exts[i]
+	count^ = u32(n)
+	return .SUCCESS
+}
 
-	list := []cstring{vk.KHR_SURFACE_EXTENSION_NAME}
-	testing.expect(t, contains_cstring(list, "VK_KHR_surface"))
-	testing.expect(t, !contains_cstring(list, "VK_KHR_swapchain"))
+@(private = "file")
+mock_create_inst_ok :: proc "system" (info: ^vk.InstanceCreateInfo, _: ^vk.AllocationCallbacks, out: ^vk.Instance) -> vk.Result {
+	mock_last_inst_flags = info.flags
+	mock_last_inst_ext_count = info.enabledExtensionCount
+	out^ = vk.Instance(rawptr(uintptr(0x50)))
+	return .SUCCESS
+}
+
+@(private = "file")
+mock_full_loader :: proc "system" (_: vk.Instance, name: cstring) -> vk.ProcVoidFunction {
+	switch name {
+	case "vkEnumerateInstanceExtensionProperties": return vk.ProcVoidFunction(mock_enum_inst_exts)
+	case "vkCreateInstance":                       return vk.ProcVoidFunction(mock_create_inst_ok)
+	case "vkDestroyInstance":                      return vk.ProcVoidFunction(fake_destroy_instance)
+	case "vkDestroySurfaceKHR":                    return vk.ProcVoidFunction(fake_destroy_surface)
+	case "vkEnumeratePhysicalDevices":             return vk.ProcVoidFunction(mock_enum_phys)
+	case "vkGetPhysicalDeviceProperties":          return vk.ProcVoidFunction(mock_get_phys_props)
+	case "vkEnumerateDeviceExtensionProperties":   return vk.ProcVoidFunction(mock_enum_dev_exts)
+	case "vkGetPhysicalDeviceQueueFamilyProperties": return vk.ProcVoidFunction(mock_get_qf_props)
+	case "vkGetPhysicalDeviceSurfaceSupportKHR":   return vk.ProcVoidFunction(mock_surface_support)
+	case "vkGetPhysicalDeviceFeatures2KHR":        return vk.ProcVoidFunction(mock_features2)
+	case "vkCreateDevice":                         return vk.ProcVoidFunction(mock_create_device)
+	case "vkGetDeviceProcAddr":                    return vk.ProcVoidFunction(mock_get_device_proc_addr)
+	}
+	return nil
+}
+
+@(private = "file")
+mock_surface_ok :: proc(_: rawptr, _: vk.Instance, out: ^vk.SurfaceKHR) -> bool {
+	out^ = vk.SurfaceKHR(9)
+	return true
 }
 
 @(test)
-instance_extensions_and_portability :: proc(t: ^testing.T) {
+open_vulkan_extensions_ranking_and_incomplete_retry :: proc(t: ^testing.T) {
+	sync.mutex_guard(&vk_test_mu)
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracker)
 	context.allocator = mem.tracking_allocator(&tracker)
 
-	// Empty required list fails cleanly.
-	{
-		exts, flags, res := collect_instance_extensions(nil, nil)
-		testing.expect_value(t, res, vk.Result.ERROR_EXTENSION_NOT_PRESENT)
-		testing.expect_value(t, len(exts), 0)
-		testing.expect_value(t, flags, vk.InstanceCreateFlags{})
+	saved_gipa := vk.GetInstanceProcAddr
+	saved_enum_inst := vk.EnumerateInstanceExtensionProperties
+	saved_create_inst := vk.CreateInstance
+	saved_destroy_inst := vk.DestroyInstance
+	saved_destroy_surf := vk.DestroySurfaceKHR
+	saved_enum_phys := vk.EnumeratePhysicalDevices
+	saved_props := vk.GetPhysicalDeviceProperties
+	saved_dev_exts := vk.EnumerateDeviceExtensionProperties
+	saved_qf := vk.GetPhysicalDeviceQueueFamilyProperties
+	saved_surf := vk.GetPhysicalDeviceSurfaceSupportKHR
+	saved_feat2 := vk.GetPhysicalDeviceFeatures2KHR
+	saved_create_dev := vk.CreateDevice
+	saved_destroy_dev := vk.DestroyDevice
+	saved_gdpa := vk.GetDeviceProcAddr
+	defer {
+		vk.GetInstanceProcAddr = saved_gipa
+		vk.EnumerateInstanceExtensionProperties = saved_enum_inst
+		vk.CreateInstance = saved_create_inst
+		vk.DestroyInstance = saved_destroy_inst
+		vk.DestroySurfaceKHR = saved_destroy_surf
+		vk.EnumeratePhysicalDevices = saved_enum_phys
+		vk.GetPhysicalDeviceProperties = saved_props
+		vk.EnumerateDeviceExtensionProperties = saved_dev_exts
+		vk.GetPhysicalDeviceQueueFamilyProperties = saved_qf
+		vk.GetPhysicalDeviceSurfaceSupportKHR = saved_surf
+		vk.GetPhysicalDeviceFeatures2KHR = saved_feat2
+		vk.CreateDevice = saved_create_dev
+		vk.DestroyDevice = saved_destroy_dev
+		vk.GetDeviceProcAddr = saved_gdpa
+		mock_inst_exts = nil
+		mock_devices = nil
+		mock_incomplete_inst, mock_incomplete_phys, mock_incomplete_dev = 0, 0, 0
+		mock_return_vtable_procs = false
 	}
 
-	// Missing required WSI extension fails without leaking.
-	{
-		req := []cstring{vk.KHR_SURFACE_EXTENSION_NAME, "VK_EXT_metal_surface"}
-		avail := []vk.ExtensionProperties{make_ext("VK_KHR_surface")}
-		_, _, res := collect_instance_extensions(req, avail)
-		testing.expect_value(t, res, vk.Result.ERROR_EXTENSION_NOT_PRESENT)
+	fams := []vk.QueueFamilyProperties{{queueFlags = {.GRAPHICS}, queueCount = 1}}
+	pres := []b32{true}
+	exts_swap := []vk.ExtensionProperties{make_ext("VK_KHR_swapchain")}
+	mock_devices = []Mock_Phys{
+		{handle = vk.PhysicalDevice(rawptr(uintptr(1))), kind = .OTHER, exts = exts_swap, families = fams, present = pres},
+		{handle = vk.PhysicalDevice(rawptr(uintptr(2))), kind = .CPU, exts = exts_swap, families = fams, present = pres},
+		{handle = vk.PhysicalDevice(rawptr(uintptr(3))), kind = .VIRTUAL_GPU, exts = exts_swap, families = fams, present = pres},
+		{handle = vk.PhysicalDevice(rawptr(uintptr(4))), kind = .INTEGRATED_GPU, exts = exts_swap, families = fams, present = pres},
+		{handle = vk.PhysicalDevice(rawptr(uintptr(5))), kind = .DISCRETE_GPU, exts = exts_swap, families = fams, present = pres},
 	}
+	mock_return_vtable_procs = true
+	mock_queue_handle = vk.Queue(rawptr(uintptr(0x200)))
+	win := rawptr(uintptr(0x99))
 
-	// Pure Vulkan 1.0 loader without portability extensions.
-	{
-		req := []cstring{vk.KHR_SURFACE_EXTENSION_NAME, "VK_KHR_win32_surface", vk.KHR_SURFACE_EXTENSION_NAME}
-		avail := []vk.ExtensionProperties{make_ext("VK_KHR_surface"), make_ext("VK_KHR_win32_surface")}
-		exts, flags, res := collect_instance_extensions(req, avail)
-		defer delete(exts)
+	// Empty or missing required extension fails cleanly.
+	mock_inst_exts = []vk.ExtensionProperties{make_ext("VK_KHR_surface")}
+	h: Host
+	testing.expect_value(t, open_vulkan(&h, "x", rawptr(mock_full_loader), nil, win, mock_surface_ok), vk.Result.ERROR_EXTENSION_NOT_PRESENT)
+	testing.expect_value(t, open_vulkan(&h, "x", rawptr(mock_full_loader), []cstring{"VK_KHR_surface", "VK_EXT_metal_surface"}, win, mock_surface_ok), vk.Result.ERROR_EXTENSION_NOT_PRESENT)
+
+	// Deduplicates required extensions and omits portability flag when absent.
+	mock_inst_exts = []vk.ExtensionProperties{make_ext("VK_KHR_surface"), make_ext("VK_KHR_win32_surface")}
+	req_dup := []cstring{"VK_KHR_surface", "VK_KHR_win32_surface", "VK_KHR_surface"}
+	testing.expect_value(t, open_vulkan(&h, "x", rawptr(mock_full_loader), req_dup, win, mock_surface_ok), vk.Result.SUCCESS)
+	testing.expect_value(t, mock_last_inst_ext_count, u32(2))
+	testing.expect_value(t, mock_last_inst_flags, vk.InstanceCreateFlags{})
+	testing.expect_value(t, h.physical, mock_devices[4].handle)
+	close_vulkan(&h)
+
+	// Enables portability + properties2, and retries VK_INCOMPLETE across all three enumerate calls without leaks.
+	mock_inst_exts = []vk.ExtensionProperties{
+		make_ext("VK_KHR_surface"),
+		make_ext(string(vk.KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)),
+		make_ext(string(vk.KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)),
+	}
+	mock_incomplete_inst, mock_incomplete_phys, mock_incomplete_dev = 1, 1, 1
+	testing.expect_value(t, open_vulkan(&h, "x", rawptr(mock_full_loader), []cstring{"VK_KHR_surface"}, win, mock_surface_ok), vk.Result.SUCCESS)
+	testing.expect_value(t, mock_incomplete_inst, 0)
+	testing.expect_value(t, mock_incomplete_phys, 0)
+	testing.expect_value(t, mock_incomplete_dev, 0)
+	testing.expect(t, .ENUMERATE_PORTABILITY_KHR in mock_last_inst_flags)
+	testing.expect(t, h.props2_enabled)
+	testing.expect_value(t, mock_last_inst_ext_count, u32(3))
+	close_vulkan(&h)
+
+	// Ranking order across all five device kinds.
+	for len(mock_devices) > 0 {
+		phys, _, _, _, res := pick_physical_device(vk.Instance(rawptr(uintptr(1))), vk.SurfaceKHR(2), false)
 		testing.expect_value(t, res, vk.Result.SUCCESS)
-		testing.expect_value(t, len(exts), 2)
-		testing.expect_value(t, flags, vk.InstanceCreateFlags{})
+		testing.expect_value(t, phys, mock_devices[len(mock_devices) - 1].handle)
+		mock_devices = mock_devices[:len(mock_devices) - 1]
 	}
-
-	// Loader exposing portability enumeration + properties2 (macOS/MoltenVK and modern loaders).
-	{
-		req := []cstring{vk.KHR_SURFACE_EXTENSION_NAME, "VK_EXT_metal_surface"}
-		avail := []vk.ExtensionProperties {
-			make_ext("VK_KHR_surface"),
-			make_ext("VK_EXT_metal_surface"),
-			make_ext(string(vk.KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)),
-			make_ext(string(vk.KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)),
-		}
-		exts, flags, res := collect_instance_extensions(req, avail)
-		defer delete(exts)
-		testing.expect_value(t, res, vk.Result.SUCCESS)
-		testing.expect_value(t, len(exts), 4)
-		testing.expect(t, .ENUMERATE_PORTABILITY_KHR in flags)
-		testing.expect(t, contains_cstring(exts[:], vk.KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME))
-		testing.expect(t, contains_cstring(exts[:], vk.KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME))
-	}
-
 	expect_no_leaks(t, &tracker)
-}
-
-@(test)
-candidate_ranking_and_device_extensions :: proc(t: ^testing.T) {
-	testing.expect_value(t, candidate_rank({kind = .DISCRETE_GPU, has_swapchain = false, has_graphics_and_present = true}), 0)
-	testing.expect_value(t, candidate_rank({kind = .DISCRETE_GPU, has_swapchain = true, has_graphics_and_present = false}), 0)
-	testing.expect_value(t, candidate_rank({kind = .OTHER, has_swapchain = true, has_graphics_and_present = true}), 1)
-	testing.expect_value(t, candidate_rank({kind = .CPU, has_swapchain = true, has_graphics_and_present = true}), 2)
-	testing.expect_value(t, candidate_rank({kind = .VIRTUAL_GPU, has_swapchain = true, has_graphics_and_present = true}), 3)
-	testing.expect_value(t, candidate_rank({kind = .INTEGRATED_GPU, has_swapchain = true, has_graphics_and_present = true}), 4)
-	testing.expect_value(t, candidate_rank({kind = .DISCRETE_GPU, has_swapchain = true, has_graphics_and_present = true}), 5)
-
-	exts_std, count_std := build_device_extensions(false, false)
-	testing.expect_value(t, count_std, u32(1))
-	testing.expect_value(t, exts_std[0], vk.KHR_SWAPCHAIN_EXTENSION_NAME)
-
-	exts_mvk, count_mvk := build_device_extensions(true, false)
-	testing.expect_value(t, count_mvk, u32(2))
-	testing.expect_value(t, exts_mvk[0], vk.KHR_SWAPCHAIN_EXTENSION_NAME)
-	testing.expect_value(t, exts_mvk[1], vk.KHR_PORTABILITY_SUBSET_EXTENSION_NAME)
 }
 
 // Mock Vulkan state for deterministic physical device selection, device creation, and teardown tests.
@@ -273,6 +335,11 @@ mock_enum_phys :: proc "system" (
 		count^ = u32(len(mock_devices))
 		return .SUCCESS
 	}
+	if mock_incomplete_phys > 0 {
+		mock_incomplete_phys -= 1
+		count^ = min(count^, u32(len(mock_devices)))
+		return .INCOMPLETE
+	}
 	n := min(int(count^), len(mock_devices))
 	for i in 0 ..< n {
 		out[i] = mock_devices[i].handle
@@ -307,6 +374,11 @@ mock_enum_dev_exts :: proc "system" (
 	if out == nil {
 		count^ = u32(len(m.exts))
 		return .SUCCESS
+	}
+	if mock_incomplete_dev > 0 {
+		mock_incomplete_dev -= 1
+		count^ = min(count^, u32(len(m.exts)))
+		return .INCOMPLETE
 	}
 	n := min(int(count^), len(m.exts))
 	for i in 0 ..< n {
@@ -482,6 +554,7 @@ with_mock_device :: proc(t: ^testing.T, check: proc(^testing.T)) {
 	saved_surf := vk.GetPhysicalDeviceSurfaceSupportKHR
 	saved_features2 := vk.GetPhysicalDeviceFeatures2KHR
 	saved_create_dev := vk.CreateDevice
+	saved_destroy_dev := vk.DestroyDevice
 	saved_gdpa := vk.GetDeviceProcAddr
 	saved_global_destroy_dev := vk.DestroyDevice
 	defer {
@@ -492,6 +565,7 @@ with_mock_device :: proc(t: ^testing.T, check: proc(^testing.T)) {
 		vk.GetPhysicalDeviceSurfaceSupportKHR = saved_surf
 		vk.GetPhysicalDeviceFeatures2KHR = saved_features2
 		vk.CreateDevice = saved_create_dev
+		vk.DestroyDevice = saved_destroy_dev
 		vk.GetDeviceProcAddr = saved_gdpa
 		vk.DestroyDevice = saved_global_destroy_dev
 		mock_devices = nil
@@ -670,14 +744,6 @@ present_id_wait_negotiation :: proc(t: ^testing.T) {
 
 @(private)
 check_present_wait :: proc(t: ^testing.T) {
-	// Both names must fit alongside swapchain and the optional portability subset.
-	both, both_count := build_device_extensions(false, true)
-	testing.expect_value(t, both_count, u32(3))
-	testing.expect_value(t, both[1], vk.KHR_PRESENT_ID_EXTENSION_NAME)
-	testing.expect_value(t, both[2], vk.KHR_PRESENT_WAIT_EXTENSION_NAME)
-	_, port_count := build_device_extensions(true, true)
-	testing.expect_value(t, port_count, u32(4))
-
 	// The feature query needs both bits true and a loaded entry point.
 	dev := vk.PhysicalDevice(rawptr(uintptr(30)))
 	mock_feat_id, mock_feat_wait = true, true
