@@ -11,8 +11,7 @@ when #config(BIFROST_WSI, false) {
 	hidden_window :: proc(t: ^testing.T) {
 		window: host.Host
 		result := host.open(&window, "Bifröst presenter test", 96, 64, false)
-		testing.expect_value(t, result, vk.Result.SUCCESS)
-		if result != .SUCCESS do return
+		if !testing.expect_value(t, result, vk.Result.SUCCESS) do return
 		defer host.close(&window)
 
 		h := host.present_handles(&window)
@@ -27,19 +26,15 @@ when #config(BIFROST_WSI, false) {
 				context.allocator = mem.tracking_allocator(&tracker)
 				result = present.init(&p, h, 96, 64)
 			}
-			testing.expect_value(t, result, vk.Result.SUCCESS)
-			if result != .SUCCESS do return
+			if !testing.expect_value(t, result, vk.Result.SUCCESS) do return
 
 			for frame in 0 ..< 12 {
 				cmd: vk.CommandBuffer
 				cmd, result = present.begin(&p)
-				testing.expect_value(t, result, vk.Result.SUCCESS)
-				if result != .SUCCESS do return
+				if !testing.expect_value(t, result, vk.Result.SUCCESS) do return
 				testing.expect(t, cmd != nil)
-
 				result = present.end(&p)
-				testing.expect(t, result == .SUCCESS || result == .SUBOPTIMAL_KHR)
-				if result != .SUCCESS && result != .SUBOPTIMAL_KHR do return
+				if !testing.expect(t, result == .SUCCESS || result == .SUBOPTIMAL_KHR) do return
 				if h.present_wait do testing.expect_value(t, p.present_id, u64(frame + 1))
 			}
 			present.destroy(&p)

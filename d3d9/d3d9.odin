@@ -165,15 +165,11 @@ open :: proc(d: ^Device) -> bool {
 // Linux: on success DXVK_WSI_DRIVER stays set to SDL3 process-wide; do not switch while live.
 // Failed open restores an unset or empty DXVK_WSI_DRIVER.
 open_sdl :: proc(d: ^Device) -> bool {
-	when ODIN_OS == .Linux {
-		return open_device(d, true, open_sdl_window)
-	} else {
-		return open_device(d, true)
-	}
+	return open_device(d, true)
 }
 
 @(private)
-open_device :: proc(d: ^Device, use_sdl: bool, sdl_window_proc: proc(^Device) -> (rawptr, string) = nil) -> (ok: bool) {
+open_device :: proc(d: ^Device, use_sdl: bool) -> (ok: bool) {
 	if d == nil do return false
 	if d.library != nil {
 		d.error = "d3d9: driver busy"
@@ -221,7 +217,7 @@ open_device :: proc(d: ^Device, use_sdl: bool, sdl_window_proc: proc(^Device) ->
 	window: rawptr
 	if use_sdl {
 		when ODIN_OS == .Linux {
-			window, failure = sdl_window_proc(d)
+			window, failure = open_sdl_window(d)
 			if failure != "" do return
 		}
 	} else {
@@ -267,19 +263,18 @@ open_device :: proc(d: ^Device, use_sdl: bool, sdl_window_proc: proc(^Device) ->
 		windowed = true,
 		interval = D3DPRESENT_INTERVAL_IMMEDIATE,
 	}
-	d3d := (cast(^^D3D_VTable)d.d3d)^
 	flags: u32 = D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MULTITHREADED
-	if d3d.create_device(d.d3d, 0, D3DDEVTYPE_HAL, window, flags, &params, &d.device) < 0 {
+	create_device := slot(d.d3d, 16, proc "system" (rawptr, u32, u32, rawptr, u32, ^Present_Parameters, ^rawptr) -> i32)
+	if create_device(d.d3d, 0, D3DDEVTYPE_HAL, window, flags, &params, &d.device) < 0 {
 		failure = "d3d9: device creation failed"
 		return
 	}
 
-	api := (cast(^^Device_VTable)d.device)^
-	if api.get_target(d.device, 0, &d.backbuffer) < 0 {
+	if slot(d.device, 38, proc "system" (rawptr, u32, ^rawptr) -> i32)(d.device, 0, &d.backbuffer) < 0 {
 		failure = "d3d9: backbuffer unavailable"
 		return
 	}
-	if api.set_render_state(d.device, D3DRS_ZENABLE, D3DZB_TRUE) < 0 {
+	if device_set_render_state(d.device, D3DRS_ZENABLE, D3DZB_TRUE) < 0 {
 		failure = "d3d9: render state failed"
 		return
 	}
@@ -338,13 +333,13 @@ target_init :: proc(t: ^Target, d: ^Device, width, height: u32) -> (ok: bool) {
 	}
 	t.device = d
 	d.targets += 1
-	api := (cast(^^Device_VTable)d.device)^
-	if api.create_texture(d.device, width, height, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t.texture, nil) < 0 {
+	if device_create_texture(
+		d.device, width, height, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t.texture, nil,
+	) < 0 {
 		failure = "d3d9: texture creation failed"
 		return
 	}
-	texture := (cast(^^Texture_VTable)t.texture)^
-	if texture.get_surface(t.texture, 0, &t.color) < 0 {
+	if slot(t.texture, 18, proc "system" (rawptr, u32, ^rawptr) -> i32)(t.texture, 0, &t.color) < 0 {
 		failure = "d3d9: surface unavailable"
 		return
 	}
@@ -353,7 +348,8 @@ target_init :: proc(t: ^Target, d: ^Device, width, height: u32) -> (ok: bool) {
 		failure = depth_err
 		return
 	}
-	if api.create_depth(d.device, width, height, depth_format, 0, 0, true, &t.depth, nil) < 0 {
+	create_depth := slot(d.device, 29, proc "system" (rawptr, u32, u32, u32, u32, u32, b32, ^rawptr, ^rawptr) -> i32)
+	if create_depth(d.device, width, height, depth_format, 0, 0, true, &t.depth, nil) < 0 {
 		failure = "d3d9: depth creation failed"
 		return
 	}
@@ -365,11 +361,11 @@ target_init :: proc(t: ^Target, d: ^Device, width, height: u32) -> (ok: bool) {
 // D16 fallback is taken only when D24S8 is unsupported by query. Other failures do not retry.
 @(private)
 pick_depth_format :: proc(d: ^Device) -> (format: u32, err: string) {
-	d3d := (cast(^^D3D_VTable)d.d3d)^
-	if d3d.check_depth_stencil_match(d.d3d, 0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, D3DFMT_D24S8) >= 0 {
+	check := slot(d.d3d, 12, proc "system" (rawptr, u32, u32, u32, u32, u32) -> i32)
+	if check(d.d3d, 0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, D3DFMT_D24S8) >= 0 {
 		return D3DFMT_D24S8, ""
 	}
-	if d3d.check_depth_stencil_match(d.d3d, 0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, D3DFMT_D16) >= 0 {
+	if check(d.d3d, 0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, D3DFMT_D16) >= 0 {
 		return D3DFMT_D16, ""
 	}
 	return 0, "d3d9: no supported depth format (D24S8/D16)"
@@ -419,8 +415,7 @@ begin :: proc(t: ^Target) -> (ok: bool) {
 			return false
 		}
 	}
-	api := (cast(^^Device_VTable)d.device)^
-	if api.begin_scene(d.device) < 0 {
+	if slot(d.device, 41, proc "system" (rawptr) -> i32)(d.device) < 0 {
 		unbind(t)
 		t.error = "d3d9: begin scene failed"
 		return false
@@ -437,9 +432,7 @@ end :: proc(t: ^Target) -> bool {
 		t.error = "d3d9: no scene"
 		return false
 	}
-	d := t.device
-	api := (cast(^^Device_VTable)d.device)^
-	result := api.end_scene(d.device)
+	result := slot(t.device.device, 42, proc "system" (rawptr) -> i32)(t.device.device)
 	t.active = false
 	unbind(t)
 	if result < 0 {
@@ -453,10 +446,9 @@ end :: proc(t: ^Target) -> bool {
 @(private)
 bind :: proc(t: ^Target) -> bool {
 	d := t.device
-	api := (cast(^^Device_VTable)d.device)^
-	if api.set_target(d.device, 0, t.color) < 0 do return false
-	if api.set_depth(d.device, t.depth) < 0 {
-		_ = api.set_target(d.device, 0, d.backbuffer)
+	if set_target(d.device, 0, t.color) < 0 do return false
+	if set_depth(d.device, t.depth) < 0 {
+		_ = set_target(d.device, 0, d.backbuffer)
 		return false
 	}
 	t.bound = true
@@ -468,9 +460,8 @@ bind :: proc(t: ^Target) -> bool {
 unbind :: proc(t: ^Target) {
 	if !t.bound do return
 	d := t.device
-	api := (cast(^^Device_VTable)d.device)^
-	_ = api.set_depth(d.device, nil)
-	_ = api.set_target(d.device, 0, d.backbuffer)
+	_ = set_depth(d.device, nil)
+	_ = set_target(d.device, 0, d.backbuffer)
 	t.bound = false
 	d.bound = nil
 }
@@ -478,8 +469,7 @@ unbind :: proc(t: ^Target) {
 // Drops one COM reference and returns the remaining count; nil returns 0.
 release :: proc "system" (object: rawptr) -> u32 {
 	if object == nil do return 0
-	api := (cast(^^Unknown_VTable)object)^
-	return api.release(object)
+	return method(object, 2, release)(object)
 }
 
 @(private)
@@ -517,51 +507,16 @@ Present_Parameters :: struct {
 }
 
 @(private)
-Unknown_VTable :: struct {
-	query, add_ref: rawptr,
-	release: proc "system" (rawptr) -> u32,
+slot :: proc "contextless" (object: rawptr, index: int, $T: typeid) -> T {
+	return cast(T)(cast([^]rawptr)(cast(^rawptr)object)^)[index]
 }
 
 @(private)
-D3D_VTable :: struct {
-	query: rawptr,
-	add_ref: rawptr,
-	release: proc "system" (rawptr) -> u32,
-	register_software_device: rawptr,
-	get_adapter_count: rawptr,
-	get_adapter_identifier: rawptr,
-	get_adapter_mode_count: rawptr,
-	enum_adapter_modes: rawptr,
-	get_adapter_display_mode: rawptr,
-	check_device_type: rawptr,
-	check_device_format: rawptr,
-	check_device_multi_sample_type: rawptr,
-	check_depth_stencil_match: proc "system" (self: rawptr, adapter, device_type: u32, adapter_format, rt_format, depth_format: u32) -> i32,
-	check_device_format_conversion: rawptr,
-	get_device_caps: rawptr,
-	get_adapter_monitor: rawptr,
-	create_device: proc "system" (self: rawptr, adapter, kind: u32, window: rawptr, flags: u32, params: ^Present_Parameters, out: ^rawptr) -> i32,
+set_target :: proc "system" (device: rawptr, index: u32, surface: rawptr) -> i32 {
+	return method(device, 37, set_target)(device, index, surface)
 }
 
 @(private)
-Texture_VTable :: struct {
-	before_get_surface: [18]rawptr,
-	get_surface: proc "system" (rawptr, u32, ^rawptr) -> i32,
-}
-
-@(private)
-Device_VTable :: struct {
-	before_create_texture: [23]rawptr,
-	create_texture: proc "system" (self: rawptr, width, height, levels, usage, format, pool: u32, out: ^rawptr, shared: ^rawptr) -> i32,
-	before_create_depth: [5]rawptr,
-	create_depth: proc "system" (self: rawptr, width, height, format, samples, quality: u32, discard: b32, out: ^rawptr, shared: ^rawptr) -> i32,
-	before_set_target: [7]rawptr,
-	set_target: proc "system" (rawptr, u32, rawptr) -> i32,
-	get_target: proc "system" (rawptr, u32, ^rawptr) -> i32,
-	set_depth: proc "system" (rawptr, rawptr) -> i32,
-	get_depth: rawptr,
-	begin_scene: proc "system" (rawptr) -> i32,
-	end_scene: proc "system" (rawptr) -> i32,
-	before_set_render_state: [14]rawptr,
-	set_render_state: proc "system" (self: rawptr, state, value: u32) -> i32,
+set_depth :: proc "system" (device, depth: rawptr) -> i32 {
+	return method(device, 39, set_depth)(device, depth)
 }

@@ -175,7 +175,6 @@ destroy :: proc(ui: ^UI) {
 	// An owner may abandon its unfinished frame during teardown.
 	assert(ui.phase == .Idle || (ui.phase == .Build && ui.building && ui.recording == nil), "destroy during a UI callback")
 	ui.phase = .Destroy
-	ui.updates.in_frame = true
 	ui.building = false
 	drain_updates(ui, discard = true)
 	sweep(ui, all = true)
@@ -213,11 +212,10 @@ invalidate :: proc(ui: ^UI) {
 // pixel_ratio is framebuffer pixels per logical unit. It only affects rasterization.
 begin :: proc(ui: ^UI, width, height: f32, style := Style{}, pixel_ratio: f32 = 1) -> Element {
 	assert(ui != nil && ui.font.ready && is_ui_thread(ui), "begin must run on an initialized UI owner thread")
-	assert(ui.phase == .Idle && !ui.building && !ui.updates.in_frame, "begin requires idle phase")
+	assert(ui.phase == .Idle && !in_frame(ui), "begin requires idle phase")
 	ui.phase = .Build
 	// Apply nested owner updates immediately until tree construction starts.
 	drain_updates(ui)
-	ui.updates.in_frame = true
 	ui.invalidated = ui.stale
 	if ui.stale do sweep_components(ui, all = true)
 	runtime.arena_free_all(&ui.frame)
@@ -327,4 +325,22 @@ build_field :: proc(parent: Element, id: u64, editor: ^edit.Edit, style: Style, 
 // bounds is available after finish, until the next begin.
 bounds :: proc(el: Element) -> Rect {
 	return el.ui.nodes[el.index].bounds
+}
+
+// A paint callback can add local geometry without bypassing ancestor clips.
+// Canvas values and their UI pointers are valid only for the callback.
+Canvas :: struct {
+	ui:     ^UI,
+	bounds: Rect,
+	clip:   Rect,
+}
+
+quad :: proc(c: Canvas, rect: Rect, color: Color, radius: f32 = 0, border := Color{}, stroke: f32 = 0) {
+	b := rect
+	b.x += c.bounds.x
+	b.y += c.bounds.y
+	visible := scene.intersect(c.clip, b)
+	if visible.w > 0 && visible.h > 0 {
+		emit(c.ui, scene.Quad{bounds = b, clip = c.clip, color = color, radius = radius, border_color = border, border_width = stroke})
+	}
 }

@@ -26,6 +26,25 @@ init :: proc(device: ^MTL.Device) -> Upload {
 	return {device = device}
 }
 
+@(private = "file")
+ensure_buffer :: proc(
+	device: ^MTL.Device,
+	current: ^MTL.Buffer,
+	reuse: bool,
+	required, alloc_bytes: NS.UInteger,
+) -> (buffer: ^MTL.Buffer, ok: bool) {
+	if reuse && current != nil && current->length() >= required && current->contents() != nil {
+		return current, true
+	}
+	// Empty options select shared storage, which is CPU-visible on Apple and Intel Macs.
+	buffer = device->newBufferWithLength(alloc_bytes, {})
+	if buffer == nil || buffer->contents() == nil {
+		if buffer != nil do buffer->release()
+		return nil, false
+	}
+	return buffer, true
+}
+
 // upload copies the exact in-memory scene.Quad layout into shared Metal storage.
 // On allocation failure, the prior buffer and capacity remain available.
 upload :: proc(u: ^Upload, quads: []scene.Quad) -> (buffer: ^MTL.Buffer, count: int, ok: bool) {
@@ -38,25 +57,14 @@ upload :: proc(u: ^Upload, quads: []scene.Quad) -> (buffer: ^MTL.Buffer, count: 
 	max_bytes := u.device->maxBufferLength()
 	if required > max_bytes do return u.buffer, 0, false
 
-	active := u.buffer
-	capacity := u.capacity
-	if count > capacity || active == nil || active->length() < required || active->contents() == nil {
-		max_quads := int(min(NS.UInteger(MAX_QUADS), max_bytes / size_of(scene.Quad)))
-		if u.capacity <= max_quads / 2 {
-			capacity = max(count, u.capacity * 2)
-		} else {
-			capacity = max_quads
-		}
-		// Empty options select shared storage, which is CPU-visible on Apple and Intel Macs.
-		active = u.device->newBufferWithLength(NS.UInteger(capacity * size_of(scene.Quad)), {})
-		if active == nil || active->contents() == nil {
-			if active != nil do active->release()
-			return u.buffer, 0, false
-		}
-	}
+	max_quads := int(min(NS.UInteger(MAX_QUADS), max_bytes / size_of(scene.Quad)))
+	capacity := max(count, u.capacity * 2) if u.capacity <= max_quads / 2 else max_quads
+	active, alloc_ok := ensure_buffer(
+		u.device, u.buffer, count <= u.capacity, required, NS.UInteger(capacity * size_of(scene.Quad)),
+	)
+	if !alloc_ok do return u.buffer, 0, false
 
-	mapped := MTL.Buffer_contentsAsSlice(active, []scene.Quad)
-	copy(mapped[:count], quads)
+	copy(MTL.Buffer_contentsAsSlice(active, []scene.Quad)[:count], quads)
 	if active != u.buffer {
 		if u.buffer != nil do u.buffer->release()
 		u.buffer, u.capacity = active, capacity
@@ -73,28 +81,19 @@ update_atlas :: proc(a: ^Atlas, device: ^MTL.Device, pixels: []u8, size: [2]i32,
 	if len(pixels) != byte_count do return false
 	byte_count_metal := NS.UInteger(byte_count)
 	if byte_count_metal > device->maxBufferLength() do return false
-	if a.device == device && a.buffer != nil && a.size == size && a.generation == generation && a.buffer->length() >= byte_count_metal && a.buffer->contents() != nil do return true
-
-	buffer := a.buffer
-	if a.device != device || buffer == nil || buffer->length() < byte_count_metal || buffer->contents() == nil {
-		// Empty options select shared storage, which is CPU-visible on Apple and Intel Macs.
-		buffer = device->newBufferWithLength(byte_count_metal, {})
-		if buffer == nil do return false
-		if buffer->contents() == nil {
-			buffer->release()
-			return false
-		}
+	if a.device == device && a.buffer != nil && a.size == size && a.generation == generation &&
+	   a.buffer->length() >= byte_count_metal && a.buffer->contents() != nil {
+		return true
 	}
 
-	mapped := MTL.Buffer_contentsAsSlice(buffer, []u8)
-	copy(mapped[:byte_count], pixels)
+	buffer, ok := ensure_buffer(device, a.buffer, a.device == device, byte_count_metal, byte_count_metal)
+	if !ok do return false
+	copy(MTL.Buffer_contentsAsSlice(buffer, []u8)[:byte_count], pixels)
 	if buffer != a.buffer {
 		if a.buffer != nil do a.buffer->release()
-		a.buffer, a.device = buffer, device
-	} else {
-		a.device = device
+		a.buffer = buffer
 	}
-	a.size, a.generation = size, generation
+	a.device, a.size, a.generation = device, size, generation
 	return true
 }
 

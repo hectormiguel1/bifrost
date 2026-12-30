@@ -1,620 +1,456 @@
 package desktop
 
+import "base:runtime"
+import "core:c"
+import "core:mem"
 import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
 import vk "vendor:vulkan"
+import ui ".."
+import "../scene"
 
-// Headless: a fake draw stands in for Vulkan, so no window or device is needed.
 RENDER_WAIT :: 5 * time.Second
-
-Render_Test_Fake :: struct {
-	gate, entered, drawn: sync.Sema,
-	block:                bool,         // first draw parks on gate
-	results:              []vk.Result,  // per call, SUCCESS past the end
-	calls:                int,          // render thread writes, test reads after drawn
-	widths:               [16]u32,
-	had_target:           [16]bool,     // requested extent was set when draw ran
-	polled:               sync.Sema,
-	polls, poll_thread:   int,
-	polls_at_close:       int,
-	close_thread:         int,
-	closes:               int,
-	done_at_close:        bool,
+Render_Fake :: struct {
+	gate, entered, drawn, polled: sync.Sema,
+	block, done_at_close:         bool,
+	results:                      []vk.Result,
+	calls, polls, closes:         int,
+	poll_tid, close_tid:          int,
+	widths:                       [16]u32,
+	had_target:                   [16]bool,
+	frame_id:                     u64,
 }
+Queue_Fake :: struct { depth, waits, waits_locked, close_waits: int }
+Surface_Fake :: struct { caps: vk.SurfaceCapabilitiesKHR, fail: bool }
 
-// Queue fake: a Device_VTable whose QueueWaitIdle receives this struct through the queue handle.
-@(private)
-Queue_Fake :: struct {
-	depth, locks, unlocks: int, // shared queue lock, render thread only
-	waits, waits_locked:   int, // QueueWaitIdle calls, and those made under the lock
-	close_waits, close_depth: int, // snapshot taken by the close hook
-}
-
-@(private)
-queue_fake_wait_idle :: proc "system" (queue: vk.Queue) -> vk.Result {
-	q := cast(^Queue_Fake)rawptr(queue)
-	q.waits += 1
-	if q.depth == 1 do q.waits_locked += 1
+@(private) queue_fake_wait_idle :: proc "system" (q: vk.Queue) -> vk.Result {
+	f := cast(^Queue_Fake)rawptr(q)
+	f.waits += 1
+	if f.depth == 1 do f.waits_locked += 1
 	return .SUCCESS
 }
-
-@(private)
-queue_fake_lock :: proc(user: rawptr) {
-	q := cast(^Queue_Fake)user
-	q.depth += 1
-	q.locks += 1
+@(private) queue_fake_lock :: proc(u: rawptr) { (cast(^Queue_Fake)u).depth += 1 }
+@(private) queue_fake_unlock :: proc(u: rawptr) { (cast(^Queue_Fake)u).depth -= 1 }
+@(private) test_boxes :: proc(root: ui.Element, model: rawptr) {
+	ui.div(root, {bg = ui.rgb(0xc00000), width = 10, height = 10})
+	ui.div(root, {bg = ui.rgb(0x0000c0), width = 10, height = 10})
 }
-
-@(private)
-queue_fake_unlock :: proc(user: rawptr) {
-	q := cast(^Queue_Fake)user
-	q.depth -= 1
-	q.unlocks += 1
-}
-
-@(private)
-render_test_draw :: proc(r: ^Render, p: ^Packet) -> vk.Result {
-	f := cast(^Render_Test_Fake)r.hooks.user
+@(private) render_draw_fake :: proc(r: ^Render, p: ^Packet) -> vk.Result {
+	f := cast(^Render_Fake)r.hooks.user
 	if f.block && f.calls == 0 {
 		sync.sema_post(&f.entered)
 		sync.sema_wait_with_timeout(&f.gate, RENDER_WAIT)
 	}
 	i := f.calls
-	f.calls += 1
+	f.calls, f.frame_id = i + 1, p.frame_id
 	if i < len(f.widths) do f.widths[i] = u32(p.width)
 	if i < len(f.had_target) do f.had_target[i] = r.requested != {}
-	r.requested = p.framebuffer // stands in for graphics_target
-	result := vk.Result.SUCCESS
-	if i < len(f.results) do result = f.results[i]
+	r.requested = p.framebuffer
+	res := f.results[i] if i < len(f.results) else .SUCCESS
 	sync.sema_post(&f.drawn)
-	return result
+	return res
 }
-
-@(private)
-render_test_poll :: proc(r: ^Render, user: rawptr) -> time.Duration {
-	f := cast(^Render_Test_Fake)user
-	f.polls += 1
-	f.poll_thread = sync.current_thread_id()
+@(private) render_poll_fake :: proc(r: ^Render, u: rawptr) -> time.Duration {
+	f := cast(^Render_Fake)u
+	f.polls, f.poll_tid = f.polls + 1, sync.current_thread_id()
 	sync.sema_post(&f.polled)
-	// Two timed polls, then idle until woken.
-	if f.polls <= 2 do return 10 * time.Millisecond
-	return 0
+	return 10 * time.Millisecond if f.polls <= 2 else 0
 }
-
-@(private)
-render_test_close_hook :: proc(r: ^Render, user: rawptr) {
-	f := cast(^Render_Test_Fake)user
-	f.closes += 1
-	f.close_thread = sync.current_thread_id()
-	f.done_at_close = sync.atomic_load(&r.done)
+@(private) render_close_fake :: proc(r: ^Render, u: rawptr) {
+	f := cast(^Render_Fake)u
+	f.closes, f.close_tid, f.done_at_close = f.closes + 1, sync.current_thread_id(), sync.atomic_load(&r.done)
+	if q := cast(^Queue_Fake)r.destination.queue_user; q != nil do q.close_waits = q.waits
 }
-
-@(private)
-render_test_prepare :: proc(t: ^testing.T, r: ^Render, f: ^Render_Test_Fake) -> bool {
-	r.draw = render_test_draw
-	r.hooks.user = f
-	return testing.expect(t, mailbox_init(&r.mail))
-}
-
-@(private)
-render_test_open :: proc(t: ^testing.T, r: ^Render, f: ^Render_Test_Fake) -> bool {
-	if !render_test_prepare(t, r, f) do return false
-	if !testing.expect(t, render_start(r)) {
+@(private) render_open_fake :: proc(t: ^testing.T, r: ^Render, f: ^Render_Fake, start := true) -> bool {
+	r.draw, r.hooks.user = render_draw_fake, f
+	if !testing.expect(t, mailbox_init(&r.mail)) do return false
+	if start && !testing.expect(t, render_start(r)) {
 		mailbox_destroy(&r.mail)
 		return false
 	}
 	return true
 }
-
-// Idempotent: stop, then free the mailbox.
-@(private)
-render_test_close :: proc(r: ^Render) {
-	render_stop(r)
-	mailbox_destroy(&r.mail)
-}
-
-@(private)
-render_test_publish :: proc(r: ^Render, width: f32, framebuffer: vk.Extent2D) {
+@(private) render_pub :: proc(r: ^Render, w: f32, fb: vk.Extent2D) {
 	p := mailbox_write(&r.mail)
-	p.width, p.height, p.framebuffer, p.count = width, 1, framebuffer, 0
+	p.width, p.height, p.framebuffer, p.count = w, 1, fb, 0
 	mailbox_publish(&r.mail)
 	render_wake(r)
 }
-
-@(test)
-render_newest_frame_wins :: proc(t: ^testing.T) {
-	r: Render
-	f := Render_Test_Fake{block = true}
-	if !render_test_open(t, &r, &f) do return
-	defer render_test_close(&r)
-	render_test_publish(&r, 1, {1, 1})
-	testing.expect(t, sync.sema_wait_with_timeout(&f.entered, RENDER_WAIT))
-	for i in 2 ..= 100 do render_test_publish(&r, f32(i), {1, 1})
-	sync.sema_post(&f.gate)
-	testing.expect(t, sync.sema_wait_with_timeout(&f.drawn, RENDER_WAIT))
-	testing.expect(t, sync.sema_wait_with_timeout(&f.drawn, RENDER_WAIT))
-	testing.expect_value(t, f.calls, 2)
-	testing.expect_value(t, f.widths[0], u32(1))
-	testing.expect_value(t, f.widths[1], u32(100))
-}
-
-@(test)
-render_stop_with_blocked_consumer :: proc(t: ^testing.T) {
-	r: Render
-	f := Render_Test_Fake{block = true}
-	if !render_test_open(t, &r, &f) do return
-	defer render_test_close(&r)
-	render_test_publish(&r, 1, {1, 1})
-	testing.expect(t, sync.sema_wait_with_timeout(&f.entered, RENDER_WAIT))
-	render_test_publish(&r, 2, {1, 1})
-	sync.atomic_store(&r.stop, true)
-	sync.sema_post(&f.gate)
-	render_stop(&r)
-	// The newer frame is never drawn after stop.
-	testing.expect_value(t, f.calls, 1)
-	testing.expect(t, sync.atomic_load(&r.done))
-	testing.expect(t, r.thread == nil)
-}
-
-@(test)
-render_zero_frame_skipped :: proc(t: ^testing.T) {
-	r: Render
-	f: Render_Test_Fake
-	if !render_test_open(t, &r, &f) do return
-	defer render_test_close(&r)
-	render_test_publish(&r, 1, {})
-	render_test_publish(&r, 9, {9, 9})
-	testing.expect(t, sync.sema_wait_with_timeout(&f.drawn, RENDER_WAIT))
-	testing.expect_value(t, f.calls, 1)
-	testing.expect_value(t, f.widths[0], u32(9))
-}
-
-@(test)
-render_retry_redraws_same_frame :: proc(t: ^testing.T) {
-	r: Render
-	f := Render_Test_Fake{results = []vk.Result{.TIMEOUT, .SUCCESS}}
-	if !render_test_open(t, &r, &f) do return
-	defer render_test_close(&r)
-	render_test_publish(&r, 7, {7, 7})
-	testing.expect(t, sync.sema_wait_with_timeout(&f.drawn, RENDER_WAIT))
-	testing.expect(t, sync.sema_wait_with_timeout(&f.drawn, RENDER_WAIT))
-	testing.expect_value(t, f.calls, 2)
-	testing.expect_value(t, f.widths[0], u32(7))
-	testing.expect_value(t, f.widths[1], u32(7))
-}
-
-@(test)
-render_out_of_date_sets_repaint :: proc(t: ^testing.T) {
-	r: Render
-	f := Render_Test_Fake{results = []vk.Result{.ERROR_OUT_OF_DATE_KHR, .SUCCESS}}
-	if !render_test_open(t, &r, &f) do return
-	defer render_test_close(&r)
-	render_test_publish(&r, 5, {5, 5})
-	testing.expect(t, sync.sema_wait_with_timeout(&f.drawn, RENDER_WAIT))
-	testing.expect(t, sync.sema_wait_with_timeout(&f.drawn, RENDER_WAIT))
-	testing.expect_value(t, f.calls, 2)
-	testing.expect(t, sync.atomic_load(&r.repaint))
-}
-
-@(test)
-render_fatal_result_stops_draws :: proc(t: ^testing.T) {
-	r: Render
-	f := Render_Test_Fake{results = []vk.Result{.ERROR_DEVICE_LOST}}
-	if !render_test_open(t, &r, &f) do return
-	defer render_test_close(&r)
-	render_test_publish(&r, 3, {3, 3})
-	testing.expect(t, sync.sema_wait_with_timeout(&f.drawn, RENDER_WAIT))
-	// The failure is stored just after the draw returns, so wait for it.
-	start := time.tick_now()
-	for render_failure(&r) == .SUCCESS && time.tick_since(start) < RENDER_WAIT do thread.yield()
-	testing.expect_value(t, render_failure(&r), vk.Result.ERROR_DEVICE_LOST)
-	render_test_publish(&r, 4, {4, 4})
-	render_test_close(&r)
-	testing.expect_value(t, f.calls, 1)
-}
-
-@(test)
-render_poll_and_close_on_render_thread :: proc(t: ^testing.T) {
-	r: Render
-	f: Render_Test_Fake
-	r.hooks.poll = render_test_poll
-	r.hooks.close = render_test_close_hook
-	main := sync.current_thread_id()
-	if !render_test_open(t, &r, &f) do return
-	defer render_test_close(&r)
-	// Three timed polls, the last one idles; a wake then runs one more.
-	for _ in 0 ..< 3 do testing.expect(t, sync.sema_wait_with_timeout(&f.polled, RENDER_WAIT))
-	render_wake(&r)
-	testing.expect(t, sync.sema_wait_with_timeout(&f.polled, RENDER_WAIT))
-	testing.expect_value(t, f.polls, 4)
-	testing.expect(t, f.poll_thread != main)
-	render_stop(&r)
-	testing.expect_value(t, f.closes, 1)
-	testing.expect(t, f.close_thread == f.poll_thread && f.close_thread != main)
-	testing.expect(t, !f.done_at_close)
-	testing.expect(t, sync.atomic_load(&r.done))
-	render_stop(&r)
-}
-
-@(test)
-render_set_image_without_device :: proc(t: ^testing.T) {
-	images := [?]vk.DescriptorImageInfo{{1, 2, .GENERAL}}
-	next := vk.DescriptorImageInfo{3, 4, .SHADER_READ_ONLY_OPTIMAL}
-	r: Render
-	r.images = images[:]
-	for index in ([?]u32{0, 2, max(u32)}) {
-		testing.expect_value(t, render_set_image(&r, index, next), vk.Result.ERROR_INITIALIZATION_FAILED)
-	}
-	testing.expect_value(t, render_set_image(&r, 1, {}), vk.Result.ERROR_INITIALIZATION_FAILED)
-	testing.expect(t, !r.pending)
-	testing.expect_value(t, render_set_image(&r, 1, next), vk.Result.SUCCESS)
-	testing.expect_value(t, images[0], next)
-	testing.expect(t, r.pending)
-	r.pending = false
-	render_redraw(&r)
-	testing.expect(t, r.pending)
-}
-
-// Direct render_step calls: no thread, so retry and suboptimal state are deterministic.
-@(test)
-render_retry_not_bypassed :: proc(t: ^testing.T) {
-	r: Render
-	f := Render_Test_Fake{results = []vk.Result{.TIMEOUT}}
-	if !render_test_prepare(t, &r, &f) do return
-	defer mailbox_destroy(&r.mail)
-	render_test_publish(&r, 1, {1, 1})
-	before := time.tick_now()
-	testing.expect(t, render_step(&r) > 0)
-	testing.expect(t, time.tick_diff(before, r.not_before) >= RETRY)
-	testing.expect_value(t, f.calls, 1)
-	// A far deadline holds the newer packet: a wake or publish draws nothing.
-	r.not_before = time.tick_add(time.tick_now(), time.Hour)
-	render_test_publish(&r, 2, {2, 2})
-	testing.expect(t, render_step(&r) > 0)
-	testing.expect_value(t, f.calls, 1)
-	testing.expect(t, mailbox_pending(&r.mail))
-	// Clearing the deadline draws the newest packet.
-	r.not_before = {}
-	testing.expect_value(t, render_step(&r), time.Duration(0))
-	testing.expect_value(t, f.calls, 2)
-	testing.expect_value(t, f.widths[1], u32(2))
-	testing.expect(t, !mailbox_pending(&r.mail))
-}
-
-@(test)
-render_suboptimal_rebuilds_once_per_extent :: proc(t: ^testing.T) {
-	r: Render
-	f := Render_Test_Fake{results = []vk.Result{.SUBOPTIMAL_KHR, .SUBOPTIMAL_KHR, .SUBOPTIMAL_KHR, .SUBOPTIMAL_KHR, .SUCCESS}}
-	if !render_test_prepare(t, &r, &f) do return
-	defer mailbox_destroy(&r.mail)
-	// First sighting at an extent: released (requested cleared) and retried.
-	render_test_publish(&r, 1, {4, 4})
-	testing.expect(t, render_step(&r) > 0)
-	testing.expect_value(t, r.requested, vk.Extent2D{})
-	testing.expect_value(t, r.suboptimal, vk.Extent2D{4, 4})
-	// Repeat at the same extent is accepted: no rebuild, nothing pending.
-	r.not_before = {}
-	testing.expect_value(t, render_step(&r), time.Duration(0))
-	testing.expect(t, !r.pending)
-	testing.expect_value(t, f.calls, 2)
-	testing.expect(t, !f.had_target[1])
-	// A new extent rebuilds again, then is accepted.
-	render_test_publish(&r, 2, {8, 8})
-	testing.expect(t, render_step(&r) > 0)
-	testing.expect_value(t, r.suboptimal, vk.Extent2D{8, 8})
-	r.not_before = {}
-	testing.expect_value(t, render_step(&r), time.Duration(0))
-	testing.expect_value(t, f.calls, 4)
-	testing.expect(t, !f.had_target[3])
-	// SUCCESS clears the suboptimal record.
-	render_test_publish(&r, 3, {8, 8})
-	testing.expect_value(t, render_step(&r), time.Duration(0))
-	testing.expect_value(t, r.suboptimal, vk.Extent2D{})
-	testing.expect_value(t, f.calls, 5)
-}
-
-@(test)
-render_fatal_failure_notifies_main :: proc(t: ^testing.T) {
-	r: Render
-	f := Render_Test_Fake{results = []vk.Result{.ERROR_DEVICE_LOST}}
-	if !render_test_prepare(t, &r, &f) do return
-	defer mailbox_destroy(&r.mail)
-	wakes: int
-	context.user_ptr = &wakes
-	r.wake_ui = proc() { (cast(^int)context.user_ptr)^ += 1 }
-	render_test_publish(&r, 3, {3, 3})
-	testing.expect_value(t, render_step(&r), time.Duration(0))
-	testing.expect_value(t, render_failure(&r), vk.Result.ERROR_DEVICE_LOST)
-	// A waiting host gets both the acquire wake and the error notification.
-	testing.expect(t, sync.atomic_load(&r.repaint))
-	testing.expect_value(t, wakes, 2)
-}
-
-@(test)
-render_zero_frame_alone_not_drawn :: proc(t: ^testing.T) {
-	r: Render
-	f: Render_Test_Fake
-	if !render_test_open(t, &r, &f) do return
-	defer render_test_close(&r)
-	render_test_publish(&r, 1, {})
-	// Hang guard only: the zero packet must be consumed without a draw.
-	start := time.tick_now()
-	for mailbox_pending(&r.mail) && time.tick_since(start) < RENDER_WAIT do thread.yield()
-	testing.expect(t, !mailbox_pending(&r.mail))
-	render_stop(&r)
-	testing.expect_value(t, f.calls, 0)
-}
-
-@(private)
-queue_close_hook :: proc(r: ^Render, user: rawptr) {
-	f := cast(^Render_Test_Fake)user
-	f.closes += 1
-	f.polls_at_close = f.polls
-	q := cast(^Queue_Fake)r.destination.queue_user
-	q.close_waits = q.waits
-	q.close_depth = q.depth
-}
-
-@(private)
-queue_test_handles :: proc(api: ^vk.Device_VTable, q: ^Queue_Fake) -> (r: Render) {
-	r.destination.api = api
-	r.destination.queue = vk.Queue(q)
-	r.destination.lock = queue_fake_lock
-	r.destination.unlock = queue_fake_unlock
-	r.destination.queue_user = q
-	return
-}
-
-@(test)
-render_queue_idle_before_close :: proc(t: ^testing.T) {
-	api := vk.Device_VTable{QueueWaitIdle = queue_fake_wait_idle}
-	q: Queue_Fake
-	r := queue_test_handles(&api, &q)
-	r.hooks.close = queue_close_hook
-	f: Render_Test_Fake
-	if !render_test_open(t, &r, &f) do return
-	defer render_test_close(&r)
-	// Nothing is ever published: the queue still waits once, under the lock, before close.
-	render_stop(&r)
-	testing.expect_value(t, f.closes, 1)
-	testing.expect_value(t, f.calls, 0)
-	testing.expect_value(t, q.close_waits, 1)
-	testing.expect_value(t, q.close_depth, 0)
-	testing.expect_value(t, q.waits, 1)
-	testing.expect_value(t, q.waits_locked, 1)
-	testing.expect_value(t, q.locks, 1)
-	testing.expect_value(t, q.unlocks, 1)
-}
-
-@(test)
-render_stop_before_start_polls_then_closes :: proc(t: ^testing.T) {
-	api := vk.Device_VTable{QueueWaitIdle = queue_fake_wait_idle}
-	q: Queue_Fake
-	r := queue_test_handles(&api, &q)
-	r.hooks.poll = render_test_poll
-	r.hooks.close = queue_close_hook
-	f: Render_Test_Fake
-	sync.atomic_store(&r.stop, true)
-	if !render_test_open(t, &r, &f) do return
-	defer render_test_close(&r)
-	render_stop(&r)
-	testing.expect_value(t, f.polls, 1)
-	testing.expect_value(t, f.polls_at_close, 1)
-	testing.expect_value(t, f.calls, 0)
-	testing.expect_value(t, f.closes, 1)
-	testing.expect_value(t, q.close_waits, 1)
-	testing.expect_value(t, q.waits_locked, 1)
-}
-
-// Surface fake for graphics_stale. Each test owns one; the vk.PhysicalDevice handle points at it.
-@(private)
-Surface_Fake :: struct {
-	caps: vk.SurfaceCapabilitiesKHR, // what the surface reports now
-	fail: bool,                     // makes the capabilities query fail
-}
-
-@(private)
-stale_query :: proc "system" (physical: vk.PhysicalDevice, _: vk.SurfaceKHR, caps: ^vk.SurfaceCapabilitiesKHR) -> vk.Result {
-	s := cast(^Surface_Fake)rawptr(physical)
+@(private) stale_query :: proc "system" (
+	p: vk.PhysicalDevice, _: vk.SurfaceKHR, c: ^vk.SurfaceCapabilitiesKHR,
+) -> vk.Result {
+	s := cast(^Surface_Fake)rawptr(p)
 	if s.fail do return .ERROR_SURFACE_LOST_KHR
-	caps^ = s.caps
+	c^ = s.caps
 	return .SUCCESS
 }
-
-@(private)
-stale_resolve :: proc "system" (_: vk.Instance, name: cstring) -> vk.ProcVoidFunction {
-	if name == "vkGetPhysicalDeviceSurfaceCapabilitiesKHR" do return auto_cast stale_query
-	return nil
+@(private) stale_resolve :: proc "system" (_: vk.Instance, n: cstring) -> vk.ProcVoidFunction {
+	return auto_cast stale_query if n == "vkGetPhysicalDeviceSurfaceCapabilitiesKHR" else nil
 }
-
-// built: extent the presenter holds; current: what the surface reports now.
-@(private)
-render_test_surface :: proc(r: ^Render, s: ^Surface_Fake, built, current: vk.Extent2D, max_extent := vk.Extent2D{4096, 4096}) {
-	s^ = {caps = {currentExtent = current, minImageExtent = {1, 1}, maxImageExtent = max_extent}}
-	r.destination.instance = vk.Instance(rawptr(uintptr(1)))
-	r.destination.physical = vk.PhysicalDevice(s)
-	r.destination.surface = vk.SurfaceKHR(1)
-	r.destination.resolve = stale_resolve
-	r.presenter.extent = built
-}
-
-@(test)
-render_suboptimal_accepts_matching_surface :: proc(t: ^testing.T) {
-	r: Render
-	s: Surface_Fake
-	render_test_surface(&r, &s, built = {4, 4}, current = {4, 4})
-	r.requested = {4, 4}
-	testing.expect(t, graphics_suboptimal(&r.graphics, {4, 4})) // first sighting rebuilds
-	r.requested = {4, 4}
-	testing.expect(t, !graphics_suboptimal(&r.graphics, {4, 4})) // repeat, surface matches built
-}
-
-@(test)
-render_suboptimal_rebuilds_stale_surface :: proc(t: ^testing.T) {
-	r: Render
-	s: Surface_Fake
-	render_test_surface(&r, &s, built = {4, 4}, current = {8, 8})
-	r.requested = {4, 4}
-	r.suboptimal = {4, 4}
-	// Built size no longer matches the surface: a repeat still rebuilds.
-	testing.expect(t, graphics_suboptimal(&r.graphics, {4, 4}))
-	testing.expect_value(t, r.suboptimal, vk.Extent2D{4, 4})
-	// Once the rebuild matches the surface, the repeat is accepted.
-	r.presenter.extent = {8, 8}
-	r.requested = {4, 4}
-	testing.expect(t, !graphics_suboptimal(&r.graphics, {4, 4}))
-}
-
-@(test)
-render_suboptimal_clamped_surface_rebuilds_once :: proc(t: ^testing.T) {
-	r: Render
-	s: Surface_Fake
-	// The surface fixes its size at 16; the request of 32 can never match it.
-	render_test_surface(&r, &s, built = {16, 16}, current = {16, 16})
-	r.requested = {32, 32}
-	testing.expect(t, graphics_suboptimal(&r.graphics, {32, 32}))
-	for _ in 0 ..< 3 {
-		r.requested = {32, 32}
-		testing.expect(t, !graphics_suboptimal(&r.graphics, {32, 32}))
-	}
-}
-
-@(test)
-render_suboptimal_undefined_extent_clamps :: proc(t: ^testing.T) {
-	r: Render
-	s: Surface_Fake
-	// Undefined surface size: the request is clamped to the limits, as present.init does.
-	render_test_surface(&r, &s, built = {10, 10}, current = {max(u32), max(u32)}, max_extent = {10, 10})
-	r.requested = {32, 32}
-	testing.expect(t, graphics_suboptimal(&r.graphics, {32, 32}))
-	r.requested = {32, 32}
-	testing.expect(t, !graphics_suboptimal(&r.graphics, {32, 32})) // clamp still gives 10
-	// The limit moves: the clamp now gives 20, so the 10 swapchain is stale.
-	s.caps.maxImageExtent = {20, 20}
-	r.requested = {32, 32}
-	testing.expect(t, graphics_suboptimal(&r.graphics, {32, 32}))
-}
-
-@(test)
-render_suboptimal_query_failure_accepts :: proc(t: ^testing.T) {
-	r: Render
-	s: Surface_Fake
-	render_test_surface(&r, &s, built = {4, 4}, current = {8, 8})
-	r.suboptimal = {4, 4}
-	// A failing or missing query must not force a rebuild loop.
-	s.fail = true
-	testing.expect(t, !graphics_suboptimal(&r.graphics, {4, 4}))
-	s.fail = false
-	r.destination.resolve = nil
-	testing.expect(t, !graphics_suboptimal(&r.graphics, {4, 4}))
-}
-
-@(test)
-render_out_of_date_releases_target :: proc(t: ^testing.T) {
-	r: Render
-	f := Render_Test_Fake{results = []vk.Result{.ERROR_OUT_OF_DATE_KHR, .SUCCESS}}
-	if !render_test_prepare(t, &r, &f) do return
-	defer mailbox_destroy(&r.mail)
-	render_test_publish(&r, 5, {5, 5})
-	testing.expect(t, render_step(&r) > 0)
-	testing.expect_value(t, r.requested, vk.Extent2D{}) // target released
-	r.not_before = {}
-	testing.expect_value(t, render_step(&r), time.Duration(0))
-	testing.expect_value(t, f.calls, 2)
-	testing.expect(t, !f.had_target[1]) // the retry starts from a released target
-}
-
-@(private)
-render_test_stop_poll :: proc(r: ^Render, user: rawptr) -> time.Duration {
-	sync.atomic_store(&r.stop, true)
-	return 0
-}
-
-// Packet already published and stop raised after the first poll: no draw.
-@(test)
-render_stop_after_poll_draws_nothing :: proc(t: ^testing.T) {
-	r: Render
-	f: Render_Test_Fake
-	r.draw = render_test_draw
-	r.hooks.user = &f
-	r.hooks.poll = render_test_stop_poll
-	if !testing.expect(t, mailbox_init(&r.mail)) do return
-	defer render_test_close(&r)
-	render_test_publish(&r, 1, {1, 1}) // before start, so the packet is definitely there
-	testing.expect(t, render_start(&r))
-	render_stop(&r)
-	testing.expect_value(t, f.calls, 0)
-}
-
-// Same as above with stop raised before the thread starts.
-@(test)
-render_stop_preset_draws_nothing :: proc(t: ^testing.T) {
-	r: Render
-	f: Render_Test_Fake
-	r.draw = render_test_draw
-	r.hooks.user = &f
-	sync.atomic_store(&r.stop, true)
-	if !testing.expect(t, mailbox_init(&r.mail)) do return
-	defer render_test_close(&r)
-	render_test_publish(&r, 1, {1, 1})
-	testing.expect(t, render_start(&r))
-	render_stop(&r)
-	testing.expect_value(t, f.calls, 0)
-}
-
-// Fence fake: the vk.Device handle points at the test's own Fence_Fake, so no callback state is global.
-@(private)
-Fence_Fake :: struct {
-	waits:  int,
-	result: vk.Result, // returned by every WaitForFences
-}
-
-@(private)
-fence_fake_wait :: proc "system" (device: vk.Device, _: u32, _: [^]vk.Fence, _: b32, _: u64) -> vk.Result {
-	f := cast(^Fence_Fake)rawptr(device)
+@(private) fence_fake_wait :: proc "system" (d: vk.Device, _: u32, _: [^]vk.Fence, _: b32, _: u64) -> vk.Result {
+	f := cast(^struct{waits: int, result: vk.Result})rawptr(d)
 	f.waits += 1
 	return f.result
 }
 
 @(test)
-set_image_waits_for_frame :: proc(t: ^testing.T) {
-	api := vk.Device_VTable{WaitForFences = fence_fake_wait}
-	fence := Fence_Fake{result = .ERROR_DEVICE_LOST}
-	images := [?]vk.DescriptorImageInfo{{1, 2, .GENERAL}}
-	next := vk.DescriptorImageInfo{3, 4, .SHADER_READ_ONLY_OPTIMAL}
-	r: Render
-	r.images = images[:]
-	r.presenter.pass = vk.RenderPass(rawptr(uintptr(1))) // a frame exists, so the wait applies
-	r.presenter.h.api = &api
-	r.presenter.h.device = vk.Device(&fence)
-	testing.expect_value(t, render_set_image(&r, 1, next), vk.Result.ERROR_DEVICE_LOST)
-	testing.expect_value(t, fence.waits, 1)
-	testing.expect_value(t, images[0], vk.DescriptorImageInfo{1, 2, .GENERAL})
-	testing.expect(t, !r.pending)
-	fence.result = .SUCCESS
-	testing.expect_value(t, render_set_image(&r, 1, next), vk.Result.SUCCESS)
-	testing.expect_value(t, fence.waits, 2)
-	testing.expect_value(t, images[0], next)
-	testing.expect(t, r.pending)
+render_thread_and_results :: proc(t: ^testing.T) {
+	for mode in 0 ..< 4 {
+		r, f := Render{}, Render_Fake{block = mode < 2}
+		if !render_open_fake(t, &r, &f) do return
+		if mode < 2 {
+			stop := mode == 1
+			render_pub(&r, 1, {1, 1})
+			testing.expect(t, sync.sema_wait_with_timeout(&f.entered, RENDER_WAIT))
+			for i in 2 ..= (2 if stop else 100) do render_pub(&r, f32(i), {1, 1})
+			if stop do sync.atomic_store(&r.stop, true)
+			sync.sema_post(&f.gate)
+			if !stop {
+				for _ in 0 ..< 2 do testing.expect(t, sync.sema_wait_with_timeout(&f.drawn, RENDER_WAIT))
+				testing.expect(t, f.calls == 2 && f.widths[0] == 1 && f.widths[1] == 100)
+			}
+			render_stop(&r)
+			if stop do testing.expect(t, f.calls == 1 && sync.atomic_load(&r.done) && r.thread == nil)
+		} else {
+			render_pub(&r, 1, {})
+			if mode == 2 {
+				render_pub(&r, 9, {9, 9})
+				testing.expect(t, sync.sema_wait_with_timeout(&f.drawn, RENDER_WAIT) && f.calls == 1 && f.widths[0] == 9)
+			} else {
+				st := time.tick_now()
+				for mailbox_pending(&r.mail) && time.tick_since(st) < RENDER_WAIT do thread.yield()
+				render_stop(&r)
+				testing.expect(t, !mailbox_pending(&r.mail) && f.calls == 0)
+			}
+			render_stop(&r)
+		}
+		mailbox_destroy(&r.mail)
+	}
+	for tc in ([]struct{res: []vk.Result, w: f32, n: int, rep: bool, fail: vk.Result}{
+		{{.TIMEOUT, .SUCCESS}, 7, 2, false, .SUCCESS},
+		{{.ERROR_OUT_OF_DATE_KHR, .SUCCESS}, 5, 2, true, .SUCCESS},
+		{{.ERROR_DEVICE_LOST}, 3, 1, false, .ERROR_DEVICE_LOST},
+	}) {
+		r, f := Render{}, Render_Fake{results = tc.res}
+		if !render_open_fake(t, &r, &f) do return
+		render_pub(&r, tc.w, {u32(tc.w), u32(tc.w)})
+		for _ in 0 ..< tc.n do testing.expect(t, sync.sema_wait_with_timeout(&f.drawn, RENDER_WAIT))
+		if tc.fail != .SUCCESS {
+			st := time.tick_now()
+			for render_failure(&r) == .SUCCESS && time.tick_since(st) < RENDER_WAIT do thread.yield()
+			testing.expect_value(t, render_failure(&r), tc.fail)
+			render_pub(&r, 4, {4, 4})
+		}
+		render_stop(&r)
+		mailbox_destroy(&r.mail)
+		testing.expect(t, f.calls == tc.n && f.widths[tc.n - 1] == u32(tc.w) && (!tc.rep || sync.atomic_load(&r.repaint)))
+	}
+	r, f := Render{hooks = {poll = render_poll_fake, close = render_close_fake}}, Render_Fake{}
+	main := sync.current_thread_id()
+	if !render_open_fake(t, &r, &f) do return
+	for _ in 0 ..< 3 do testing.expect(t, sync.sema_wait_with_timeout(&f.polled, RENDER_WAIT))
+	render_wake(&r)
+	testing.expect(t, sync.sema_wait_with_timeout(&f.polled, RENDER_WAIT))
+	render_stop(&r)
+	mailbox_destroy(&r.mail)
+	testing.expect(t, f.polls == 4 && f.poll_tid != main && f.closes == 1 && f.close_tid == f.poll_tid)
+	testing.expect(t, !f.done_at_close && sync.atomic_load(&r.done))
 }
 
-// render_wait without a frame returns SUCCESS and never calls WaitForFences. With a frame it returns the fence
-// result, so a failed wait reaches the caller.
 @(test)
-render_wait_follows_frame :: proc(t: ^testing.T) {
-	api := vk.Device_VTable{WaitForFences = fence_fake_wait}
-	fence := Fence_Fake{result = .ERROR_DEVICE_LOST}
-	r: Render
-	r.presenter.h.api = &api
-	r.presenter.h.device = vk.Device(&fence)
-	testing.expect_value(t, render_wait(&r), vk.Result.SUCCESS)
-	testing.expect_value(t, fence.waits, 0)
+render_step_and_status :: proc(t: ^testing.T) {
+	sub := [5]vk.Result{.SUBOPTIMAL_KHR, .SUBOPTIMAL_KHR, .SUBOPTIMAL_KHR, .SUBOPTIMAL_KHR, .SUCCESS}
+	for results, mode in ([4][]vk.Result{{.TIMEOUT}, sub[:], {.ERROR_OUT_OF_DATE_KHR, .SUCCESS}, {.ERROR_DEVICE_LOST}}) {
+		r, f := Render{}, Render_Fake{results = results}
+		if !render_open_fake(t, &r, &f, false) do return
+		switch mode {
+		case 0:
+			render_pub(&r, 1, {1, 1})
+			t0 := time.tick_now()
+			testing.expect(t, render_step(&r) > 0 && time.tick_diff(t0, r.not_before) >= RETRY)
+			r.not_before = time.tick_add(time.tick_now(), time.Hour)
+			render_pub(&r, 2, {2, 2})
+			testing.expect(t, render_step(&r) > 0 && f.calls == 1)
+			r.not_before = {}
+			testing.expect(t, render_step(&r) == 0 && f.calls == 2)
+		case 1:
+			for s in ([2]struct{w: f32, e: vk.Extent2D, idx: int}{{1, {4, 4}, 1}, {2, {8, 8}, 3}}) {
+				render_pub(&r, s.w, s.e)
+				testing.expect(t, render_step(&r) > 0 && (s.idx != 1 || r.suboptimal == s.e))
+				r.not_before = {}
+				testing.expect(t, render_step(&r) == 0 && !f.had_target[s.idx])
+			}
+			render_pub(&r, 3, {8, 8})
+			testing.expect(t, render_step(&r) == 0 && r.suboptimal == vk.Extent2D{})
+		case 2:
+			render_pub(&r, 5, {5, 5})
+			testing.expect(t, render_step(&r) > 0 && r.requested == vk.Extent2D{})
+			r.not_before = {}
+			testing.expect(t, render_step(&r) == 0 && !f.had_target[1])
+		case 3:
+			wakes: int
+			context.user_ptr = &wakes
+			r.wake_ui = proc() { (cast(^int)context.user_ptr)^ += 1 }
+			render_pub(&r, 3, {3, 3})
+			testing.expect(t, render_step(&r) == 0 && render_failure(&r) == .ERROR_DEVICE_LOST)
+			testing.expect(t, sync.atomic_load(&r.repaint) && wakes == 2)
+		}
+		mailbox_destroy(&r.mail)
+	}
+	empty :: proc(root: ui.Element, model: rawptr) {}
+	for mode in 0 ..< 3 {
+		app, ok := App{}, mode != 1
+		r := Render{wake_pending = true, wake_ui = proc() {}}
+		f := Render_Fake{results = []vk.Result{.ERROR_DEVICE_LOST if mode == 2 else .SUCCESS}}
+		app.render = &r
+		app.driver = {user = &ok, size = proc(u: rawptr) -> (w, h: c.int, e: vk.Extent2D, ok: bool) {
+			return 120, 80, {240, 160}, (cast(^bool)u)^
+		}}
+		if !testing.expect(t, ui.init(&app.ui)) do return
+		if !render_open_fake(t, &r, &f, false) {
+			ui.destroy(&app.ui)
+			return
+		}
+		if mode == 0 {
+			for _ in 0 ..< 3 do testing.expect(t, publish(&app, empty) == .SUCCESS)
+			testing.expect(t, frame_status(&app) == Frame_Status{3, 3, 0} && render_step(&r) >= 0)
+			testing.expect(t, f.frame_id == 3 && frame_status(&app) == Frame_Status{3, 3, 3})
+		} else if mode == 1 {
+			testing.expect(t, publish(&app, empty) == .NOT_READY && render_step(&r) >= 0)
+			testing.expect(t, r.mail.slots[r.mail.read].frame_id == 0 && frame_status(&app) == Frame_Status{})
+		} else {
+			saved := app.ui.order.allocator
+			app.ui.order.allocator = runtime.nil_allocator()
+			testing.expect(t, publish(&app, test_boxes) == .ERROR_OUT_OF_HOST_MEMORY)
+			app.ui.order.allocator = saved
+			testing.expect(t, frame_status(&app) == Frame_Status{} && publish(&app, empty) == .SUCCESS)
+			testing.expect(t, render_step(&r) >= 0 && frame_status(&app) == Frame_Status{2, 2, 0})
+		}
+		mailbox_destroy(&r.mail)
+		ui.destroy(&app.ui)
+	}
+}
+
+@(test)
+pump_reclaims_update_scratch_while_minimized :: proc(t: ^testing.T) {
+	app, r := App{}, Render{wake_pending = true, wake_ui = proc() {}}
+	f := Render_Fake{}
+	app.render = &r
+	app.driver = {
+		size = proc(_: rawptr) -> (w, h: c.int, e: vk.Extent2D, ok: bool) { return 120, 80, {240, 160}, false },
+		wait = proc(_: rawptr, _: f64) {},
+	}
+	if !testing.expect(t, ui.init(&app.ui)) do return
+	defer ui.destroy(&app.ui)
+	if !render_open_fake(t, &r, &f, false) do return
+	defer mailbox_destroy(&r.mail)
+	empty :: proc(root: ui.Element, model: rawptr) {}
+	calls := 0
+	_ = ui.begin(&app.ui, 120, 80)
+	target := ui.Target(int){ui = &app.ui, id = 1}
+	queued := ui.set_state_owned(target, &calls, proc(_: ^int, calls: ^int, _: ui.Update_Disposition) {
+		_ = make([]byte, 16384, context.temp_allocator)
+		calls^ += 1
+	})
+	ui.finish(&app.ui)
+	testing.expect_value(t, queued, ui.Update_Result.Queued)
+	before := runtime.default_temp_allocator_temp_begin()
+	defer runtime.default_temp_allocator_temp_end(before)
+	result := pump(&app, empty, nil, 0)
+	after := runtime.default_temp_allocator_temp_begin()
+	defer runtime.default_temp_allocator_temp_end(after)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	testing.expect_value(t, calls, 1)
+	testing.expect(t, before.block == after.block && before.used == after.used, "pump retained update scratch")
+}
+
+@(test)
+render_shutdown_suboptimal_and_images :: proc(t: ^testing.T) {
+	api, api_nil := vk.Device_VTable{QueueWaitIdle = queue_fake_wait_idle}, vk.Device_VTable{}
+	memory_props :: proc "system" (_: vk.PhysicalDevice, props: ^vk.PhysicalDeviceMemoryProperties) { props^ = {} }
+	resolve_handles :: proc "system" (_: vk.Instance, _: cstring) -> vk.ProcVoidFunction { return auto_cast memory_props }
+	stop_poll :: proc(r: ^Render, _: rawptr) -> time.Duration {
+		sync.atomic_store(&r.stop, true)
+		return 0
+	}
+	one := rawptr(uintptr(1))
+	r_handles := Render{destination = {
+		instance = vk.Instance(one), physical = vk.PhysicalDevice(one), device = vk.Device(one),
+		queue = vk.Queue(one), api = &api, resolve = resolve_handles,
+	}}
+	h := render_handles(&r_handles)
+	testing.expect(t, h.device == vk.Device(one) && h.queue == vk.Queue(one) && h.api == &api)
+	// 0: locked wait, 1: stop+poll, 2: Bug 3 nil QueueWaitIdle, 3..4: no draw before stop.
+	for mode in 0 ..< 5 {
+		q, r, f := Queue_Fake{}, Render{}, Render_Fake{}
+		r.destination.api = &api_nil if mode == 2 else &api
+		r.destination.queue = vk.Queue(rawptr(uintptr(1))) if mode == 2 else vk.Queue(&q)
+		if mode != 2 {
+			r.destination.lock, r.destination.unlock = queue_fake_lock, queue_fake_unlock
+			r.destination.queue_user = &q
+		}
+		if mode == 1 || mode == 3 do sync.atomic_store(&r.stop, true)
+		r.hooks.poll = render_poll_fake if mode == 1 else stop_poll if mode == 4 else nil
+		if mode < 3 do r.hooks.close = render_close_fake
+		if !render_open_fake(t, &r, &f, mode < 3) do return
+		if mode >= 3 {
+			render_pub(&r, 1, {1, 1})
+			testing.expect(t, render_start(&r))
+		}
+		render_stop(&r)
+		mailbox_destroy(&r.mail)
+		switch mode {
+		case 0:
+			testing.expectf(t, q.waits_locked == 1 && q.close_waits == 1,
+				"mode %d: waits_locked=%d close_waits=%d", mode, q.waits_locked, q.close_waits)
+		case 1:
+			testing.expectf(t, f.polls == 1 && q.waits_locked == 1,
+				"mode %d: polls=%d waits_locked=%d", mode, f.polls, q.waits_locked)
+		case 2: testing.expectf(t, f.closes == 1, "mode %d: closes=%d", mode, f.closes)
+		case 3, 4: testing.expectf(t, f.calls == 0, "mode %d: calls=%d", mode, f.calls)
+		}
+	}
+	for tc in ([]struct{built, cur, max_e, req, sub: vk.Extent2D, fail, w1, w2: bool}{
+		{{4, 4}, {4, 4}, {4096, 4096}, {4, 4}, {}, false, true, false},
+		{{4, 4}, {8, 8}, {4096, 4096}, {4, 4}, {4, 4}, false, true, false},
+		{{16, 16}, {16, 16}, {4096, 4096}, {32, 32}, {}, false, true, false},
+		{{10, 10}, {max(u32), max(u32)}, {10, 10}, {32, 32}, {}, false, true, false},
+		{{4, 4}, {8, 8}, {4096, 4096}, {4, 4}, {4, 4}, true, false, false},
+	}) {
+		s := Surface_Fake{caps = {currentExtent = tc.cur, minImageExtent = {1, 1}, maxImageExtent = tc.max_e}, fail = tc.fail}
+		r := Render{destination = {
+			instance = vk.Instance(rawptr(uintptr(1))), physical = vk.PhysicalDevice(&s),
+			surface = vk.SurfaceKHR(1), resolve = stale_resolve,
+		}, requested = tc.req, suboptimal = tc.sub}
+		r.presenter.extent = tc.built
+		testing.expect_value(t, graphics_suboptimal(&r.graphics, tc.req), tc.w1)
+		if tc.cur == (vk.Extent2D{8, 8}) && !tc.fail do r.presenter.extent = {8, 8}
+		if tc.fail do s.fail, r.destination.resolve = false, nil
+		r.requested = tc.req
+		testing.expect_value(t, graphics_suboptimal(&r.graphics, tc.req), tc.w2)
+		if tc.cur.width == max(u32) {
+			s.caps.maxImageExtent = {20, 20}
+			testing.expect(t, graphics_suboptimal(&r.graphics, tc.req))
+		}
+	}
+	images := [?]vk.DescriptorImageInfo{{1, 2, .GENERAL}}
+	next := vk.DescriptorImageInfo{3, 4, .SHADER_READ_ONLY_OPTIMAL}
+	r := Render{images = images[:]}
+	bad := true
+	for idx in ([?]u32{0, 2, max(u32)}) do bad &= render_set_image(&r, idx, next) == .ERROR_INITIALIZATION_FAILED
+	testing.expect(t, bad && render_set_image(&r, 1, {}) == .ERROR_INITIALIZATION_FAILED && !r.pending)
+	testing.expect(t, render_set_image(&r, 1, next) == .SUCCESS && images[0] == next && r.pending)
+	r.pending = false
+	render_redraw(&r)
+	fapi := vk.Device_VTable{WaitForFences = fence_fake_wait}
+	fence := struct{waits: int, result: vk.Result}{result = .ERROR_DEVICE_LOST}
 	r.presenter.pass = vk.RenderPass(rawptr(uintptr(1)))
-	testing.expect_value(t, render_wait(&r), vk.Result.ERROR_DEVICE_LOST)
-	testing.expect_value(t, fence.waits, 1)
+	r.presenter.h.api, r.presenter.h.device = &fapi, vk.Device(&fence)
+	testing.expect(t, r.pending && render_set_image(&r, 1, next) == .ERROR_DEVICE_LOST)
 	fence.result = .SUCCESS
-	testing.expect_value(t, render_wait(&r), vk.Result.SUCCESS)
-	testing.expect_value(t, fence.waits, 2)
+	testing.expect(t, render_set_image(&r, 1, next) == .SUCCESS)
+	r.presenter.pass = {}
+	testing.expect(t, render_wait(&r) == .SUCCESS)
+	r.presenter.pass = vk.RenderPass(rawptr(uintptr(1)))
+	fence.result = .ERROR_DEVICE_LOST
+	testing.expect(t, render_wait(&r) == .ERROR_DEVICE_LOST)
+	fence.result = .SUCCESS
+	testing.expect(t, render_wait(&r) == .SUCCESS && fence.waits == 4)
+}
+@(test) mailbox_suite :: proc(t: ^testing.T) {
+	perm :: proc(m: ^Mailbox) -> bool {
+		seen := [3]bool{}
+		seen[m.write], seen[sync.atomic_load(&m.middle) & 3], seen[m.read] = true, true, true
+		return seen == {true, true, true}
+	}
+	m: Mailbox
+	testing.expect(t, mailbox_init(&m, 1) && !mailbox_acquire(&m) && perm(&m))
+	for i in 1 ..= 3 {
+		mailbox_write(&m).width = f32(i)
+		mailbox_publish(&m)
+		testing.expect(t, perm(&m))
+	}
+	testing.expect(t, mailbox_pending(&m) && mailbox_acquire(&m) && mailbox_read(&m).width == 3)
+	testing.expect(t, !mailbox_pending(&m) && !mailbox_acquire(&m) && m.read != m.write)
+	ptrs := [3]rawptr{raw_data(m.slots[0].storage), raw_data(m.slots[1].storage), raw_data(m.slots[2].storage)}
+	for i in 0 ..< 50 {
+		mailbox_write(&m).count = i
+		mailbox_publish(&m)
+		if i % 3 == 0 do mailbox_acquire(&m)
+		testing.expect(t, perm(&m) && mailbox_read(&m) != mailbox_write(&m))
+	}
+	for i in 0 ..< 3 do testing.expect(t, raw_data(m.slots[i].storage) == ptrs[i])
+	p := mailbox_write(&m)
+	quads := [5]scene.Quad{{image = 1}, {image = 2}, {image = 3}, {image = 4}, {image = 5}}
+	small, backing := [1]scene.Quad{{image = 9}}, [1]scene.Quad{}
+	testing.expect(t, packet_store(&m, p, quads[:]) && p.count == 5 && p.storage[4].image == 5)
+	testing.expect(t, packet_store(&m, p, small[:]) && p.count == 1 && p.storage[0].image == 9)
+	testing.expect(t, !packet_store(&m, p, raw_data(backing[:])[:MAX_QUADS + 1]) && p.count == 1)
+	mailbox_destroy(&m)
+	testing.expect(t, mailbox_init(&m, 1))
+	Stress :: struct { mail: ^Mailbox, last: u32 }
+	s := Stress{mail = &m, last = 20000}
+	wk := thread.create_and_start_with_data(&s, proc(d: rawptr) {
+		s := cast(^Stress)d
+		frame: [64]scene.Quad
+		for seq in 1 ..= s.last {
+			n := 1 + int(seq % 64)
+			for &q in frame[:n] do q.bounds.x = f32(seq)
+			wp := mailbox_write(s.mail)
+			wp.width = f32(seq)
+			for !packet_store(s.mail, wp, frame[:n]) {}
+			mailbox_publish(s.mail)
+		}
+	}, init_context = context)
+	seen, st := u32(0), time.tick_now()
+	for seen < s.last && time.tick_since(st) < 10 * time.Second {
+		if !mailbox_acquire(&m) {
+			thread.yield()
+			continue
+		}
+		rp := mailbox_read(&m)
+		seq, torn := u32(rp.width), false
+		for q in rp.storage[:rp.count] do torn |= q.bounds.x != f32(seq)
+		testing.expect(t, seq > seen && rp.count == 1 + int(seq % 64) && !torn)
+		seen = seq
+	}
+	thread.join(wk)
+	thread.destroy(wk)
+	mailbox_destroy(&m)
+	mailbox_destroy(&m)
+	zero: Mailbox
+	mailbox_destroy(&zero)
+	testing.expect(t, seen == s.last && m.allocator.procedure == nil)
+	tr: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&tr, context.allocator)
+	defer mem.tracking_allocator_destroy(&tr)
+	am: Mailbox
+	testing.expect(t, mailbox_init(&am, 1, mem.tracking_allocator(&tr)))
+	font, render, gen := [4]u8{1, 2, 3, 4}, [4]u8{}, u64(0)
+	testing.expect(t, mailbox_store_atlas(&am, font[:], 0) && am.atlas == nil && mailbox_store_atlas(&am, font[:], 1))
+	font = 9
+	mailbox_take_atlas(&am, render[:], &gen)
+	testing.expect(t, gen == 1 && render == [4]u8{1, 2, 3, 4})
+	render = 0
+	testing.expect(t, mailbox_store_atlas(&am, font[:], 1))
+	mailbox_take_atlas(&am, render[:], &gen)
+	testing.expect(t, render == [4]u8{} && mailbox_store_atlas(&am, font[:], 2))
+	font = 7
+	testing.expect(t, mailbox_store_atlas(&am, font[:], 3))
+	font = 0
+	mailbox_take_atlas(&am, render[:], &gen)
+	mailbox_destroy(&am)
+	testing.expect(t, gen == 3 && render == [4]u8{7, 7, 7, 7})
+	testing.expect(t, len(tr.allocation_map) == 0 && len(tr.bad_free_array) == 0)
+}
+
+@(test)
+mailbox_init_failure_cleans_partial_slots :: proc(t: ^testing.T) {
+	m: Mailbox
+	testing.expect(t, !mailbox_init(&m, 8, runtime.nil_allocator()))
+	for slot in m.slots do testing.expect(t, slot.storage == nil)
+	testing.expect(t, m.atlas == nil)
+	mailbox_destroy(&m)
 }

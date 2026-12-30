@@ -4,6 +4,7 @@
 // reading a system CJK font on first need (see cjk.odin).
 package text
 
+import "core:encoding/endian"
 import "core:math"
 import "core:mem"
 import stbrp "vendor:stb/rect_pack"
@@ -84,12 +85,12 @@ Font :: struct {
 
 @(private)
 be_u16 :: proc(data: []u8, off: int) -> int {
-	return int(data[off]) << 8 | int(data[off + 1])
+	return int(endian.unchecked_get_u16be(data[off : off + 2]))
 }
 
 @(private)
 be_u32 :: proc(data: []u8, off: int) -> u64 {
-	return u64(data[off]) << 24 | u64(data[off + 1]) << 16 | u64(data[off + 2]) << 8 | u64(data[off + 3])
+	return u64(endian.unchecked_get_u32be(data[off : off + 4]))
 }
 
 // Bounds-check the sfnt table directory so a truncated slice is rejected
@@ -217,7 +218,8 @@ init :: proc(font: ^Font, data: []u8 = DEFAULT_FONT, allocator := context.alloca
 	info, bold_info, mono_info: stbtt.fontinfo
 	if !load_face(data, &info) do return false
 	bold, mono: ^stbtt.fontinfo
-	if string(data) == string(DEFAULT_FONT) {
+	if raw_data(data) == raw_data(DEFAULT_FONT) && len(data) == len(DEFAULT_FONT) ||
+		string(data) == string(DEFAULT_FONT) {
 		if !load_face(DEFAULT_BOLD_FONT, &bold_info) || !load_face(DEFAULT_MONO_FONT, &mono_info) {
 			return false
 		}

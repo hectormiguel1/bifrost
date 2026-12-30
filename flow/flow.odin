@@ -59,14 +59,7 @@ variable_list :: proc(
 	if viewport_height == 0 || count == 0 do return el
 	first := max(0, binary_search_first(offsets, count, top) - LIST_OVERSCAN)
 	last := min(count, binary_search_last(offsets, count, bottom) + 1 + LIST_OVERSCAN)
-	if first > 0 do view.div(el, {height = offsets[first]})
-	for index in first ..< last {
-		h := offsets[index+1] - offsets[index]
-		assert(h > 0)
-		row := view.div(el, {height = h, min_height = h, max_height = h, align = .Stretch, clip = true})
-		render(row, index, user)
-	}
-	if last < count do view.div(el, {height = total - offsets[last]})
+	build_rows(el, first, last, count, offsets, 0, render, user)
 	return el
 }
 

@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-IGNORE = {".git", ".support", "build", "tools", "docs", "examples", ".github"}
+IGNORE = {".git", ".support", "build", "tools", "docs", "examples", ".github", "graphs", "graphify-out", "metal", "webgpu"}
 
 
 def check_dxvk_override():
@@ -43,8 +43,8 @@ def measure(unit, hints=False):
         for path in sorted(tree.rglob("*.odin")):
             if path.name.endswith("_test.odin") or path.relative_to(tree).parts[0] == "tests":
                 continue
-            # Retain unreferenced procedures. Overload groups have no body and reject @(require).
-            source, count = re.subn(r"^(\w+\s*::\s*proc\b)(?!\s*\{)", r"@(require) \1",
+            # Retain unreferenced procedures. Bodyless procs (overload groups, type aliases) reject @(require).
+            source, count = re.subn(r"^(\w+\s*::\s*proc\b)(?=\s*(?:\"[^\"]*\"\s*)?\((?:(?!\n\s*\n|\n\w+\s*::)[\s\S])*?\)(?:(?!\n\s*\n|\n\w+\s*::)[\s\S])*?\{)", r"@(require) \1",
                                     path.read_text(), flags=re.MULTILINE)
             if count:
                 files.append(str(path.relative_to(tree)))

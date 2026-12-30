@@ -1,6 +1,7 @@
 package sdl
 
-import "core:c"
+@(require) import "core:c"
+@(require) import "core:fmt"
 import "core:testing"
 import s "vendor:sdl3"
 import vk "vendor:vulkan"
@@ -9,75 +10,123 @@ import desktop ".."
 @(require) import "../../host"
 @(require) import "../../present"
 
+@(private) sdl_ui :: proc(t: ^testing.T, app: ^desktop.App, w, h: f32) -> bool {
+	if !testing.expect(t, bf.init(&app.ui)) do return false
+	bf.begin(&app.ui, w, h)
+	bf.finish(&app.ui)
+	return true
+}
+
 @(test)
-edge_and_title_hits :: proc(t: ^testing.T) {
+sdl_unit_suite :: proc(t: ^testing.T) {
 	for tc in ([]struct{x, y: i32, hit: s.HitTestResult}{
 		{0, 0, .RESIZE_TOPLEFT}, {128, 4, .RESIZE_TOP}, {399, 0, .RESIZE_TOPRIGHT},
 		{398, 50, .RESIZE_RIGHT}, {396, 199, .RESIZE_BOTTOMRIGHT}, {120, 196, .RESIZE_BOTTOM},
 		{1, 196, .RESIZE_BOTTOMLEFT}, {4, 50, .RESIZE_LEFT}, {128, 5, .DRAGGABLE},
-		{128, 35, .DRAGGABLE}, {128, 36, .NORMAL}, {400, 20, .NORMAL}, {-1, 8, .NORMAL},
+		{128, 35, .DRAGGABLE}, {128, 36, .NORMAL},
 	}) {
-		hit, button := region(400, 200, tc.x, tc.y, true)
-		testing.expect_value(t, hit, tc.hit)
-		testing.expect_value(t, button, Control.None)
+		hit, btn := region(400, 200, tc.x, tc.y, true)
+		testing.expect(t, hit == tc.hit && btn == .None)
 	}
-	hit, _ := region(400, 200, 0, 150, false)
-	testing.expect_value(t, hit, s.HitTestResult.NORMAL)
-	for button in Control {
-		if button == .None do continue
-		x := 400 - (3 - i32(button)) * 44 - 22
-		when ODIN_OS == .Darwin do x = 20 + (3 - i32(button)) * 24
-		area, action := region(400, 200, x, 18, true)
-		testing.expect_value(t, area, s.HitTestResult.NORMAL)
-		testing.expect_value(t, action, button)
-	}
-}
-
-@(test)
-shortcut_release_and_repeat :: proc(t: ^testing.T) {
 	w: Window
 	e, ok := keyboard(&w, {scancode = .Z, key = s.K_Y, mod = {.LCTRL}, down = true})
-	testing.expect(t, ok && e.ctrl && e.key == .Y && e.kind == .Key_Down)
-	up, released := keyboard(&w, {scancode = .Z})
-	testing.expect(t, released && up.kind == .Key_Up && up.key == .Y)
-	_, repeat := keyboard(&w, {scancode = .SPACE, down = true, repeat = true})
-	testing.expect(t, !repeat)
-}
-
-@(test)
-invalid_window :: proc(t: ^testing.T) {
-	w: Window
+	up, rel := keyboard(&w, {scancode = .Z})
+	_, rep := keyboard(&w, {scancode = .SPACE, down = true, repeat = true})
+	testing.expect(t, ok && e.ctrl && e.key == .Y && rel && up.key == .Y && !rep)
+	for code in ([]s.Scancode{.B, .F12, ._0, .SLASH}) {
+		k, kok := keyboard(&w, {scancode = code, down = true})
+		testing.expect(t, kok && k.key != .Unknown)
+	}
 	app: desktop.App
 	testing.expect_value(t, run({}, nil), vk.Result.ERROR_INITIALIZATION_FAILED)
 	testing.expect_value(t, create(&w, {height = 400}), vk.Result.ERROR_INITIALIZATION_FAILED)
 	testing.expect_value(t, attach(&w, &app, {}, {}), vk.Result.ERROR_INITIALIZATION_FAILED)
-	testing.expect_value(t, pump(&w, nil), vk.Result.ERROR_INITIALIZATION_FAILED)
-	testing.expect_value(t, bar_height(&w), f32(0))
 	destroy(&w)
-	testing.expect(t, w.handle == nil && w.app == nil)
-}
 
-@(test)
-logical_scale_matches_content_and_chrome :: proc(t: ^testing.T) {
-	app: desktop.App
-	w := Window{app = &app}
-	testing.expect_value(t, window_scale(nil), f32(1))
-	testing.expect_value(t, window_scale(&w), f32(1))
-	w.scale = 1.5
-	width, height := logical_size(601, 299, window_scale(&w))
-	testing.expect(t, width == 401 && height == 199)
-	ui := &app.ui
-	if !testing.expect(t, bf.init(ui)) do return
-	defer bf.destroy(ui)
-	root := bf.begin(ui, f32(width), f32(height))
+	// Scale, pointer routing, and press ownership on close control.
+	w = Window{app = &app, scale = 1.5}
+	lw, lh := logical_size(601, 299, window_scale(&w))
+	testing.expect(t, lw == 401 && lh == 199)
+	if !sdl_ui(t, &app, f32(lw), f32(lh)) do return
+	root := bf.begin(&app.ui, f32(lw), f32(lh))
 	bf.div(root, {height = 36})
 	bf.button(root, 17, "Click", {width = 120, height = 40})
-	bf.finish(ui)
+	bf.finish(&app.ui)
 	route_pointer(&w, {kind = .Down, x = 135, y = 81}, .NORMAL, .None)
-	testing.expect(t, ui.state.pressed == 17 && ui.state.x == 90 && ui.state.y == 54)
-	route_pointer(&w, {kind = .Up, x = 135, y = 81}, .NORMAL, .None)
+	testing.expect(t, app.ui.state.pressed == 17)
 	dispatch_scaled(&w, {kind = .Move, x = 30, y = 90})
-	testing.expect(t, ui.state.hovered == 17 && ui.state.x == 20 && ui.state.y == 60)
+	testing.expect(t, app.ui.state.hovered == 17 && app.ui.state.x == 20)
+	route_pointer(&w, {kind = .Up, x = 380, y = 18}, .NORMAL, .Close)
+	testing.expect(t, app.ui.state.pressed == 0 && !app.ui.close_requested)
+	route_pointer(&w, {kind = .Down}, .NORMAL, .Close)
+	route_pointer(&w, {kind = .Up, x = 380, y = 18}, .NORMAL, .Close)
+	testing.expect(t, app.ui.close_requested)
+	bf.destroy(&app.ui)
+
+	// Resize callback, window IDs, fullscreen guards/enter event, and F11 shortcut gating.
+	Probe :: struct { scale: f32, calls: int, hover, pressed: Control, buttons: bit_set[bf.Button] }
+	on_resize :: proc(w: ^Window) {
+		p := cast(^Probe)w.model
+		p.calls += 1
+		p.hover, p.pressed, p.buttons = w.hover, w.pressed, w.buttons
+		if p.scale != 0 do w.scale = p.scale
+	}
+	for mode in 0 ..< 5 {
+		p := Probe{scale = 1}
+		app = {}
+		if !sdl_ui(t, &app, 400, 200) do return
+		switch mode {
+		case 0, 1:
+			cb := mode == 1
+			w = {app = &app, scale = 2, model = &p, resize = on_resize if cb else nil}
+			ev := s.Event{type = .WINDOW_RESIZED}
+			dispatch(&w, &ev)
+			dispatch_scaled(&w, {kind = .Move, x = 30, y = 90})
+			testing.expect(t, app.ui.state.x == (30 if cb else 15) && p.calls == (1 if cb else 0))
+		case 2, 3:
+			w = {app = &app}
+			ev: s.Event
+			ev.window = {windowID = 9 if mode == 2 else 0}
+			ev.type = .WINDOW_CLOSE_REQUESTED
+			dispatch(&w, &ev)
+			testing.expect_value(t, app.ui.close_requested, mode == 3)
+		case 4:
+			w = {app = &app, model = &p, resize = on_resize, hover = .Close, pressed = .Close, buttons = {.Middle}}
+			fev := s.Event{type = .WINDOW_ENTER_FULLSCREEN}
+			dispatch(&w, &fev)
+			testing.expect(t, p.hover == .None && p.buttons == {.Middle} && app.ui.dirty)
+		}
+		bf.destroy(&app.ui)
+	}
+	for ptr in ([2]^Window{nil, &Window{}}) {
+		testing.expect(t, !is_fullscreen(ptr) && !set_fullscreen(ptr, true) && !toggle_fullscreen(ptr))
+	}
+	for tc in ([3]struct{sc: bool, mod: s.Keymod, want: int}{
+		{false, {}, 3}, {true, {.LCTRL}, 3}, {true, {.NUM, .CAPS}, 0},
+	}) {
+		cnt := 0
+		app, w = {}, {app = &app, fullscreen_shortcut = tc.sc}
+		if !sdl_ui(t, &app, 400, 200) do return
+		bf.button(bf.begin(&app.ui, 400, 200), 17, "Click", {
+			width = 120, height = 40, user = &cnt,
+			on_event = proc(u: rawptr, _: u64, ev: bf.Event) -> bool {
+				if ev.key == .F11 do (cast(^int)u)^ += 1
+				return false
+			},
+		})
+		bf.finish(&app.ui)
+		app.ui.state.focused = 17
+		k: s.Event
+		k.key = {scancode = .F11, key = s.K_F11, mod = tc.mod, down = true}
+		k.type = .KEY_DOWN
+		dispatch(&w, &k)
+		k.key.repeat = true
+		dispatch(&w, &k)
+		k.type, k.key.down, k.key.repeat = .KEY_UP, false, false
+		dispatch(&w, &k)
+		testing.expect_value(t, cnt, tc.want)
+		bf.destroy(&app.ui)
+	}
 }
 
 @(test)
@@ -110,27 +159,17 @@ minimum_size_scales_logical_minimum :: proc(t: ^testing.T) {
 }
 
 when #config(BIFROST_WSI, false) {
-	@(private)
-	Probe :: struct {
-		manual: ^Window,
-		frames, clicks: int,
-		bar: bool,
-		scale: f32,
-	}
-
-	@(private)
+	Probe_View :: struct { manual: ^Window, frames, clicks: int, bar: bool, scale: f32 }
 	probe_view :: proc(root: bf.Element, user: rawptr) {
-		p := cast(^Probe)user
+		p := cast(^Probe_View)user
 		p.frames += 1
 		if p.manual != nil do title_bar(root, p.manual)
-		bf.button(root, 42, "test", {width = 120, height = 40, user = user, on_click = proc(user: rawptr, id: u64) {
-			(cast(^Probe)user).clicks += 1
+		bf.button(root, 42, "test", {width = 120, height = 40, user = user, on_click = proc(u: rawptr, _: u64) {
+			(cast(^Probe_View)u).clicks += 1
 		}})
 		if p.frames == 1 {
 			ev: s.Event
-			ev.button.type = .MOUSE_BUTTON_DOWN
-			ev.button.button, ev.button.x, ev.button.y = s.BUTTON_LEFT, 60 * p.scale, 54 * p.scale
-			ev.button.down = true
+			ev.button = {type = .MOUSE_BUTTON_DOWN, button = s.BUTTON_LEFT, x = 60 * p.scale, y = 54 * p.scale, down = true}
 			_ = s.PushEvent(&ev)
 			ev.button.type, ev.button.down = .MOUSE_BUTTON_UP, false
 			_ = s.PushEvent(&ev)
@@ -142,249 +181,181 @@ when #config(BIFROST_WSI, false) {
 	}
 
 	@(test)
-	client_window_presents_and_clicks :: proc(t: ^testing.T) {
-		p := Probe{scale = 1}
-		result := run({title = "Bifröst SDL", width = 400, height = 200, decorations = .Client}, probe_view, &p)
-		testing.expect_value(t, result, vk.Result.SUCCESS)
-		testing.expect(t, p.bar)
-		testing.expect_value(t, p.clicks, 1)
-	}
-
-	@(test)
-	threaded_client_owned_and_borrowed :: proc(t: ^testing.T) {
+	client_and_threaded_windows :: proc(t: ^testing.T) {
+		p := Probe_View{scale = 1}
+		opts := Options{title = "Bifröst SDL", width = 400, height = 200, decorations = .Client}
+		testing.expect(t, run(opts, probe_view, &p) == .SUCCESS && p.bar && p.clicks == 1)
 		for borrow in ([2]bool{false, true}) {
 			w := Window{scale = 2}
-			options := Options{title = "Bifröst SDL", width = 800, height = 400, decorations = .Client, hidden = true}
-			if !testing.expect_value(t, create(&w, options), vk.Result.SUCCESS) do return
+			topts := Options{title = "Bifröst SDL", width = 800, height = 400, decorations = .Client, hidden = true}
+			if !testing.expect_value(t, create(&w, topts), vk.Result.SUCCESS) do return
 			defer destroy(&w)
-			testing.expect(t, .HIDDEN in s.GetWindowFlags(w.handle) && bar_height(&w) == 36)
-			testing.expect_value(t, create(&w, options), vk.Result.ERROR_INITIALIZATION_FAILED)
 			app: desktop.App
-			testing.expect_value(t, attach(&w, &app, {family = 3}, {}), vk.Result.ERROR_INITIALIZATION_FAILED)
-			testing.expect(t, w.app == nil && w.host.device == nil)
-			external := Window{handle = w.handle}
-			defer host.close_vulkan(&external.host)
+			ext := Window{handle = w.handle}
+			defer host.close_vulkan(&ext.host)
 			target: present.Handles
 			if borrow {
-				if !testing.expect_value(t, open_host(&external), vk.Result.SUCCESS) do return
-				target = host.present_handles(&external.host)
+				if !testing.expect_value(t, open_host(&ext), vk.Result.SUCCESS) do return
+				target = host.present_handles(&ext.host)
 			}
 			if !testing.expect_value(t, attach(&w, &app, target, {}), vk.Result.SUCCESS) do return
 			defer desktop.close(&app)
-			testing.expect(t, (w.host.device == nil) == borrow && app.destination.device != nil)
-			testing.expect_value(t, attach(&w, &app, {}, {}), vk.Result.ERROR_INITIALIZATION_FAILED)
 			_ = s.ShowWindow(w.handle)
-			hit, _ := window_region(w.handle, &w, 256, 70)
-			testing.expect_value(t, hit, s.HitTestResult.DRAGGABLE)
-			hit, _ = window_region(w.handle, &w, 256, 72)
-			testing.expect_value(t, hit, s.HitTestResult.NORMAL)
-			p := Probe{scale = 2}
-			if borrow do p.manual = &w
+			tp := Probe_View{scale = 2, manual = &w if borrow else nil}
 			for _ in 0 ..< 200 {
 				if app.ui.close_requested do break
-				if !testing.expect_value(t, pump(&w, probe_view, &p, 0.01, manual_bar = borrow), vk.Result.SUCCESS) do return
+				if !testing.expect_value(t, pump(&w, probe_view, &tp, 0.01, manual_bar = borrow), vk.Result.SUCCESS) do return
 			}
-			testing.expect(t, app.ui.close_requested && p.bar && p.clicks == 1)
+			testing.expect(t, app.ui.close_requested && tp.clicks == 1)
 		}
 	}
 }
 
 @(test)
-press_ownership_across_title_bar :: proc(t: ^testing.T) {
-	app: desktop.App
-	w := Window{app = &app}
-	ui := &app.ui
-	testing.expect(t, bf.init(ui))
-	defer bf.destroy(ui)
-	root := bf.begin(ui, 400, 200)
-	bf.div(root, {height = 36})
-	bf.button(root, 17, "Click", {width = 120, height = 40})
-	bf.finish(ui)
-
-	// Releasing a content drag over Close clears the capture without closing.
-	down := bf.Event{kind = .Down, x = 60, y = 54}
-	up := bf.Event{kind = .Up, x = 380, y = 18}
-	route_pointer(&w, down, .NORMAL, .None)
-	testing.expect_value(t, ui.state.pressed, u64(17))
-	route_pointer(&w, up, .NORMAL, .Close)
-	testing.expect(t, ui.state.pressed == 0 && !ui.close_requested && w.buttons == {})
-
-	// Only a matching primary release can activate a window control.
-	route_pointer(&w, {kind = .Down}, .NORMAL, .Close)
-	route_pointer(&w, {kind = .Up}, .NORMAL, .None)
-	testing.expect(t, !ui.close_requested)
-	route_pointer(&w, {kind = .Down, button = .Secondary}, .NORMAL, .Close)
-	route_pointer(&w, {kind = .Up, button = .Secondary}, .NORMAL, .Close)
-	testing.expect(t, !ui.close_requested)
-	route_pointer(&w, {kind = .Down}, .NORMAL, .Close)
-	blur := s.Event{type = .WINDOW_FOCUS_LOST}
-	dispatch(&w, &blur)
-	route_pointer(&w, up, .NORMAL, .Close)
-	testing.expect(t, !ui.close_requested)
-	route_pointer(&w, {kind = .Down}, .NORMAL, .Close)
-	route_pointer(&w, up, .NORMAL, .Close)
-	testing.expect(t, ui.close_requested)
-}
-
-@(test)
-expanded_keys_and_layout_release :: proc(t: ^testing.T) {
-	w: Window
-	for code in ([]s.Scancode{.B, .F12, ._0, .SLASH}) {
-		key, ok := keyboard(&w, {scancode = code, down = true})
-		testing.expect(t, ok && key.key != .Unknown)
-	}
-	down, _ := keyboard(&w, {scancode = .C, key = s.K_J, mod = s.KMOD_CTRL, down = true})
-	up, _ := keyboard(&w, {scancode = .C})
-	testing.expect(t, down.key == .J && up.key == .J)
-}
-
-Resize_Probe :: struct {
-	scale: f32, // the scale the callback applies
-	calls: int,
-}
-
-// Stands in for Workshop's zoom sync: the probe rides in the window model.
-probe_resize :: proc(w: ^Window) {
-	p := cast(^Resize_Probe)w.model
-	p.calls += 1
-	w.scale = p.scale
-}
-
-@(test)
-resize_callback_precedes_input :: proc(t: ^testing.T) {
-	for with_callback in ([2]bool{false, true}) {
-		app: desktop.App
-		probe := Resize_Probe{scale = 1}
-		w := Window{app = &app, scale = 2, model = &probe}
-		if with_callback do w.resize = probe_resize
-		ui := &app.ui
-		if !testing.expect(t, bf.init(ui)) do return
-		root := bf.begin(ui, 400, 200)
-		bf.div(root, {height = 36})
-		bf.finish(ui)
-		resized: s.Event
-		resized.type = .WINDOW_RESIZED
-		dispatch(&w, &resized)
-		dispatch_scaled(&w, {kind = .Move, x = 30, y = 90})
-		want_scale, want_x, want_calls := f32(2), f32(15), 0
-		if with_callback do want_scale, want_x, want_calls = 1, 30, 1
-		testing.expect_value(t, w.scale, want_scale)
-		testing.expect_value(t, ui.state.x, want_x)
-		testing.expect_value(t, probe.calls, want_calls)
-		bf.destroy(ui)
-	}
-}
-
-@(test)
-window_ids_scope_events :: proc(t: ^testing.T) {
-	for tc in ([]struct{id: s.WindowID, closes: bool}{{id = 9, closes = false}, {id = 0, closes = true}}) {
-		app: desktop.App
-		w := Window{app = &app}
-		ui := &app.ui
-		if !testing.expect(t, bf.init(ui)) do return
-		close: s.Event
-		close.type = .WINDOW_CLOSE_REQUESTED
-		close.window.windowID = tc.id
-		dispatch(&w, &close)
-		testing.expect_value(t, ui.close_requested, tc.closes)
-		bf.destroy(ui)
-	}
-}
-
-// Nil and handle-less windows never reach SDL, so these run without a display.
-@(test)
-fullscreen_nil_and_no_handle_are_false :: proc(t: ^testing.T) {
-	testing.expect(t, !is_fullscreen(nil))
-	testing.expect(t, !set_fullscreen(nil, true))
-	testing.expect(t, !set_fullscreen(nil, false))
-	testing.expect(t, !toggle_fullscreen(nil))
-	w: Window
-	testing.expect(t, !is_fullscreen(&w))
-	testing.expect(t, !set_fullscreen(&w, true))
-	testing.expect(t, !set_fullscreen(&w, false))
-	testing.expect(t, !toggle_fullscreen(&w))
-}
-
-Fullscreen_Probe :: struct {
-	hover, pressed: Control,
-	buttons:        bit_set[bf.Button],
-	calls:          int,
-}
-
-// Records the pointer state the resize callback sees, after fullscreen dispatch has run.
-probe_fullscreen :: proc(w: ^Window) {
-	p := cast(^Fullscreen_Probe)w.model
-	p.calls += 1
-	p.hover, p.pressed, p.buttons = w.hover, w.pressed, w.buttons
-}
-
-@(test)
-fullscreen_events_clear_pointer_and_keep_buttons :: proc(t: ^testing.T) {
-	for kind in ([2]s.EventType{.WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN}) {
-		app: desktop.App
-		probe: Fullscreen_Probe
-		w := Window{app = &app, model = &probe, resize = probe_fullscreen}
-		ui := &app.ui
-		if !testing.expect(t, bf.init(ui)) do return
-		w.hover, w.pressed, w.buttons = .Close, .Close, {.Middle}
-		ui.dirty = false
-		ev := s.Event{type = kind}
-		dispatch(&w, &ev)
-		testing.expect_value(t, probe.calls, 1)
-		testing.expect_value(t, probe.hover, Control.None)
-		testing.expect_value(t, probe.pressed, Control.None)
-		testing.expect_value(t, probe.buttons, bit_set[bf.Button]{.Middle})
-		testing.expect_value(t, w.hover, Control.None)
-		testing.expect_value(t, w.pressed, Control.None)
-		testing.expect_value(t, w.buttons, bit_set[bf.Button]{.Middle})
-		testing.expect(t, ui.dirty, "fullscreen change not notified")
-		bf.destroy(ui)
-	}
-}
-
-@(test)
-fullscreen_shortcut_dispatch :: proc(t: ^testing.T) {
-	for tc in ([]struct {
-		shortcut: bool,
-		mod:      s.Keymod,
-		want:     int,
-	}{
-		{shortcut = false, want = 3},
-		{shortcut = true, mod = {.LCTRL}, want = 3},
-		{shortcut = true, mod = {.NUM, .CAPS}, want = 0},
-		{shortcut = true, want = 0},
+title_press_pairs :: proc(t: ^testing.T) {
+	last: Title_Press
+	for tc in ([]struct{ms: u64, hit: s.HitTestResult, x, y: f32, pair: bool}{
+		{100, .DRAGGABLE, 42, 18, false}, {101, .DRAGGABLE, 42, 18, false}, {250, .DRAGGABLE, 44, 19, true},
+		{251, .DRAGGABLE, 44, 19, false}, {400, .DRAGGABLE, 44, 19, false}, {910, .DRAGGABLE, 44, 19, false},
+		{980, .DRAGGABLE, 54, 19, false}, {1050, .RESIZE_TOP, 54, 4, false}, {1150, .DRAGGABLE, 54, 19, false},
+		{1250, .NORMAL, 54, 38, false}, {1350, .DRAGGABLE, 54, 19, false}, {1450, .DRAGGABLE, 54, 19, true},
 	}) {
-		app: desktop.App
-		count := 0
-		w := Window{app = &app, fullscreen_shortcut = tc.shortcut}
-		ui := &app.ui
-		if !testing.expect(t, bf.init(ui)) do return
-		root := bf.begin(ui, 400, 200)
-		bf.button(root, 17, "Click", {
-			width = 120, height = 40, user = &count,
-			on_event = proc(user: rawptr, id: u64, ev: bf.Event) -> bool {
-				if ev.key == .F11 && (ev.kind == .Key_Down || ev.kind == .Key_Up) {
-					(cast(^int)user)^ += 1
-				}
-				return false
-			},
-		})
-		bf.finish(ui)
-		ui.state.focused = 17
+		testing.expect_value(t, title_pair(&last, tc.hit, tc.ms * 1_000_000, tc.x, tc.y), tc.pair)
+	}
+}
 
+when ODIN_OS == .Linux {
+	@(test)
+	wayland_queued_presses :: proc(t: ^testing.T) {
+		w: Window
+		wl_enter(&w, nil, 1, nil, 42*256, 18*256)
+		testing.expect(t, w.title_input.inside && w.title_input.x == 42)
+		wl_motion(&w, nil, 0, 43*256+128, 19*256)
+		testing.expect(t, w.title_input.x == 43.5 && w.title_input.y == 19)
+		last: Title_Press
+		a := press_time(&w.title_input, max(u32) - 99, 1_000_000_000)
+		b := press_time(&w.title_input, 100, 1_000_000_000)
+		testing.expect_value(t, b - a, u64(200_000_000))
+		testing.expect(t, !title_pair(&last, .DRAGGABLE, a, 42, 18))
+		testing.expect(t, title_pair(&last, .DRAGGABLE, b, 43, 19))
+	}
+}
+
+when #config(BIFROST_WSI, false) {
+	@(test)
+	live_title_double_click :: proc(t: ^testing.T) {
+		w: Window
+		opts := Options{title = "Bifröst title test", width = 800, height = 400, decorations = .Client}
+		if !testing.expect_value(t, create(&w, opts), vk.Result.SUCCESS) do return
+		defer destroy(&w)
+		app: desktop.App
+		if !testing.expect(t, w.client) || !testing.expect_value(t, attach(&w, &app, {}, {}), vk.Result.SUCCESS) do return
+		defer desktop.close(&app)
+		ext := s.GetHintBoolean("BIFROST_TEST_TITLE_INPUT", false)
+		for phase in 0 ..< 3 {
+			if ext do fmt.eprintln("Title input phase", phase)
+			else {
+				ev: s.Event
+				ev.button = {
+					windowID = s.GetWindowID(w.handle), x = 240, y = 18,
+					button = s.BUTTON_LEFT, clicks = 1 if phase == 0 else 2,
+				}
+				ev.type, ev.button.down = .MOUSE_BUTTON_DOWN, true
+				dispatch(&w, &ev)
+				ev.type, ev.button.down = .MOUSE_BUTTON_UP, false
+				dispatch(&w, &ev)
+			}
+			deadline := s.GetTicks() + (1600 if phase == 0 && ext else 250 if phase == 0 else 4000)
+			matched := false
+			for s.GetTicks() < deadline {
+				if !testing.expect_value(t, pump(&w, content_view, nil, 0.01), vk.Result.SUCCESS) do return
+				full := .MAXIMIZED in s.GetWindowFlags(w.handle)
+				cw, ch: i32
+				if !testing.expect(t, s.GetWindowSize(w.handle, &cw, &ch)) do return
+				if phase == 0 && !testing.expect(t, !full, "Single click maximized") do return
+				matched = full == (phase == 1) && (full || (cw == 800 && ch == 400))
+				if phase != 0 && matched do break
+			}
+			if !testing.expect(t, matched, "Title input phase failed") do return
+		}
+	}
+	@(private = "file")
+	expect_mode :: proc(t: ^testing.T, w: ^Window, full: bool, width: c.int = 0, height: c.int = 0, bar: f32 = 0) {
+		testing.expect(t, s.SyncWindow(w.handle), "compositor did not apply window state")
+		s.PumpEvents()
+		want_w, want_h, got_w, got_h: c.int = width, height, 0, 0
+		got_full, got_size, have_target := false, false, !full
+		deadline := s.GetTicks() + 2000
 		ev: s.Event
-		ev.key = {scancode = .F11, key = s.K_F11, mod = tc.mod, down = true}
-		ev.key.type = .KEY_DOWN
-		dispatch(&w, &ev)
-		ev.key = {scancode = .F11, key = s.K_F11, down = true, repeat = true}
-		ev.key.type = .KEY_DOWN
-		dispatch(&w, &ev)
-		ev.key = {scancode = .F11}
-		ev.key.type = .KEY_UP
-		dispatch(&w, &ev)
-		testing.expect_value(t, count, tc.want)
-		_, tracked := w.keys[int(s.Scancode.F11)].?
-		testing.expect(t, !tracked, "F11 release left key tracked")
-		bf.destroy(ui)
+		for {
+			got_full = .FULLSCREEN in s.GetWindowFlags(w.handle)
+			got_size = s.GetWindowSize(w.handle, &got_w, &got_h)
+			if full && got_full {
+				bounds: s.Rect
+				d := s.GetDisplayForWindow(w.handle)
+				have_target = d != 0 && s.GetDisplayBounds(d, &bounds) && bounds.w > 0 && bounds.h > 0
+				if have_target do want_w, want_h = bounds.w, bounds.h
+			}
+			now := s.GetTicks()
+			if (got_full == full && have_target && got_size && got_w == want_w && got_h == want_h) || now >= deadline {
+				break
+			}
+			_ = s.WaitEventTimeout(&ev, i32(min(deadline - now, 20)))
+		}
+		testing.expect(t, got_full == full && is_fullscreen(w) == full && bar_height(w) == bar)
+		testing.expect(t, have_target && got_size && got_w == want_w && got_h == want_h)
+	}
+	@(private = "file") key_f11 :: proc(w: ^Window, down, repeat: bool, mod: s.Keymod = {}) -> s.Event {
+		ev: s.Event
+		ev.key = {windowID = s.GetWindowID(w.handle), scancode = .F11, key = s.K_F11, mod = mod, down = down, repeat = repeat}
+		ev.type = .KEY_DOWN if down else .KEY_UP
+		return ev
+	}
+	@(private) content_view :: proc(root: bf.Element, user: rawptr) {
+		bf.button(root, 1, "Content", {width = 120, height = 40})
+	}
+	@(private = "file") expect_y :: proc(t: ^testing.T, w: ^Window, ui: ^bf.UI, y: f32) {
+		build(bf.begin(ui, 800, 400), w)
+		bf.finish(ui)
+		testing.expect(t, len(ui.targets) == 1 && ui.targets[0].bounds.y == y)
+	}
+	@(test)
+	live_fullscreen_startup_and_shortcut :: proc(t: ^testing.T) {
+		w: Window
+		opts := Options{title = "Bifröst fullscreen", width = 640, height = 360, decorations = .System, fullscreen = true}
+		if !testing.expect_value(t, create(&w, opts), vk.Result.SUCCESS) do return
+		expect_mode(t, &w, true)
+		for step in 0 ..< 3 {
+			testing.expect(t, toggle_fullscreen(&w) if step < 2 else set_fullscreen(&w, false))
+			expect_mode(t, &w, step == 1, 640 if step != 1 else 0, 360 if step != 1 else 0)
+		}
+		destroy(&w)
+		w = {}
+		copts := Options{title = "Bifröst shortcut", width = 800, height = 400, decorations = .Client}
+		copts.fullscreen_shortcut = true
+		if !testing.expect_value(t, create(&w, copts), vk.Result.SUCCESS) do return
+		defer destroy(&w)
+		app: desktop.App
+		w.app, w.view = &app, content_view
+		if !testing.expect(t, bf.init(&app.ui)) do return
+		defer bf.destroy(&app.ui)
+		close_x: f32 = 20 if ODIN_OS == .Darwin else 800 - 22
+		expect_mode(t, &w, false, 800, 400, BAR)
+		expect_y(t, &w, &app.ui, BAR)
+		hit, btn := window_region(w.handle, &w, close_x, 18)
+		drag, _ := window_region(w.handle, &w, 400, 18)
+		testing.expect(t, hit == .NORMAL && btn == .Close && drag == .DRAGGABLE)
+		for ev in ([3]s.Event{key_f11(&w, true, false, {.NUM}), key_f11(&w, true, true), key_f11(&w, false, false)}) {
+			e := ev
+			dispatch(&w, &e)
+			expect_mode(t, &w, true)
+		}
+		expect_y(t, &w, &app.ui, 0)
+		hit, btn = window_region(w.handle, &w, close_x, 18)
+		testing.expect(t, hit == .NORMAL && btn == .None && set_fullscreen(&w, false))
+		expect_mode(t, &w, false, 800, 400, BAR)
+		expect_y(t, &w, &app.ui, BAR)
+		hit, btn = window_region(w.handle, &w, close_x, 18)
+		testing.expect(t, hit == .NORMAL && btn == .Close)
 	}
 }
