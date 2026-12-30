@@ -62,19 +62,33 @@ frame_status :: proc(app: ^App) -> Frame_Status {
 
 @(private)
 attached :: proc(app: ^App) -> bool {
-	return app != nil && (app.window != nil || app.driver.size != nil)
+	return app != nil && app.driver.size != nil
 }
 
-// Window size in window units and framebuffer extent in pixels. ok=false while the window has no area.
 @(private)
-window_size :: proc(app: ^App) -> (w, h: c.int, extent: vk.Extent2D, ok: bool) {
-	if app.driver.size != nil do return app.driver.size(app.driver.user)
-	window := app.window
-	fw, fh: c.int
-	w, h = glfw.GetWindowSize(window)
-	fw, fh = glfw.GetFramebufferSize(window)
-	if min(w, h, fw, fh) <= 0 do return
-	return w, h, {u32(fw), u32(fh)}, true
+glfw_driver :: proc(app: ^App) -> Driver {
+	return {
+		user = app,
+		size = proc(user: rawptr) -> (w, h: c.int, extent: vk.Extent2D, ok: bool) {
+			window := (cast(^App)user).window
+			w, h = glfw.GetWindowSize(window)
+			fw, fh := glfw.GetFramebufferSize(window)
+			if min(w, h, fw, fh) <= 0 do return
+			return w, h, {u32(fw), u32(fh)}, true
+		},
+		wait = proc(user: rawptr, timeout: f64) {
+			app := cast(^App)user
+			if timeout == 0 {
+				glfw.PollEvents()
+			} else if timeout < 0 {
+				glfw.WaitEvents()
+			} else {
+				glfw.WaitEventsTimeout(timeout)
+			}
+			if app.window != nil && glfw.WindowShouldClose(app.window) do app.ui.close_requested = true
+		},
+		wake = proc() { glfw.PostEmptyEvent() },
+	}
 }
 
 // Dispatches queued events to the UI in arrival order, then empties the queue.
@@ -102,8 +116,8 @@ attach :: proc(
 	app: ^App, window: glfw.WindowHandle, destination: present.Handles,
 	root := bifrost.Style{}, images: []vk.DescriptorImageInfo = nil,
 ) -> vk.Result {
-	if window == nil do return .ERROR_INITIALIZATION_FAILED
-	return attach_host(app, window, {}, destination, root, images)
+	if app == nil || window == nil do return .ERROR_INITIALIZATION_FAILED
+	return attach_host(app, window, glfw_driver(app), destination, root, images)
 }
 
 @(private)
@@ -112,7 +126,7 @@ attach_host :: proc(
 	root: bifrost.Style, images: []vk.DescriptorImageInfo,
 ) -> vk.Result {
 	h := destination
-	if app == nil || attached(app) || h.instance == nil ||
+	if app == nil || attached(app) || driver.size == nil || h.instance == nil ||
 	   h.physical == nil || h.device == nil || h.queue == nil || h.surface == {} ||
 	   h.api == nil || (h.lock == nil) != (h.unlock == nil) ||
 	   h.resolve == nil || (window != nil && glfw.GetWindowUserPointer(window) != nil) {
@@ -125,12 +139,8 @@ attach_host :: proc(
 	app.root = root
 	app.events = make([dynamic]bifrost.Event, context.allocator)
 	app.callback_ctx = context
-	if window != nil {
-		app.ui.updates.wake = proc() { glfw.PostEmptyEvent() }
-		connect(app)
-	} else {
-		app.ui.updates.wake = driver.wake
-	}
+	app.ui.updates.wake = driver.wake
+	if window != nil do connect(app)
 	return .SUCCESS
 }
 
@@ -185,7 +195,7 @@ frame :: proc(app: ^App, view: View, model: rawptr = nil) -> (result: vk.Result)
 	if app.render != nil do return publish(app, view, model)
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	drain(app)
-	w, h, extent, ok := window_size(app)
+	w, h, extent, ok := app.driver.size(app.driver.user)
 	if !ok {
 		app.ui.dirty = false
 		return .NOT_READY
@@ -220,14 +230,13 @@ draw :: proc(app: ^App, w, h: c.int, extent: vk.Extent2D, view: View, model: raw
 		return
 	}
 	app.frame_built = app.ui.frame_gen
-	result = graphics_atlas(&app.graphics, app.ui.font.atlas_gen)
-	if result == .SUCCESS do result = gpu.record(&app.renderer, cmd, p.extent, f32(w), f32(h), quads)
-	if result != .SUCCESS {
-		release_target(app)
+	recorded: bool
+	result, recorded = graphics_present(&app.graphics, cmd, f32(w), f32(h), quads, app.ui.font.atlas_gen)
+	if !recorded {
+		app.ui.quads = nil
 		return
 	}
 	app.frame_published = app.ui.frame_gen
-	result = present.end(p)
 	if result == .SUCCESS || result == .SUBOPTIMAL_KHR do app.frame_submitted = app.ui.frame_gen
 	#partial switch result {
 	case .SUCCESS:
@@ -247,21 +256,18 @@ run :: proc(options: Options, view: View, model: rawptr = nil) -> vk.Result {
 	app: App
 	open(&app, options) or_return
 	defer close(&app)
-	for !app.ui.close_requested && !glfw.WindowShouldClose(app.window) {
+	for !app.ui.close_requested {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-		if app.ui.dirty || bifrost.pending_updates(&app.ui) || len(app.events) != 0 {
-			glfw.PollEvents()
-		} else {
-			glfw.WaitEvents()
-		}
-		if glfw.WindowShouldClose(app.window) do break
+		busy := app.ui.dirty || bifrost.pending_updates(&app.ui) || len(app.events) != 0
+		app.driver.wait(app.driver.user, 0 if busy else -1)
+		if app.ui.close_requested do break
 		bifrost.flush_updates(&app.ui)
 		if !app.ui.dirty && len(app.events) == 0 do continue
 		result := frame(&app, view, model)
 		#partial switch result {
 		case .SUCCESS, .SUBOPTIMAL_KHR, .ERROR_OUT_OF_DATE_KHR:
 		case .TIMEOUT, .NOT_READY:
-			glfw.WaitEventsTimeout(0.016)
+			app.driver.wait(app.driver.user, 0.016)
 		case:
 			return result
 		}

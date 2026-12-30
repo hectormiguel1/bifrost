@@ -34,6 +34,7 @@ Mailbox :: struct {
 	atlas_gen:  u64,
 }
 
+@(private)
 mailbox_init :: proc(m: ^Mailbox, capacity := INITIAL_QUADS, allocator := context.allocator) -> bool {
 	m.allocator = allocator
 	m.write, m.middle, m.read = 0, 1, 2
@@ -49,6 +50,7 @@ mailbox_init :: proc(m: ^Mailbox, capacity := INITIAL_QUADS, allocator := contex
 }
 
 // Zero value safe: nil storage is skipped by delete on a nil slice.
+@(private)
 mailbox_destroy :: proc(m: ^Mailbox) {
 	for &slot in m.slots {
 		if slot.storage != nil do delete(slot.storage, m.allocator)
@@ -57,15 +59,18 @@ mailbox_destroy :: proc(m: ^Mailbox) {
 	m^ = {}
 }
 
+@(private)
 mailbox_write :: proc(m: ^Mailbox) -> ^Packet {
 	return &m.slots[m.write]
 }
 
+@(private)
 mailbox_publish :: proc(m: ^Mailbox) {
 	old := sync.atomic_exchange(&m.middle, m.write | PENDING)
 	m.write = old & 3
 }
 
+@(private)
 mailbox_acquire :: proc(m: ^Mailbox) -> bool {
 	if sync.atomic_load(&m.middle) & PENDING == 0 do return false
 	old := sync.atomic_exchange(&m.middle, m.read)
@@ -74,16 +79,19 @@ mailbox_acquire :: proc(m: ^Mailbox) -> bool {
 }
 
 // Main checks this before publishing so UI changes do not queue behind an unread frame.
+@(private)
 mailbox_pending :: proc(m: ^Mailbox) -> bool {
 	return sync.atomic_load(&m.middle) & PENDING != 0
 }
 
+@(private)
 mailbox_read :: proc(m: ^Mailbox) -> ^Packet {
 	return &m.slots[m.read]
 }
 
 // Snapshots pixels when gen changes. Call before publishing a packet laid out at gen:
 // the append-only atlas lets a newer snapshot serve older packets, never the reverse.
+@(private)
 mailbox_store_atlas :: proc(m: ^Mailbox, pixels: []u8, gen: u64) -> bool {
 	if gen == m.atlas_gen do return true
 	sync.mutex_guard(&m.atlas_lock)
@@ -99,6 +107,7 @@ mailbox_store_atlas :: proc(m: ^Mailbox, pixels: []u8, gen: u64) -> bool {
 }
 
 // Copies a snapshot newer than gen^ into the consumer's own buffer.
+@(private)
 mailbox_take_atlas :: proc(m: ^Mailbox, pixels: []u8, gen: ^u64) {
 	sync.mutex_guard(&m.atlas_lock)
 	if m.atlas_gen == gen^ do return
@@ -106,6 +115,7 @@ mailbox_take_atlas :: proc(m: ^Mailbox, pixels: []u8, gen: ^u64) {
 	gen^ = m.atlas_gen
 }
 
+@(private)
 packet_store :: proc(m: ^Mailbox, p: ^Packet, quads: []scene.Quad) -> bool {
 	// Reject before touching quads: callers may pass a header longer than its backing array.
 	if len(quads) > MAX_QUADS do return false

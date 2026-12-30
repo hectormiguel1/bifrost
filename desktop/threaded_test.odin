@@ -659,6 +659,7 @@ when !#config(BIFROST_WSI, false) {
 		testing.expect(t, mailbox_init(&r.mail))
 		defer mailbox_destroy(&r.mail)
 		app.window = glfw.WindowHandle(rawptr(&app))
+		app.driver = glfw_driver(&app)
 		app.render = &r
 		app.ui.dirty = true
 		p := mailbox_write(&r.mail)
@@ -689,6 +690,7 @@ when !#config(BIFROST_WSI, false) {
 		testing.expect(t, mailbox_init(&r.mail))
 		defer mailbox_destroy(&r.mail)
 		app.window = glfw.WindowHandle(rawptr(&app))
+		app.driver = glfw_driver(&app)
 		app.render = &r
 		app.ui.dirty = false
 		r.failure = i32(vk.Result.ERROR_DEVICE_LOST)

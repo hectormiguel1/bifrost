@@ -68,7 +68,7 @@ close_threaded :: proc(app: ^App) {
 		// Keep pumping events: the render thread wakes the host when it has finished.
 		sync.atomic_store(&r.stop, true)
 		render_wake(r)
-		for !sync.atomic_load(&r.done) do wait_events(app, 0.005)
+		for !sync.atomic_load(&r.done) do app.driver.wait(app.driver.user, 0.005)
 	}
 	render_stop(r)
 	mailbox_destroy(&r.mail)
@@ -84,7 +84,7 @@ publish :: proc(app: ^App, view: View, model: rawptr = nil) -> vk.Result {
 	if f := render_failure(r); f != .SUCCESS do return f
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	drain(app)
-	w, h, extent, ok := window_size(app)
+	w, h, extent, ok := app.driver.size(app.driver.user)
 	p := mailbox_write(&r.mail)
 	if !ok {
 		// A zero packet tells the render thread to stop presenting until the window has a size.
@@ -122,19 +122,6 @@ publish :: proc(app: ^App, view: View, model: rawptr = nil) -> vk.Result {
 	return .SUCCESS
 }
 
-@(private)
-wait_events :: proc(app: ^App, timeout: f64) {
-	if app.driver.wait != nil {
-		app.driver.wait(app.driver.user, timeout)
-	} else if timeout == 0 {
-		glfw.PollEvents()
-	} else if timeout < 0 {
-		glfw.WaitEvents()
-	} else {
-		glfw.WaitEventsTimeout(timeout)
-	}
-}
-
 // Handles events, then publishes if the UI changed or the render thread asked for a repaint.
 // timeout < 0 waits for an event, 0 only polls, > 0 waits at most that many seconds.
 pump :: proc(app: ^App, view: View, model: rawptr = nil, timeout: f64 = -1) -> vk.Result {
@@ -143,8 +130,8 @@ pump :: proc(app: ^App, view: View, model: rawptr = nil, timeout: f64 = -1) -> v
 	r := app.render
 	// UI changes wait for the pending frame; its consumption posts an event that wakes this wait.
 	busy := bifrost.pending_updates(&app.ui) || len(app.events) != 0 || sync.atomic_load(&r.repaint) || app.ui.dirty && !mailbox_pending(&r.mail)
-	wait_events(app, 0 if busy || app.ui.close_requested else timeout)
-	if app.ui.close_requested || (app.window != nil && glfw.WindowShouldClose(app.window)) do return .SUCCESS
+	app.driver.wait(app.driver.user, 0 if busy || app.ui.close_requested else timeout)
+	if app.ui.close_requested do return .SUCCESS
 	bifrost.flush_updates(&app.ui)
 	repaint := sync.atomic_exchange(&r.repaint, false)
 	if repaint do app.ui.dirty = true
@@ -161,7 +148,7 @@ run_threaded :: proc(options: Options, view: View, model: rawptr = nil, hooks :=
 	app: App
 	open_threaded(&app, options, hooks) or_return
 	defer close(&app)
-	for !app.ui.close_requested && !glfw.WindowShouldClose(app.window) {
+	for !app.ui.close_requested {
 		pump(&app, view, model) or_return
 	}
 	return .SUCCESS

@@ -10,7 +10,6 @@ import s "vendor:sdl3"
 import vk "vendor:vulkan"
 import desktop ".."
 import bf "../.."
-import "../../gpu"
 import "../../host"
 import "../../input"
 import "../../present"
@@ -255,54 +254,41 @@ run :: proc(options: Options, view: desktop.View, model: rawptr = nil) -> vk.Res
 	defer destroy(&w)
 	open_host(&w) or_return
 	app: desktop.App
-	w.app, w.view, w.model = &app, view, model
 	if !bf.init(&app.ui) do return .ERROR_OUT_OF_HOST_MEMORY
-	defer bf.destroy(&app.ui)
+	app.driver = {user = &w, size = window_size, wait = wait, wake = wake}
+	app.destination = host.present_handles(&w.host)
+	app.font_pixels, app.font_width, app.font_height = app.ui.font.pixels, app.ui.font.width, app.ui.font.height
 	app.ui.updates.wake = wake
 	app.ui.clipboard = {nil, clipboard_get, clipboard_set}
-	app.destination = host.present_handles(&w.host)
-	font := &app.ui.font
-	app.font_pixels, app.font_width, app.font_height = font.pixels, font.width, font.height
-	defer gpu.destroy(&app.renderer)
-	defer desktop.graphics_release(&app.graphics)
-	return loop(&w)
-}
-
-@(private)
-loop :: proc(w: ^Window) -> vk.Result {
-	ui := &w.app.ui
+	defer desktop.close(&app)
+	w.app, w.view, w.model = &app, view, model
+	ui := &app.ui
 	retry := false
 	for !ui.close_requested {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-		timeout := f64(0)
-		if retry {
-			timeout = 0.016
-		} else if !ui.dirty && !bf.pending_updates(ui) {
-			timeout = -1
-		}
-		wait(w, timeout)
+		timeout := 0.016 if retry else (f64(0) if ui.dirty || bf.pending_updates(ui) else -1)
+		wait(&w, timeout)
 		if w.native_failed do return .ERROR_INITIALIZATION_FAILED
 		if ui.close_requested do break
 		bf.flush_updates(ui)
 		if !retry && !ui.dirty do continue
 		retry = false
-		width, height, extent, ok := window_size(w)
-		if !ok {
-			if w.native_failed do return .ERROR_INITIALIZATION_FAILED
-			ui.dirty = false
-			continue
+		v, m := view, model
+		app.root = w.style
+		if bar_height(&w) > 0 {
+			app.root = {}
+			v, m = build, &w
 		}
-		view, model := w.view, w.model
-		w.app.root = w.style
-		if bar_height(w) > 0 {
-			w.app.root = {}
-			view, model = build, w
-		}
-		result := desktop.draw(w.app, width, height, extent, view, model)
+		result := desktop.frame(&app, v, m)
+		if w.native_failed do return .ERROR_INITIALIZATION_FAILED
 		#partial switch result {
 		case .SUCCESS:
-		case .TIMEOUT, .NOT_READY, .SUBOPTIMAL_KHR, .ERROR_OUT_OF_DATE_KHR: retry = true
-		case: return result
+		case .NOT_READY:
+			if ui.dirty do retry = true
+		case .TIMEOUT, .SUBOPTIMAL_KHR, .ERROR_OUT_OF_DATE_KHR:
+			retry = true
+		case:
+			return result
 		}
 	}
 	return .SUCCESS

@@ -188,7 +188,7 @@ replace_borrowed_image :: proc(t: ^testing.T) {
 	app.images = images[:]
 	testing.expect_value(t, set_image(nil, 1, next), vk.Result.ERROR_INITIALIZATION_FAILED)
 	testing.expect_value(t, set_image(&app, 1, next), vk.Result.ERROR_INITIALIZATION_FAILED)
-	app.window = glfw.WindowHandle(rawptr(&images))
+	app.driver = glfw_driver(&app)
 	for index in ([?]u32{0, 2, max(u32)}) {
 		testing.expect_value(t, set_image(&app, index, next), vk.Result.ERROR_INITIALIZATION_FAILED)
 	}
@@ -215,6 +215,7 @@ when !#config(BIFROST_WSI, false) {
 	frame_without_area_not_ready :: proc(t: ^testing.T) {
 		app: App
 		app.window = glfw.WindowHandle(rawptr(&app))
+		app.driver = glfw_driver(&app)
 		app.ui.dirty = true
 		calls: int
 		testing.expect_value(t, frame(&app, headless_view, &calls), vk.Result.NOT_READY)

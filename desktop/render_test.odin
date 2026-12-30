@@ -408,6 +408,20 @@ render_stop_before_start_polls_then_closes :: proc(t: ^testing.T) {
 	testing.expect_value(t, q.waits_locked, 1)
 }
 
+@(test)
+render_queue_wait_nil_entry_does_not_panic :: proc(t: ^testing.T) {
+	api := vk.Device_VTable{}
+	r: Render
+	r.destination.api = &api
+	r.destination.queue = vk.Queue(rawptr(uintptr(1)))
+	r.hooks.close = render_test_close_hook
+	f: Render_Test_Fake
+	if !render_test_open(t, &r, &f) do return
+	defer render_test_close(&r)
+	render_stop(&r)
+	testing.expect_value(t, f.closes, 1)
+}
+
 // Surface fake for graphics_stale. Each test owns one; the vk.PhysicalDevice handle points at it.
 @(private)
 Surface_Fake :: struct {
