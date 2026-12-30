@@ -164,7 +164,7 @@ when #config(BIFROST_WSI, false) {
 
 	@(private)
 	threaded_test_open :: proc(
-		t: ^testing.T, app: ^App, title: string, hooks := Render_Hooks{},
+		t: ^testing.T, app: ^App, title: cstring, hooks := Render_Hooks{},
 		width := 240, height := 160,
 	) -> bool {
 		options := Options{title = title, width = width, height = height, hidden = true}

@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased (next)
+## 0.2.0 · 2026-12-30
+
+- Added `finish_checked`, `phase`, `frame_generation`, `is_ui_thread` and `desktop.frame_status` to detect failed frames and inspect UI and presentation progress.
+- Added `set_state_owned` with `.Applied`, `.Stale` and `.Discard` dispositions for transferring owned payloads to the UI thread.
+- Added `on_component_rebuild`, `Rebuild_Reason` and the [collection example](examples/collection/) to diagnose component rebuilds.
+- Added `Style.capture_tab` so a focused widget can handle Tab before focus traversal.
+- Added `scene.QUAD_ABI_VERSION` and sRGB attachment targets (`BGRA8Unorm_sRGB`, `RGBA8Unorm_sRGB`) to the experimental Metal renderer. WebGPU now captures immutable per-record viewport uniforms and replaces bound atlas textures on update.
+- Added double-click maximize and restore on SDL3 client title bars, fixed Wayland title registry sharing and scaled hit testing, bounded clipped stroke and gradient drawing, and reclaimed per-frame temporary allocations in desktop loops.
+- Added the [text and accessibility roadmap](docs/text-and-accessibility.md), `odin-version.txt`, `ci/verify.sh` and prebuilt source and semantic [graphs](graphs/).
 
 - Added an [interactive engine playground](https://hectormiguel1.github.io/bifrost/) with a layout inspector, Odin examples and live frame statistics.
 - Added an [experimental macOS Metal renderer](docs/renderers.md#experimental-metal-on-macos) for text, shapes, textures and backdrop blur. It runs without MoltenVK. The desktop hosts keep using Vulkan.

@@ -89,4 +89,4 @@ This table describes the local sources. WebGPU is shared by [webgpu/renderer.mjs
 
 The gallery bridge rejects external images and blur even though the shared WebGPU library supports both. A direct WebGPU integration can bind images with `setImages` and pass `quadBytes` to `record`, as described in [Embed a view](#embed-a-view).
 
-[WebGPU tests](../tests/webgpu/README.md) cover Wasm uploads with a mock device, Dawn pixel readback, image order, blur and invalid bindings. Browser presentation and the WebGL 2 fallback still need live browser checks. The [Metal offscreen test](../tests/metal/) needs a Mac before it can verify shader compilation and pixel output on device. See also the [handoff](../HANDOFF.md) for the current check status.
+[WebGPU tests](../tests/webgpu/README.md) cover Wasm uploads with a mock device, Dawn pixel readback, image order, blur and invalid bindings. Browser presentation and the WebGL 2 fallback still need live browser checks. The [Metal offscreen test](../tests/metal/) needs a Mac before it can verify shader compilation and pixel output on device.
