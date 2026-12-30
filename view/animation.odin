@@ -21,3 +21,11 @@ animate_id :: proc(ui: ^UI, id: u64, target: f32, duration := 200 * time.Millise
 	state, _ := keep(ui, sub(id, "bifrost.tween"), animation.Tween)
 	return animate_state(ui, state, target, duration, curve)
 }
+
+// Sample during a view build and keep the UI scheduled until this motion settles.
+animate_motion :: proc(ui: ^UI, m: ^animation.Motion) -> f32 {
+	assert(ui != nil && ui.building && m != nil)
+	value, active := animation.motion_at(m, ui.frame_time)
+	if active do notify(ui)
+	return value
+}

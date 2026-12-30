@@ -147,7 +147,7 @@ phase_transitions_and_generation :: proc(t: ^testing.T) {
 	root := begin(&ui, 80, 40)
 	testing.expect_value(t, phase(&ui), Phase.Build)
 	testing.expect(t, ui.building)
-	testing.expect(t, ui.updates.in_frame)
+	testing.expect(t, in_frame(&ui))
 	testing.expect_value(t, frame_generation(&ui), u64(1))
 	testing.expect_value(t, dispatch(&ui, Event{kind = .Down, x = 5, y = 5}).target, u64(0))
 	testing.expect_value(t, phase(&ui), Phase.Build)
@@ -159,7 +159,7 @@ phase_transitions_and_generation :: proc(t: ^testing.T) {
 	testing.expect(t, ok && len(quads) == 1)
 	testing.expect_value(t, phase(&ui), Phase.Idle)
 	testing.expect(t, !ui.building)
-	testing.expect(t, !ui.updates.in_frame)
+	testing.expect(t, !in_frame(&ui))
 	testing.expect_value(t, frame_generation(&ui), u64(1))
 	testing.expect_value(t, log.paint_calls, 1)
 	testing.expect_value(t, log.paint_phase, Phase.Paint)
@@ -242,7 +242,7 @@ phase_returns_idle_after_failed_finish :: proc(t: ^testing.T) {
 	testing.expect(t, !ok && quads == nil && ui.stale)
 	testing.expect_value(t, phase(&ui), Phase.Idle)
 	testing.expect(t, !ui.building)
-	testing.expect(t, !ui.updates.in_frame)
+	testing.expect(t, !in_frame(&ui))
 
 	build(&ui)
 	saved = ui.storage.allocator
@@ -252,7 +252,7 @@ phase_returns_idle_after_failed_finish :: proc(t: ^testing.T) {
 	testing.expect(t, !ok && quads == nil && ui.stale)
 	testing.expect_value(t, phase(&ui), Phase.Idle)
 	testing.expect(t, !ui.building)
-	testing.expect(t, !ui.updates.in_frame)
+	testing.expect(t, !in_frame(&ui))
 
 	build(&ui)
 	quads, ok = finish_checked(&ui)

@@ -67,7 +67,7 @@ reveal_focus :: proc(ui: ^UI) -> bool {
 dispatch :: proc(ui: ^UI, event: Event) -> Result {
 	if ui == nil || !ui.font.ready do return {}
 	assert(is_ui_thread(ui), "dispatch must run on the UI owner thread")
-	if ui.phase != .Idle || ui.updates.in_frame || ui.building do return {}
+	if ui.phase != .Idle || in_frame(ui) do return {}
 	prev_phase := ui.phase
 	ui.phase = .Dispatch
 	defer ui.phase = prev_phase

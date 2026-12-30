@@ -4,6 +4,7 @@ package view
 
 import "base:intrinsics"
 import "base:runtime"
+import "core:hash"
 import "core:strings"
 
 @(private)
@@ -123,8 +124,7 @@ sweep :: proc(ui: ^UI, all := false) {
 sub :: proc(id: u64, part: $P, index: u64 = 0) -> u64 where intrinsics.type_is_integer(P) || intrinsics.type_is_enum(P) || intrinsics.type_is_string(P) {
 	p: u64
 	when intrinsics.type_is_string(P) {
-		p = 0xcbf29ce484222325 // FNV-1a
-		for b in transmute([]u8)string(part) do p = (p ~ u64(b)) * 0x100000001b3
+		p = hash.fnv64a(transmute([]u8)string(part))
 	} else {
 		p = u64(part)
 	}

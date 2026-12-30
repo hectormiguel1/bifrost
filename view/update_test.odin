@@ -128,3 +128,22 @@ update_invalidate_full_and_shutdown :: proc(t: ^testing.T) {
 	update_test_frame(&ui, &model)
 	testing.expect_value(t, model.count, 0)
 }
+
+@(test)
+update_unready_ui_fails_without_leak :: proc(t: ^testing.T) {
+	zeroed: UI
+	zero_target := Target(Update_Test_Model){ui = &zeroed, id = 1, mount_id = 1}
+	testing.expect_value(t, set_state(zero_target, 1, update_test_add), .Failed)
+	testing.expect(t, !pending_updates(&zeroed))
+
+	ui := init_ui(t)
+	model := Update_Test_Model{widget = stateful(Update_Test_Model)}
+	update_test_frame(&ui, &model)
+	destroyed_target := model.widget.target
+	destroy(&ui)
+
+	testing.expect_value(t, set_state(destroyed_target, 1, update_test_add), .Failed)
+	testing.expect_value(t, set_state(&model, proc(m: ^Update_Test_Model) { m.count += 1 }), .Failed)
+	testing.expect(t, !pending_updates(&ui))
+	testing.expect_value(t, model.count, 0)
+}
