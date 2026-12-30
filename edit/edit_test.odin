@@ -1,3 +1,4 @@
+#+build !js
 package edit
 
 import "core:mem"

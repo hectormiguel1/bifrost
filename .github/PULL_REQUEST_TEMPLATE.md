@@ -1,3 +1,5 @@
+<!-- Target next for features, fixes, docs and version bumps. Only a release PR from this repository’s next branch targets main. -->
+
 ## What changed?
 
 <!-- Link the issue or describe how to reproduce the problem. Explain the fix. -->
@@ -8,4 +10,4 @@
 
 - [ ] I reviewed and tested the full patch, including generated code, and can explain the changes.
 
-[Contributing to Bifröst](https://github.com/hectormiguel1/bifrost/blob/main/CONTRIBUTING.md)
+[Contributing to Bifröst](https://github.com/hectormiguel1/bifrost/blob/next/CONTRIBUTING.md)

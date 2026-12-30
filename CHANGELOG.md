@@ -1,10 +1,31 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 · 2026-12-30
+
+- Added `finish_checked`, `phase`, `frame_generation`, `is_ui_thread` and `desktop.frame_status` to detect failed frames and inspect UI and presentation progress.
+- Added `set_state_owned` with `.Applied`, `.Stale` and `.Discard` dispositions for transferring owned payloads to the UI thread.
+- Added `on_component_rebuild`, `Rebuild_Reason` and the [collection example](examples/collection/) to diagnose component rebuilds.
+- Added `Style.capture_tab` so a focused widget can handle Tab before focus traversal.
+- Added `scene.QUAD_ABI_VERSION` and sRGB attachment targets (`BGRA8Unorm_sRGB`, `RGBA8Unorm_sRGB`) to the experimental Metal renderer. WebGPU now captures immutable per-record viewport uniforms and replaces bound atlas textures on update.
+- Added double-click maximize and restore on SDL3 client title bars, fixed Wayland title registry sharing and scaled hit testing, bounded clipped stroke and gradient drawing, and reclaimed per-frame temporary allocations in desktop loops.
+- Added the [text and accessibility roadmap](docs/text-and-accessibility.md), `odin-version.txt`, `ci/verify.sh` and prebuilt source and semantic [graphs](graphs/).
+
+- Added an [interactive engine playground](https://hectormiguel1.github.io/bifrost/) with a layout inspector, Odin examples and live frame statistics.
+- Added an [experimental macOS Metal renderer](docs/renderers.md#experimental-metal-on-macos) for text, shapes, textures and backdrop blur. It runs without MoltenVK. The desktop hosts keep using Vulkan.
+- Added a [WebGPU renderer and WebAssembly counter](docs/renderers.md#run-the-counter). Browser builds use embedded fonts and skip native font discovery. The playground includes a WebGL 2 fallback.
+
+- You can import [individual packages](README.md#packages) or keep using the same names through `bifrost`.
+
+- [Stateful widgets](docs/views.md#update-a-mounted-widget) accept typed mutations and queued worker results.
+- Added wrapping grids, variable-height lists, scoped focus, typed drag payloads and a semantic tree visitor.
+- Added masked fields and expanded keyboard shortcuts in the GLFW and SDL3 hosts.
+- Added animation playback controls, spring easing and canvas drawing helpers.
+
+- [`animate`](README.md#animating-a-widget) interpolates a value toward a target and requests frames while it moves. Use `tween_at` to supply your own clock.
 
 - [Widget models](docs/views.md#mount-a-widget-model) can own their IDs and supply a typed hash. Use `widget` to initialize an instance and `mount` to reuse its subtree. For existing models with explicit IDs, use [`component`](docs/views.md#reuse-a-component).
 - `set_state` schedules a rebuild even when the model hash stays the same. Nested components can update independently. Bifröst reuses layout bounds when the layout inputs match.
-- The optional [SDL3 host](desktop/sdl/README.md) supports client-side title bars, resizing and window controls. Try the [decorations example](examples/decorations/main.odin).
+- The [SDL3 host](desktop/sdl/README.md) supports client-side title bars, resizing and window controls. Start in fullscreen or toggle it at runtime. Press F11 in the [decorations example](examples/decorations/main.odin) to try it.
 - The Vulkan host uses [present IDs and bounded waits](docs/embedding.md#frame-pacing) for frame pacing on supported devices. Borrowed devices require explicit opt-in.
 
 ## 0.1.2 · 2026-12-27

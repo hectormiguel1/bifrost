@@ -16,6 +16,10 @@ Button :: enum {
 Key :: enum {
 	Unknown, Tab, Enter, Space, Escape, Left, Right, Up, Down, Home, End,
 	Backspace, Delete, A, C, V, X, W, S, D, Q, E, F, Y, Z, K, Page_Up, Page_Down,
+	B, G, H, I, J, L, M, N, O, P, R, T, U,
+	F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+	D0, D1, D2, D3, D4, D5, D6, D7, D8, D9,
+	Comma, Period, Slash, Semicolon, Apostrophe, Minus, Equal, Backslash, Bracket_Left, Bracket_Right, Grave,
 }
 
 Event :: struct {

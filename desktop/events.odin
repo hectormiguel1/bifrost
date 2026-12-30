@@ -5,6 +5,7 @@ import "core:strings"
 import "vendor:glfw"
 import ui ".."
 import "../input"
+import keystate "keys"
 
 @(private)
 connect :: proc(app: ^App) {
@@ -142,46 +143,16 @@ Key_Map :: [glfw.KEY_LAST + 1]Maybe(input.Key)
 // layout, empty when unknown.
 @(private)
 key_event :: proc "contextless" (keys: ^Key_Map, code, action, mods: c.int, altgr := false, name := "") -> (event: ui.Event, ok: bool) {
-	// Repeats of activation keys would click or submit again after the next build.
-	if action == glfw.REPEAT && (code == glfw.KEY_ENTER || code == glfw.KEY_KP_ENTER || code == glfw.KEY_SPACE) {
-		return {}, false
-	}
 	event = modifiers(mods)
 	// Windows reports AltGr as Ctrl+Alt. It types a character, so it is not a shortcut.
 	if altgr && event.ctrl && event.alt do event.ctrl, event.alt = false, false
-	if action == glfw.RELEASE {
-		event.kind = .Key_Up
-		event.key = released_key(keys, code)
-		return event, true
-	}
-	event.kind = .Key_Down
-	// A repeat keeps the key its press sent, even if the modifiers changed since.
-	if key, held := recorded(keys, code); action == glfw.REPEAT && held {
-		event.key = key
-		return event, true
-	}
+	physical := translate(code)
 	// Shortcuts follow the label. The press records its key for the release.
-	shortcut := event.ctrl || event.super
-	event.key = translate(label_code(code, name) if shortcut else code)
-	if action == glfw.PRESS && 0 <= code && int(code) < len(keys^) do keys[code] = event.key
+	fallback := translate(label_code(code, name)) if event.ctrl || event.super else physical
+	kind, key, accepted := keystate.transition(keys[:], int(code), physical, fallback, action != glfw.RELEASE, action == glfw.REPEAT)
+	if !accepted do return {}, false
+	event.kind, event.key = kind, key
 	return event, true
-}
-
-// The key the press of this physical key sent, while the key is held.
-@(private)
-recorded :: proc "contextless" (keys: ^Key_Map, code: c.int) -> (key: input.Key, ok: bool) {
-	if 0 <= code && int(code) < len(keys^) do key, ok = keys[code].?
-	return
-}
-
-// A release reports the key its press sent. Without a recorded press it keeps its position.
-@(private)
-released_key :: proc "contextless" (keys: ^Key_Map, code: c.int) -> input.Key {
-	if key, ok := recorded(keys, code); ok {
-		keys[code] = nil
-		return key
-	}
-	return translate(code)
 }
 
 // GLFW letter tokens are the ASCII capitals. Labels that are not Latin letters keep the physical key.
@@ -201,6 +172,19 @@ key_table := [glfw.KEY_LAST + 1]input.Key{
 	glfw.KEY_A = .A, glfw.KEY_C = .C, glfw.KEY_V = .V, glfw.KEY_X = .X, glfw.KEY_W = .W, glfw.KEY_S = .S,
 	glfw.KEY_D = .D, glfw.KEY_Q = .Q, glfw.KEY_E = .E, glfw.KEY_F = .F, glfw.KEY_Y = .Y, glfw.KEY_Z = .Z,
 	glfw.KEY_K = .K,
+	glfw.KEY_B = .B, glfw.KEY_G = .G, glfw.KEY_H = .H, glfw.KEY_I = .I, glfw.KEY_J = .J, glfw.KEY_L = .L,
+	glfw.KEY_M = .M, glfw.KEY_N = .N, glfw.KEY_O = .O, glfw.KEY_P = .P, glfw.KEY_R = .R, glfw.KEY_T = .T,
+	glfw.KEY_U = .U,
+	glfw.KEY_F1 = .F1, glfw.KEY_F2 = .F2, glfw.KEY_F3 = .F3, glfw.KEY_F4 = .F4, glfw.KEY_F5 = .F5,
+	glfw.KEY_F6 = .F6, glfw.KEY_F7 = .F7, glfw.KEY_F8 = .F8, glfw.KEY_F9 = .F9, glfw.KEY_F10 = .F10,
+	glfw.KEY_F11 = .F11, glfw.KEY_F12 = .F12,
+	glfw.KEY_0 = .D0, glfw.KEY_1 = .D1, glfw.KEY_2 = .D2, glfw.KEY_3 = .D3, glfw.KEY_4 = .D4,
+	glfw.KEY_5 = .D5, glfw.KEY_6 = .D6, glfw.KEY_7 = .D7, glfw.KEY_8 = .D8, glfw.KEY_9 = .D9,
+	glfw.KEY_COMMA = .Comma, glfw.KEY_PERIOD = .Period, glfw.KEY_SLASH = .Slash,
+	glfw.KEY_SEMICOLON = .Semicolon, glfw.KEY_APOSTROPHE = .Apostrophe, glfw.KEY_MINUS = .Minus,
+	glfw.KEY_EQUAL = .Equal, glfw.KEY_BACKSLASH = .Backslash,
+	glfw.KEY_LEFT_BRACKET = .Bracket_Left, glfw.KEY_RIGHT_BRACKET = .Bracket_Right,
+	glfw.KEY_GRAVE_ACCENT = .Grave,
 }
 
 @(private)

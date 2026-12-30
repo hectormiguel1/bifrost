@@ -2,6 +2,7 @@
 package sdl
 
 import "core:c"
+import "core:math"
 import s "vendor:sdl3"
 import bf "../.."
 
@@ -38,15 +39,40 @@ region :: proc "contextless" (width, height, x, y: c.int, resize: bool) -> (hit:
 	return .DRAGGABLE, .None
 }
 
-window_region :: proc "contextless" (win: ^s.Window, x, y: c.int) -> (hit: s.HitTestResult, button: Control) {
+window_scale :: proc "contextless" (w: ^Window) -> f32 {
+	if w != nil && w.scale > 0 do return w.scale
+	return 1
+}
+
+logical_size :: proc "contextless" (width, height: c.int, scale: f32) -> (c.int, c.int) {
+	return max(1, c.int(math.round(f32(width) / scale))), max(1, c.int(math.round(f32(height) / scale)))
+}
+
+// Points are window coordinates. Reject points outside the window first, then clamp
+// the logical result: rounding can make the logical size smaller than the last point.
+point_region :: proc "contextless" (width, height: c.int, scale: f32, resize: bool, x, y: f32) -> (hit: s.HitTestResult, button: Control) {
+	if x < 0 || y < 0 || x >= f32(width) || y >= f32(height) do return
+	lw, lh := logical_size(width, height, scale)
+	lx := clamp(c.int(math.floor(x / scale)), 0, lw - 1)
+	ly := clamp(c.int(math.floor(y / scale)), 0, lh - 1)
+	return region(lw, lh, lx, ly, resize)
+}
+
+window_region :: proc "contextless" (win: ^s.Window, w: ^Window, x, y: f32) -> (hit: s.HitTestResult, button: Control) {
 	width, height: c.int
 	flags := s.GetWindowFlags(win)
 	if .FULLSCREEN in flags || !s.GetWindowSize(win, &width, &height) do return
-	return region(width, height, x, y, .MAXIMIZED not_in flags && .RESIZABLE in flags)
+	resize := .MAXIMIZED not_in flags && .RESIZABLE in flags
+	return point_region(width, height, window_scale(w), resize, x, y)
+}
+
+// SDL's minimum size is in window points. Scale it so the client minimum stays 176 × 72 logical units.
+minimum_size :: proc "contextless" (scale: f32) -> (c.int, c.int) {
+	return c.int(math.ceil(176 * scale)), c.int(math.ceil(72 * scale))
 }
 
 hit_test :: proc "c" (win: ^s.Window, point: ^s.Point, data: rawptr) -> s.HitTestResult {
-	hit, _ := window_region(win, point.x, point.y)
+	hit, _ := window_region(win, cast(^Window)data, f32(point.x), f32(point.y))
 	return hit
 }
 
@@ -55,16 +81,7 @@ build :: proc(root: bf.Element, user: rawptr) {
 	ui := root.ui
 	size := ui.viewport
 	body := w.style
-	bar := bf.div(root, {width = size.w, height = BAR, bg = bf.rgb(0x1c2331), direction = .Row, clip = true})
-	title := string(s.GetWindowTitle(w.handle))
-	when ODIN_OS == .Darwin {
-		controls(bar, w)
-	}
-	bf.label(bar, title, {grow = 1, shrink = 1, height = BAR, padding = bf.xy(14, 0), font_size = 14, fg = bf.rgb(0xe5eaf2), clip = true})
-	when ODIN_OS != .Darwin {
-		controls(bar, w)
-	}
-	size.h = max(0, size.h - BAR)
+	size.h = max(0, size.h - title_bar(root, w))
 	body.width, body.height, body.clip = size.w, size.h, true
 	w.view(bf.div(root, body), w.model)
 }
@@ -138,4 +155,27 @@ set_cursor :: proc(w: ^Window, hit: s.HitTestResult) {
 	if w.cursors[shape] == nil do w.cursors[shape] = s.CreateSystemCursor(shape)
 	w.shape = shape
 	if w.cursors[shape] != nil do _ = s.SetCursor(w.cursors[shape])
+}
+
+// Native drag notifications have no SDL click count. Pair consecutive title
+// presses in logical coordinates. Consume the pair so a third click starts over.
+TITLE_INTERVAL_NS :: 500_000_000
+
+Title_Press :: struct {
+	ns:   u64,
+	x, y: f32,
+	armed: bool,
+}
+
+title_pair :: proc(last: ^Title_Press, hit: s.HitTestResult, ns: u64, x, y: f32) -> bool {
+	if hit != .DRAGGABLE {
+		last^ = {}
+		return false
+	}
+	// X11 can report both core and XInput hit tests for the same press.
+	if last.ns != 0 && ns >= last.ns && ns - last.ns < 10_000_000 do return false
+	pair := last.armed && ns > last.ns && ns - last.ns <= TITLE_INTERVAL_NS &&
+	        abs(x - last.x) <= 5 && abs(y - last.y) <= 5
+	last^ = {ns, x, y, !pair}
+	return pair
 }

@@ -43,8 +43,8 @@ def measure(unit, hints=False):
         for path in sorted(tree.rglob("*.odin")):
             if path.name.endswith("_test.odin") or path.relative_to(tree).parts[0] == "tests":
                 continue
-            # Retain unreferenced procedures in the denominator, preserving line numbers.
-            source, count = re.subn(r"^(\w+\s*::\s*proc\b)", r"@(require) \1",
+            # Retain unreferenced procedures. Overload groups have no body and reject @(require).
+            source, count = re.subn(r"^(\w+\s*::\s*proc\b)(?!\s*\{)", r"@(require) \1",
                                     path.read_text(), flags=re.MULTILINE)
             if count:
                 files.append(str(path.relative_to(tree)))

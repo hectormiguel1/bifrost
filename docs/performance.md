@@ -1,5 +1,7 @@
 # Rendering performance
 
+The first table reports measurements from version 0.1.0. The desktop, model viewer and presentation measurements use Vulkan. For the Wasm demo, the [playground's frame time](renderers.md#engine-playground) covers the Odin frame call only. These measurements do not establish Metal or WebGPU rendering performance.
+
 ## Layout and paint
 
 <picture>
@@ -18,7 +20,7 @@ The [CPU benchmark](../examples/bench/main.odin) measures two layouts and a labe
 
 The table shows the median and range of [nine process averages](cpu.csv) per workload. The range tells you how much those averages varied across runs. To find a slow frame, use [per-frame timings](#first-frame-and-single-updates).
 
-To reproduce these numbers, check out [v0.1.0](https://github.com/hectormiguel1/bifrost/tree/v0.1.0) and build with Odin `709b1cf`. The reference machine used an Intel Core Ultra 9 386H on Linux, pinned to CPU 0. The layout and label tests time 2,000 iterations each. The studio warms up for 60 frames and measures 5,000.
+To reproduce the benchmark setup, check out [v0.1.0](https://github.com/hectormiguel1/bifrost/tree/v0.1.0) and build with Odin `709b1cf`. The reference machine used an Intel Core Ultra 9 386H on Linux, pinned to CPU 0. The layout and label tests time 2,000 iterations each. The studio warms up for 60 frames and measures 5,000.
 
 ```sh
 mkdir -p build

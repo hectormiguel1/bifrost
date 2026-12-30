@@ -29,7 +29,7 @@ label_text :: proc(ctx: ^ui.UI) -> string {
 
 @(private)
 new_counter :: proc() -> Counter {
-	return Counter{widget = ui.widget(counter_hash)}
+	return Counter{widget = ui.stateful(Counter)}
 }
 
 @(test)

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Interactive Odin and WebAssembly playground for the Bifröst UI engine.">
+<title>Bifröst engine playground</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect x='1' y='2' width='24' height='3.4' rx='1.7' fill='%23f26d6d'/%3E%3Crect x='1' y='6.6' width='24' height='3.4' rx='1.7' fill='%23f5a524'/%3E%3Crect x='1' y='11' width='24' height='3.4' rx='1.7' fill='%234ade80'/%3E%3Crect x='1' y='15.4' width='24' height='3.4' rx='1.7' fill='%2360a5fa'/%3E%3Crect x='1' y='19.8' width='24' height='3.4' rx='1.7' fill='%23a78bfa'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="playground.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false">
+      <rect x="1" y="2" width="24" height="3.4" rx="1.7" fill="#f26d6d"/>
+      <rect x="1" y="6.6" width="24" height="3.4" rx="1.7" fill="#f5a524"/>
+      <rect x="1" y="11" width="24" height="3.4" rx="1.7" fill="#4ade80"/>
+      <rect x="1" y="15.4" width="24" height="3.4" rx="1.7" fill="#60a5fa"/>
+      <rect x="1" y="19.8" width="24" height="3.4" rx="1.7" fill="#a78bfa"/>
+    </svg>
+    <span>Bifröst</span>
+  </div>
+  <nav class="topnav" aria-label="Primary">
+    <a href="https://hectormiguel1.github.io/bifrost-ui/">Widget gallery ↗</a>
+    <a href="https://github.com/hectormiguel1/bifrost/tree/next">Source</a>
+    <a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/views.md">Docs</a>
+  </nav>
+</header>
+
+<main class="shell">
+  <div class="intro">
+    <h1>Engine playground</h1>
+    <p>Odin UI scenes compiled to WebAssembly and rendered on a 900 by 520 canvas.</p>
+  </div>
+
+  <section id="stage" class="stage" aria-label="Interactive engine stage">
+    <div class="stage-bar">
+      <div class="tabs" role="group" aria-label="Demos">
+        <button type="button" class="tab" data-page="0" aria-pressed="true">Layout</button>
+        <button type="button" class="tab" data-page="1" aria-pressed="false">Rendering</button>
+        <button type="button" class="tab" data-page="2" aria-pressed="false">Motion</button>
+        <button type="button" class="tab" data-page="3" aria-pressed="false">State</button>
+        <button type="button" class="tab" data-page="4" aria-pressed="false">Virtual list</button>
+      </div>
+      <div class="stage-actions">
+        <button id="fullscreen" type="button" class="btn btn-quiet" aria-controls="stage">Fullscreen</button>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <div class="canvas-frame">
+        <div class="viewport">
+          <img id="preview" src="layout.png" width="900" height="520" alt="Layout demo frame from the Bifröst engine" fetchpriority="high">
+          <canvas id="canvas" width="900" height="520" tabindex="0" aria-label="Interactive Bifröst engine canvas" hidden></canvas>
+          <div id="outline" aria-hidden="true" hidden></div>
+        </div>
+      </div>
+
+      <aside class="inspector" aria-label="Element inspector">
+        <div class="inspector-head">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">
+            <path d="M2 5V2.75C2 2.34 2.34 2 2.75 2H5M11 2H13.25C13.66 2 14 2.34 14 2.75V5M14 11V13.25C14 13.66 13.66 14 13.25 14H11M5 14H2.75C2.34 14 2 13.66 2 13.25V11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            <rect x="5" y="5" width="6" height="6" rx="1" stroke="#62ddc7" stroke-width="1.3"/>
+          </svg>
+          <h2>Inspector</h2>
+        </div>
+
+        <div class="inspector-tools">
+          <button id="inspect" type="button" class="btn btn-toggle" aria-pressed="true">Inspect</button>
+          <button id="parent" type="button" class="btn">Parent</button>
+        </div>
+
+        <div class="node-box">
+          <span class="metric-key">Node</span>
+          <span id="node" class="node-name">root</span>
+        </div>
+
+        <dl class="metrics">
+          <div class="metric-row">
+            <dt>Bounds</dt>
+            <dd id="bounds">-</dd>
+          </div>
+          <div class="metric-row">
+            <dt>Padding</dt>
+            <dd id="padding">-</dd>
+          </div>
+          <div class="metric-row">
+            <dt>Gap</dt>
+            <dd id="gap">-</dd>
+          </div>
+          <div class="metric-row">
+            <dt>Grow</dt>
+            <dd id="grow">-</dd>
+          </div>
+          <div class="metric-row">
+            <dt>Shrink</dt>
+            <dd id="shrink">-</dd>
+          </div>
+          <div class="metric-row">
+            <dt>Direction</dt>
+            <dd id="direction">-</dd>
+          </div>
+        </dl>
+      </aside>
+    </div>
+
+    <div class="controls">
+      <div class="control-group control-slider">
+        <label class="control-label" for="amount">
+          <span id="param">Amount</span>
+          <output id="value" for="amount">38</output>
+        </label>
+        <input id="amount" type="range" min="0" max="100" value="38">
+      </div>
+
+      <label class="control-check" for="variant">
+        <input id="variant" type="checkbox">
+        <span id="option">Variant</span>
+      </label>
+
+      <div class="control-buttons">
+        <button id="pause" type="button" class="btn" hidden>Pause</button>
+        <button id="reset" type="button" class="btn">Reset</button>
+      </div>
+
+      <span id="status" class="status" role="status">Loading WebAssembly</span>
+    </div>
+
+    <div class="telemetry">
+      <div class="stats" aria-label="Frame statistics">
+        <div class="stat">
+          <span class="stat-label">Frame</span>
+          <span class="stat-value"><span id="ms">0.00</span> <small>ms</small></span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Quads</span>
+          <span class="stat-value"><span id="quads">0</span></span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Memory</span>
+          <span class="stat-value"><span id="memory">0.0</span> <small>MiB</small></span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Nodes</span>
+          <span class="stat-value"><span id="nodes">0</span></span>
+        </div>
+      </div>
+      <p id="hint" class="hint">Click any element on the canvas to read its layout metrics.</p>
+    </div>
+  </section>
+
+  <section class="lower" aria-label="Source code and documentation">
+    <div class="code-panel">
+      <div class="code-head">
+        <h2>Odin example</h2>
+        <a id="source" href="https://github.com/hectormiguel1/bifrost/blob/next/examples/playground/main.odin">Source on GitHub ↗</a>
+      </div>
+      <pre class="code-block"><code id="snippet">root := bf.begin(&amp;g_ui, 900, 520, {
+	bg      = bf.rgb(0x0d1523),
+	padding = bf.all(24),
+	align   = .Stretch,
+	gap     = 14,
+}, 1)
+layout_view(root, &amp;g_model)
+g_quads = bf.finish(&amp;g_ui)</code></pre>
+    </div>
+
+    <aside class="docs-panel" aria-label="Related documentation">
+      <h2>Engine docs</h2>
+      <ul class="docs-list">
+        <li><a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/architecture.md">Architecture ↗</a></li>
+        <li><a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/views.md">Views ↗</a></li>
+        <li><a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/renderers.md">Renderers ↗</a></li>
+        <li><a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/embedding.md">Embedding ↗</a></li>
+        <li><a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/performance.md">Performance ↗</a></li>
+      </ul>
+    </aside>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>Odin and Bifröst engine</span>
+  <nav class="licenses" aria-label="Licenses">
+    <a href="ODIN-LICENSE">ODIN-LICENSE</a>
+    <a href="Bifrost-LICENSE.txt">Bifrost-LICENSE.txt</a>
+    <a href="LiberationSans-LICENSE.txt">LiberationSans-LICENSE.txt</a>
+  </nav>
+</footer>
+
+<script src="odin.js"></script>
+<script type="module" src="playground.js"></script>
+</body>
+</html>

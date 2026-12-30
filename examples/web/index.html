@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Counter · Bifröst</title>
+  <style>
+    body { margin: 0; background: #101929; color: #eef4ff; font: 1rem/1.6 system-ui, sans-serif }
+    canvas { display: block; width: 100vw; height: 100dvh; touch-action: none }
+    canvas:focus-visible { outline: 2px solid #77dafa; outline-offset: -2px }
+    #message { position: fixed; inset: 35% 12% auto; text-align: center }
+  </style>
+</head>
+<body>
+  <canvas tabindex="0" aria-label="Bifröst counter. Press Enter to increment."></canvas>
+  <div id="message" role="status">Loading Bifröst…</div>
+  <script src="odin.js"></script>
+  <script src="wgpu.js"></script>
+  <script type="module" src="main.mjs"></script>
+</body>
+</html>

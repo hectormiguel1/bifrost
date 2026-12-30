@@ -1,257 +1,127 @@
-// Bifröst turns a tree of styled elements into a Vulkan-ready draw list.
-// The application owns its model. Each UI retains input state across frames.
+// Bifröst exports the view API and its drawing, flow, interaction, animation and hashing helpers.
 package bifrost
 
-import "base:runtime"
-import "edit"
-import "input"
-import "layout"
-import "scene"
-import "text"
+import animation "animation"
+import component_hash "hash"
+import "drawing"
+import "flow"
+import "interaction"
+import "view"
 
-Color :: scene.Color
-Rect :: layout.Rect
-Insets :: layout.Insets
-Event :: input.Event
-Result :: input.Result
-Button :: input.Button
-rgb :: scene.rgb
-rgba :: scene.rgba
+Color :: view.Color
+Rect :: view.Rect
+Insets :: view.Insets
+Event :: view.Event
+Result :: view.Result
+Button :: view.Button
+rgb :: view.rgb
+rgba :: view.rgba
+all :: view.all
+xy :: view.xy
+Text_Align :: view.Text_Align
+BACKDROP_BLUR_MAX :: view.BACKDROP_BLUR_MAX
+Scroll :: view.Scroll
+Style :: view.Style
+Element :: view.Element
+UI :: view.UI
+Phase :: view.Phase
+phase :: view.phase
+frame_generation :: view.frame_generation
+is_ui_thread :: view.is_ui_thread
+init :: view.init
+destroy :: view.destroy
+notify :: view.notify
+invalidate :: view.invalidate
+begin :: view.begin
+div :: view.div
+label :: view.label
+keep_focus_on_press :: view.keep_focus_on_press
+image :: view.image
+button :: view.button
+field :: view.field
+masked_field :: view.masked_field
+bounds :: view.bounds
+Canvas :: view.Canvas
+quad :: view.quad
+component :: view.component
+Clipboard :: view.Clipboard
+focus :: view.focus
+dispatch :: view.dispatch
+finish :: view.finish
+finish_checked :: view.finish_checked
+frame_allocator :: view.frame_allocator
+frame_new :: view.frame_new
+frame_slice :: view.frame_slice
+frame_string :: view.frame_string
+keep :: view.keep
+kept :: view.kept
+keep_drop :: view.keep_drop
+sub :: view.sub
+hovered :: view.hovered
+pressed :: view.pressed
+focused :: view.focused
+captured :: view.captured
+released_from :: view.released_from
+Target :: view.Target
+Rebuild_Reason :: view.Rebuild_Reason
+Update_Result :: view.Update_Result
+Update_Disposition :: view.Update_Disposition
+set_state :: view.set_state
+set_state_owned :: view.set_state_owned
+pending_updates :: view.pending_updates
+flush_updates :: view.flush_updates
+Widget :: view.Widget
+widget :: view.widget
+mount :: view.mount
+stateful :: view.stateful
+animate :: view.animate
+animate_motion :: view.animate_motion
 
-all :: proc(amount: f32) -> Insets {
-	return {amount, amount, amount, amount}
-}
+hash_bits :: component_hash.hash_bits
+hash_init :: component_hash.hash_init
+hash_add :: component_hash.hash_add
+hash_finish :: component_hash.hash_finish
+hash_values :: component_hash.hash_values
 
-xy :: proc(x, y: f32) -> Insets {
-	return {x, y, x, y}
-}
+Curve :: animation.Curve
+Tween :: animation.Tween
+tween_at :: animation.tween_at
+Motion_Curve :: animation.Motion_Curve
+Motion :: animation.Motion
+motion_start :: animation.motion_start
+motion_reverse :: animation.motion_reverse
+motion_seek :: animation.motion_seek
+motion_repeat :: animation.motion_repeat
+motion_spring :: animation.motion_spring
+motion_pause :: animation.motion_pause
+motion_resume :: animation.motion_resume
+motion_at :: animation.motion_at
 
-Text_Align :: enum {Start, Center, End}
+Drawing_Point :: drawing.Drawing_Point
+DRAWING_STEPS_MAX :: drawing.DRAWING_STEPS_MAX
+drawing_line :: drawing.drawing_line
+drawing_polyline :: drawing.drawing_polyline
+drawing_cubic :: drawing.drawing_cubic
+drawing_fill_polygon :: drawing.drawing_fill_polygon
+drawing_color_lerp :: drawing.drawing_color_lerp
+drawing_linear_gradient :: drawing.drawing_linear_gradient
+drawing_soft_shadow :: drawing.drawing_soft_shadow
 
-// Backdrop blur radius is clamped to this many logical pixels.
-BACKDROP_BLUR_MAX :: f32(8)
+LIST_OVERSCAN :: flow.LIST_OVERSCAN
+List_Row :: flow.List_Row
+list :: flow.list
+grid :: flow.grid
+variable_list :: flow.variable_list
 
-Scroll :: struct {
-	y, limit: f32,
-}
-
-// Events run during dispatch, paint during finish. Neither may rebuild the tree.
-// notify only requests a frame and releases nothing. After invalidate and the running
-// callback returns, borrowed scroll and user state may be freed. Otherwise keep it alive
-// through the next begin or destroy. Return true from on_event to stop propagation.
-Style :: struct {
-	using box:          layout.Style,
-	id:                 u64,
-	bg, fg:             Color,
-	hover, pressed:     Color,
-	border, focus:      Color,
-	border_width:       f32,
-	radius, font_size:  f32,
-	backdrop_blur:      f32, // Logical px blur of the nearest image behind this element. 0, negative or non-finite disables.
-	text_align:         Text_Align,
-	clip, disabled:     bool,
-	bold:               bool, // applies to this element only; children stay regular
-	mono:               bool, // monospace face; this element only. Wins over bold.
-	focusable:          bool,
-	aux_buttons:        bool, // Needs an id. Non-primary presses capture it; it gets .Blur when capture or focus ends.
-	scroll:             ^Scroll,
-	paint:              proc(canvas: Canvas, user: rawptr),
-	on_click:           proc(user: rawptr, id: u64),
-	on_event:           proc(user: rawptr, id: u64, event: Event) -> bool,
-	user:               rawptr,
-}
-
-// Element handles are valid for one frame. Strings are borrowed through finish.
-Element :: struct {
-	ui:    ^UI,
-	index: int,
-}
-
-@(private)
-Item :: struct {
-	style:  Style,
-	value:  string,
-	editor: ^edit.Edit,
-	image:  u32,
-	clip:   Rect,
-	inner:  Rect,
-	dy:     f32,
-}
-
-UI :: struct {
-	font:      text.Font,
-	state:     input.State,
-	viewport:  Rect,
-	pixel_ratio: f32,
-	nodes:     [dynamic]layout.Node,
-	items:     [dynamic]Item,
-	targets:   [dynamic]input.Target,
-	quads:     []scene.Quad,
-	storage:   [dynamic]scene.Quad,
-	output:    []scene.Quad,
-	order:     [dynamic]int,
-	indices:   map[u64]int,
-	building:  bool,
-	dirty:     bool,
-	stale:     bool,
-	close_requested: bool,
-	paged:     u64, // scroll container PageUp/PageDown keeps driving after focus is lost
-	releasing: u64, // primary pressed id before an .Up currently being dispatched
-	clipboard: Clipboard,
-	allocator: runtime.Allocator,
-	frame:     runtime.Arena,
-	states:    map[u64]Kept,
-	frame_gen: u64,
-	components: map[u64]^Component_Cache,
-	recording: ^Component_Cache,
-	layout_cache: Layout_Cache,
-}
-
-init :: proc(ui: ^UI, allocator := context.allocator, font_data: []u8 = text.DEFAULT_FONT) -> bool {
-	if ui == nil || ui.font.ready || !text.init(&ui.font, font_data, allocator) {
-		return false
-	}
-	if runtime.arena_init(&ui.frame, FRAME_BLOCK, allocator) != nil {
-		text.destroy(&ui.font)
-		return false
-	}
-	ui.allocator = allocator
-	ui.components = make(map[u64]^Component_Cache, allocator)
-	ui.states = make(map[u64]Kept, allocator)
-	ui.nodes = make([dynamic]layout.Node, allocator)
-	ui.items = make([dynamic]Item, allocator)
-	ui.targets = make([dynamic]input.Target, allocator)
-	ui.storage = make([dynamic]scene.Quad, allocator)
-	ui.order = make([dynamic]int, allocator)
-	ui.indices = make(map[u64]int, allocator)
-	ui.dirty = true
-	return true
-}
-
-destroy :: proc(ui: ^UI) {
-	if ui == nil || !ui.font.ready do return
-	ui.building = false
-	sweep(ui, all = true)
-	delete(ui.states)
-	sweep_components(ui, all = true)
-	delete(ui.components)
-	runtime.arena_destroy(&ui.frame)
-	delete(ui.indices)
-	delete(ui.order)
-	delete(ui.storage)
-	delete(ui.targets)
-	delete(ui.nodes)
-	delete(ui.items)
-	text.destroy(&ui.font)
-	ui^ = {}
-}
-
-notify :: proc(ui: ^UI) {
-	component_dynamic(ui)
-	ui.dirty = true
-}
-
-// Call when a callback or anything between frames changes what the last tree refers to.
-// Later events in the batch only track input until the next begin. Calling it during a
-// view build makes input inert until a later begin. It clears hover, press and capture but keeps
-// focus. A stale tree swallows Up and Key_Up, so the owner must drop its live held keys and drags
-// whenever it invalidates; polling focus does not reveal that. Escape with nothing focused also
-// invalidates, so it needs the same handling.
-invalidate :: proc(ui: ^UI) {
-	if ui == nil || !ui.font.ready do return
-	ui.stale, ui.dirty = true, true
-	ui.state.pressed, ui.state.hovered, ui.state.aux = 0, 0, 0
-}
-
-// pixel_ratio is framebuffer pixels per logical unit. It only affects rasterization.
-begin :: proc(ui: ^UI, width, height: f32, style := Style{}, pixel_ratio: f32 = 1) -> Element {
-	assert(ui.font.ready && !ui.building)
-	if ui.stale do sweep_components(ui, all = true)
-	runtime.arena_free_all(&ui.frame)
-	ui.frame_gen += 1
-	ui.layout_cache.replaying = false
-	clear(&ui.nodes)
-	clear(&ui.items)
-	clear(&ui.indices)
-	ui.quads = nil
-	clear(&ui.storage)
-	ui.viewport = {0, 0, max(0, width), max(0, height)}
-	ui.pixel_ratio = pixel_ratio if 0 < pixel_ratio && pixel_ratio <= max(f32) else 1
-	ui.building, ui.dirty, ui.stale = true, false, false
-	return div({ui, -1}, style)
-}
-
-div :: proc(parent: Element, style := Style{}) -> Element {
-	ui := parent.ui
-	assert(ui.building)
-	i := len(ui.nodes)
-	s := style
-	if parent.index >= 0 {
-		p := ui.items[parent.index].style
-		if s.fg == {} do s.fg = p.fg
-		if s.font_size <= 0 do s.font_size = p.font_size
-		s.disabled ||= p.disabled
-	} else {
-		if s.fg == {} do s.fg = rgb(0xffffff)
-		if s.font_size <= 0 do s.font_size = 16
-	}
-	if s.id != 0 {
-		register_id(ui, s.id, i)
-	} else {
-		assert(!s.focusable && s.on_click == nil && s.on_event == nil && s.scroll == nil && !s.aux_buttons, "Interactive elements require a nonzero ID")
-	}
-	append(&ui.nodes, layout.Node{parent = parent.index, style = s.box})
-	append(&ui.items, Item{style = s})
-	return {ui, i}
-}
-
-label :: proc(parent: Element, value: string, style := Style{}) -> Element {
-	el := div(parent, style)
-	ui := el.ui
-	item := &ui.items[el.index]
-	item.value = value
-	w, h := text.measure(&ui.font, value, item.style.font_size, item.style.bold, item.style.mono)
-	ui.nodes[el.index].intrinsic = {w, h}
-	return el
-}
-
-// Image index 1 selects the first sampled view passed to gpu.init.
-image :: proc(parent: Element, index: u32, style := Style{}) -> Element {
-	assert(index != 0)
-	el := div(parent, style)
-	el.ui.items[el.index].image = index
-	return el
-}
-
-button :: proc(parent: Element, id: u64, value: string, style := Style{}) -> Element {
-	s := style
-	s.id, s.focusable = id, true
-	if s.padding == {} do s.padding = xy(14, 8)
-	s.text_align = .Center
-	if s.bg == {} do s.bg = rgb(0x314165)
-	if s.hover == {} do s.hover = rgb(0x405681)
-	if s.pressed == {} do s.pressed = rgb(0x233254)
-	return label(parent, value, s)
-}
-
-// Keep the editor alive through the next begin or destroy. After invalidate, it may be
-// freed once the running callback returns.
-field :: proc(parent: Element, id: u64, editor: ^edit.Edit, style := Style{}) -> Element {
-	assert(editor != nil, "field requires an editor")
-	s := style
-	s.id, s.focusable, s.clip = id, true, true
-	if s.padding == {} do s.padding = xy(10, 8)
-	if s.bg == {} do s.bg = rgb(0x182132)
-	el := label(parent, edit.value(editor), s)
-	el.ui.items[el.index].editor = editor
-	n := &el.ui.nodes[el.index]
-	if n.intrinsic.h == 0 {
-		_, n.intrinsic.h = text.measure(&el.ui.font, " ", el.ui.items[el.index].style.font_size, mono = s.mono)
-	}
-	return el
-}
-
-// bounds is available after finish, until the next begin.
-bounds :: proc(el: Element) -> Rect {
-	return el.ui.nodes[el.index].bounds
-}
+Drag :: interaction.Drag
+drag_start :: interaction.drag_start
+drag_finish :: interaction.drag_finish
+drag_take :: interaction.drag_take
+hit_test :: interaction.hit_test
+focus_next :: interaction.focus_next
+focus_direction :: interaction.focus_direction
+Semantic_Role :: interaction.Semantic_Role
+Semantic_State :: interaction.Semantic_State
+Semantic_Node :: interaction.Semantic_Node
+Semantic_Visitor :: interaction.Semantic_Visitor
+visit_semantics :: interaction.visit_semantics

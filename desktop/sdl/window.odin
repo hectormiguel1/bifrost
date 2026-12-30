@@ -4,6 +4,8 @@ package sdl
 
 import "base:runtime"
 import "core:c"
+import "core:math"
+import "core:sync"
 import s "vendor:sdl3"
 import vk "vendor:vulkan"
 import desktop ".."
@@ -11,27 +13,44 @@ import bf "../.."
 import "../../gpu"
 import "../../host"
 import "../../input"
+import "../../present"
 
 Options :: struct {
-	title:         cstring,
-	width, height: int,
-	root:          bf.Style,
-	decorations:   enum {System, Client},
+	title:               cstring,
+	width, height:       int,
+	root:                bf.Style,
+	decorations:         enum {System, Client},
+	hidden:              bool,
+	fullscreen:          bool,
+	fullscreen_shortcut: bool,
 }
 
-@(private)
+when ODIN_OS != .Linux {
+	@(private) Title_Input :: struct {}
+}
+
+// Keep the window at a stable address from create through destroy. SDL's
+// native hit test uses it to match the current logical UI scale.
 Window :: struct {
 	handle:  ^s.Window,
-	app:     desktop.App,
+	app:     ^desktop.App,
+	client:  bool,
+	scale:   f32, // zero selects 1
+	resize:  proc(w: ^Window), // optional: runs on size and fullscreen events before the frame and later input
+	host:    host.Host, // empty when borrowing the application's Vulkan handles
 	view:    desktop.View,
 	model:   rawptr,
 	style:   bf.Style,
-	client:  bool,
 	hover, pressed: Control,
+	title_input: Title_Input,
+	title_press: Title_Press,
 	buttons: bit_set[bf.Button],
 	keys:    [512]Maybe(input.Key),
 	cursors: [s.SystemCursor]^s.Cursor,
-	shape:   s.SystemCursor,
+	shape:               s.SystemCursor,
+	fullscreen_shortcut: bool,
+	native_failed:       bool,
+	min_scale:           f32, // scale last applied to SDL's minimum size
 }
 
 @(private)
@@ -39,47 +58,209 @@ surface :: proc(window: rawptr, instance: vk.Instance, out: ^vk.SurfaceKHR) -> b
 	return s.Vulkan_CreateSurface(cast(^s.Window)window, instance, nil, out)
 }
 
-// Call on the main thread. This loop consumes the SDL event queue.
-run :: proc(options: Options, view: desktop.View, model: rawptr = nil) -> vk.Result {
-	if view == nil || min(options.width, options.height) <= 0 || max(options.width, options.height) > int(max(c.int)) {
+// Acquire SDL video and the native window on the main thread. The caller
+// may use handle to set up a shared Vulkan surface before calling attach.
+create :: proc(w: ^Window, options: Options) -> (result: vk.Result) {
+	if w == nil || w.handle != nil || min(options.width, options.height) <= 0 || max(options.width, options.height) > int(max(c.int)) {
 		return .ERROR_INITIALIZATION_FAILED
 	}
 	if !s.InitSubSystem({.VIDEO}) do return .ERROR_INITIALIZATION_FAILED
-	defer s.QuitSubSystem({.VIDEO})
-
-	w := Window{view = view, model = model, style = options.root, client = options.decorations == .Client}
 	title := options.title if options.title != nil else ""
 	flags := s.WindowFlags{.VULKAN, .RESIZABLE, .HIGH_PIXEL_DENSITY}
-	if w.client do flags += {.BORDERLESS}
+	if options.decorations == .Client do flags += {.BORDERLESS}
+	if options.hidden do flags += {.HIDDEN}
+	if options.fullscreen do flags += {.FULLSCREEN}
 	win := s.CreateWindow(title, c.int(options.width), c.int(options.height), flags)
-	if win == nil do return .ERROR_INITIALIZATION_FAILED
-	defer s.DestroyWindow(win)
-	w.handle = win
-	if w.client {
-		w.client = s.SetWindowHitTest(win, hit_test, nil)
-		if !w.client && !s.SetWindowBordered(win, true) do return .ERROR_INITIALIZATION_FAILED
-		if w.client && !s.SetWindowMinimumSize(win, 176, 72) do return .ERROR_INITIALIZATION_FAILED
+	if win == nil {
+		s.QuitSubSystem({.VIDEO})
+		return .ERROR_INITIALIZATION_FAILED
 	}
-	defer {
-		reset_cursor(&w)
-		for cursor in w.cursors {
-			if cursor != nil do s.DestroyCursor(cursor)
-		}
+	w^ = {
+		handle = win, style = options.root, scale = w.scale, resize = w.resize,
+		fullscreen_shortcut = options.fullscreen_shortcut,
+	}
+	defer if result != .SUCCESS do destroy(w)
+	if options.decorations == .Client {
+		w.client = s.SetWindowHitTest(win, hit_test, w)
+		if !w.client && !s.SetWindowBordered(win, true) do return .ERROR_INITIALIZATION_FAILED
+		if w.client && !sync_minimum(w) do return .ERROR_INITIALIZATION_FAILED
+	}
+	when ODIN_OS == .Linux {
+		if w.client && string(s.GetCurrentVideoDriver()) == "wayland" do observe_title(w)
 	}
 	if !s.StartTextInput(win) do return .ERROR_INITIALIZATION_FAILED
-	defer _ = s.StopTextInput(win)
+	return .SUCCESS
+}
 
-	app := &w.app
+// Call after desktop.close and after releasing any borrowed Vulkan surface.
+destroy :: proc(w: ^Window) {
+	if w == nil || w.handle == nil do return
+	when ODIN_OS == .Linux { stop_title(w) }
+	host.close_vulkan(&w.host)
+	_ = s.StopTextInput(w.handle)
+	reset_cursor(w)
+	for cursor in w.cursors {
+		if cursor != nil do s.DestroyCursor(cursor)
+	}
+	s.DestroyWindow(w.handle)
+	s.QuitSubSystem({.VIDEO})
+	w^ = {}
+}
+
+@(private)
+open_host :: proc(w: ^Window) -> vk.Result {
 	count: u32
 	ext := s.Vulkan_GetInstanceExtensions(&count)
 	if ext == nil do return .ERROR_EXTENSION_NOT_PRESENT
 	loader := rawptr(s.Vulkan_GetVkGetInstanceProcAddr())
-	host.open_vulkan(&app.host, title, loader, ext[:count], win, surface) or_return
-	defer host.close_vulkan(&app.host)
+	return host.open_vulkan(&w.host, s.GetWindowTitle(w.handle), loader, ext[:count], w.handle, surface)
+}
+
+// Start threaded presentation. An empty destination creates a Vulkan host
+// owned by the window. All supplied handles remain owned by the caller.
+attach :: proc(w: ^Window, app: ^desktop.App, destination: present.Handles, hooks: desktop.Render_Hooks) -> (result: vk.Result) {
+	if w == nil || w.handle == nil || w.app != nil || app == nil do return .ERROR_INITIALIZATION_FAILED
+	target := destination
+	if target == {} {
+		open_host(w) or_return
+		target = host.present_handles(&w.host)
+	}
+	w.app = app
+	defer if result != .SUCCESS {
+		w.app = nil
+		host.close_vulkan(&w.host)
+	}
+	driver := desktop.Driver{user = w, size = window_size, wait = wait, wake = wake}
+	root := w.style
+	if w.client do root = {}
+	desktop.attach_driver_threaded(app, driver, target, root, hooks) or_return
+	app.ui.clipboard = {nil, clipboard_get, clipboard_set}
+	return .SUCCESS
+}
+
+// Wake a waiting main thread from a worker. No window pointer crosses threads.
+wake :: proc() {
+	ev := s.Event{type = .USER}
+	_ = s.PushEvent(&ev)
+}
+
+// For window-relative popovers, build this bar in the base layer of the full viewport.
+title_bar :: proc(root: bf.Element, w: ^Window) -> f32 {
+	if bar_height(w) == 0 do return 0
+	size := root.ui.viewport
+	bar := bf.div(root, {width = size.w, height = BAR, bg = bf.rgb(0x1c2331), direction = .Row, clip = true})
+	title := string(s.GetWindowTitle(w.handle))
+	when ODIN_OS == .Darwin {
+		controls(bar, w)
+	}
+	bf.label(bar, title, {
+		grow = 1, shrink = 1, height = BAR, padding = bf.xy(14, 0),
+		font_size = 14, fg = bf.rgb(0xe5eaf2), clip = true,
+	})
+	when ODIN_OS != .Darwin {
+		controls(bar, w)
+	}
+	return BAR
+}
+
+bar_height :: proc(w: ^Window) -> f32 {
+	if w == nil || !w.client || w.handle == nil || is_fullscreen(w) do return 0
+	return BAR
+}
+
+// Query whether SDL reports the window as fullscreen on the main thread.
+is_fullscreen :: proc(w: ^Window) -> bool {
+	return w != nil && w.handle != nil && .FULLSCREEN in s.GetWindowFlags(w.handle)
+}
+
+// Request native desktop fullscreen asynchronously on the main thread.
+set_fullscreen :: proc(w: ^Window, enabled: bool) -> bool {
+	return w != nil && w.handle != nil && s.SetWindowFullscreen(w.handle, enabled)
+}
+
+// Flip the fullscreen state reported by SDL; call on the main thread.
+toggle_fullscreen :: proc(w: ^Window) -> bool {
+	return set_fullscreen(w, !is_fullscreen(w))
+}
+
+@(private)
+window_size :: proc(user: rawptr) -> (width, height: c.int, extent: vk.Extent2D, ok: bool) {
+	w := cast(^Window)user
+	pw, ph: c.int
+	if !s.GetWindowSize(w.handle, &width, &height) || !s.GetWindowSizeInPixels(w.handle, &pw, &ph) {
+		w.native_failed = true
+		return
+	}
+	if min(width, height, pw, ph) <= 0 || .MINIMIZED in s.GetWindowFlags(w.handle) do return
+	width, height = logical_size(width, height, window_scale(w))
+	return width, height, {u32(pw), u32(ph)}, true
+}
+
+// Reapply the minimum only when the scale changed since the last call.
+@(private)
+sync_minimum :: proc(w: ^Window) -> bool {
+	scale := window_scale(w)
+	if !w.client || w.handle == nil || scale == w.min_scale do return true
+	width, height := minimum_size(scale)
+	if !s.SetWindowMinimumSize(w.handle, width, height) do return false
+	w.min_scale = scale
+	return true
+}
+
+@(private)
+wait :: proc(user: rawptr, timeout: f64) {
+	w := cast(^Window)user
+	// Scale may change before pumping or in a resize callback, so sync before blocking.
+	if !sync_minimum(w) {
+		w.native_failed = true
+		return
+	}
+	ev: s.Event
+	// Keep servicing the compositor while desktop.close joins the renderer.
+	// The application may already have released its input handlers.
+	if r := w.app.render; r != nil && sync.atomic_load(&r.stop) {
+		_ = s.WaitEventTimeout(&ev, 5)
+		return
+	}
+	if timeout < 0 {
+		if !s.WaitEvent(&ev) {
+			w.native_failed = true
+			return
+		}
+		dispatch(w, &ev)
+	} else if timeout > 0 {
+		ms := i32(min(math.ceil(timeout * 1000), f64(max(i32))))
+		if s.WaitEventTimeout(&ev, ms) do dispatch(w, &ev)
+	}
+	for !w.app.ui.close_requested && s.PollEvent(&ev) do dispatch(w, &ev)
+}
+
+// Dispatch SDL events and publish a frame when needed. Timeout is in seconds.
+// A negative timeout waits indefinitely and zero only polls.
+// With manual_bar the view gets the window root and calls title_bar itself.
+pump :: proc(w: ^Window, view: desktop.View, model: rawptr = nil, timeout: f64 = -1, manual_bar := false) -> vk.Result {
+	if w == nil || w.app == nil || view == nil do return .ERROR_INITIALIZATION_FAILED
+	w.view, w.model, w.native_failed = view, model, false
+	wrap := w.client && !manual_bar
+	result := desktop.pump(w.app, build if wrap else view, w if wrap else model, timeout)
+	if w.native_failed do return .ERROR_INITIALIZATION_FAILED
+	return result
+}
+
+// Call on the main thread. This loop consumes the SDL event queue.
+run :: proc(options: Options, view: desktop.View, model: rawptr = nil) -> vk.Result {
+	if view == nil do return .ERROR_INITIALIZATION_FAILED
+	w: Window
+	create(&w, options) or_return
+	defer destroy(&w)
+	open_host(&w) or_return
+	app: desktop.App
+	w.app, w.view, w.model = &app, view, model
 	if !bf.init(&app.ui) do return .ERROR_OUT_OF_HOST_MEMORY
 	defer bf.destroy(&app.ui)
+	app.ui.updates.wake = wake
 	app.ui.clipboard = {nil, clipboard_get, clipboard_set}
-	app.destination = host.present_handles(&app.host)
+	app.destination = host.present_handles(&w.host)
 	font := &app.ui.font
 	app.font_pixels, app.font_width, app.font_height = font.pixels, font.width, font.height
 	defer gpu.destroy(&app.renderer)
@@ -93,32 +274,31 @@ loop :: proc(w: ^Window) -> vk.Result {
 	retry := false
 	for !ui.close_requested {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-		ev: s.Event
+		timeout := f64(0)
 		if retry {
-			if s.WaitEventTimeout(&ev, 16) do dispatch(w, &ev)
-		} else if !ui.dirty {
-			if !s.WaitEvent(&ev) do return .ERROR_INITIALIZATION_FAILED
-			dispatch(w, &ev)
+			timeout = 0.016
+		} else if !ui.dirty && !bf.pending_updates(ui) {
+			timeout = -1
 		}
-		for !ui.close_requested && s.PollEvent(&ev) do dispatch(w, &ev)
+		wait(w, timeout)
+		if w.native_failed do return .ERROR_INITIALIZATION_FAILED
 		if ui.close_requested do break
+		bf.flush_updates(ui)
 		if !retry && !ui.dirty do continue
 		retry = false
-		width, height, pw, ph: c.int
-		if !s.GetWindowSize(w.handle, &width, &height) || !s.GetWindowSizeInPixels(w.handle, &pw, &ph) {
-			return .ERROR_INITIALIZATION_FAILED
-		}
-		if min(width, height, pw, ph) <= 0 || .MINIMIZED in s.GetWindowFlags(w.handle) {
+		width, height, extent, ok := window_size(w)
+		if !ok {
+			if w.native_failed do return .ERROR_INITIALIZATION_FAILED
 			ui.dirty = false
 			continue
 		}
 		view, model := w.view, w.model
 		w.app.root = w.style
-		if w.client && .FULLSCREEN not_in s.GetWindowFlags(w.handle) {
+		if bar_height(w) > 0 {
 			w.app.root = {}
 			view, model = build, w
 		}
-		result := desktop.draw(&w.app, width, height, {u32(pw), u32(ph)}, view, model)
+		result := desktop.draw(w.app, width, height, extent, view, model)
 		#partial switch result {
 		case .SUCCESS:
 		case .TIMEOUT, .NOT_READY, .SUBOPTIMAL_KHR, .ERROR_OUT_OF_DATE_KHR: retry = true

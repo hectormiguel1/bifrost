@@ -1,3 +1,4 @@
+#+build !js
 package text
 
 import "core:mem"

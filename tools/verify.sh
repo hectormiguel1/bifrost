@@ -16,7 +16,9 @@ if [[ -n ${BIFROST_DXVK+x} && $BIFROST_DXVK != 0 && $BIFROST_DXVK != 1 ]]; then
     echo "BIFROST_DXVK accepts only 0 or 1, got '$BIFROST_DXVK'" >&2
     exit 2
 fi
-mkdir -p build
+mkdir -p build/tmp
+# Compiler intermediates stay under this checkout's build/, not /tmp.
+export TMPDIR="$PWD/build/tmp" TEMP="$PWD/build/tmp" TMP="$PWD/build/tmp"
 
 # Every mode writes build/<name> and build/<name>.log, so two runs would clobber each other. One gate lock covers
 # all lanes. The hardware lane's inner run carries the outer run's token (BIFROST_VERIFY_GATE_TOKEN, set only by
@@ -27,6 +29,7 @@ gate_token=""
 inner_run=0
 xvfb_pid=""
 xvfb_run=""
+openbox_pid=""
 # Per stage (compile and run). A stage over this limit is killed and fails the gate.
 stage_limit=1200
 # Intel lane caps: the nested session as a whole (six stage limits; a full run is many short stages), and the
@@ -57,6 +60,10 @@ cleanup() {
     if [[ -n $hw_pid ]]; then kill_session "$hw_pid"; fi
     # Private homes, runtime dir and sockets go. Logs stay in $hw_run.
     if [[ -n $hw_run ]]; then rm -rf -- "$hw_run/xdg"; fi
+    if [[ -n $openbox_pid ]]; then
+        kill -TERM "$openbox_pid" 2>/dev/null || true
+        wait "$openbox_pid" 2>/dev/null || true
+    fi
     if [[ -n $xvfb_pid ]]; then
         kill -TERM "$xvfb_pid" 2>/dev/null || true
         wait "$xvfb_pid" 2>/dev/null || true
@@ -115,7 +122,7 @@ hardware_full() {
         echo "BIFROST_GPU_ICD: checkout path too long for the KWin socket ($sock); use a shorter checkout path" >&2
         return 2
     fi
-    for d in home run config cache data state tmp; do mkdir -p -m 700 "$xdg/$d"; done
+    for d in home run config cache data state; do mkdir -p -m 700 "$xdg/$d"; done
 
     # Session program: an X cookie for the private Xwayland, a display that is not the caller's, a TCP-free
     # listener, a cookie isolation check, then the normal full suite. Values are quoted by printf %q; the body is static.
@@ -187,7 +194,7 @@ SESSION
 
     setsid env -i HOME="$xdg/home" USER="$(id -un)" PATH="$(dirname "$odin_path"):/usr/bin:/bin" LANG=C.UTF-8 \
         TERM=dumb XDG_RUNTIME_DIR="$xdg/run" XDG_CONFIG_HOME="$xdg/config" XDG_CACHE_HOME="$xdg/cache" \
-        XDG_DATA_HOME="$xdg/data" XDG_STATE_HOME="$xdg/state" XDG_SESSION_TYPE=wayland TMPDIR="$xdg/tmp" \
+        XDG_DATA_HOME="$xdg/data" XDG_STATE_HOME="$xdg/state" XDG_SESSION_TYPE=wayland TMPDIR="$TMPDIR" TEMP="$TMPDIR" TMP="$TMPDIR" \
         KWIN_COMPOSE=O2 BIFROST_VERIFY_GATE_TOKEN="$gate_token" \
         dbus-run-session -- kwin_wayland --virtual --xwayland --no-lockscreen --no-global-shortcuts \
         --no-kactivities --socket vk-desk --width 1920 --height 1080 --exit-with-session "$hw_run/session.sh" \
@@ -246,7 +253,7 @@ live=(-define:BIFROST_GPU=true -define:BIFROST_WSI=true)
 # that the Intel lane's session already started (inner_run). The caller's DISPLAY, WAYLAND_DISPLAY and XAUTHORITY
 # are never used. The Xvfb gets its own cookie (-auth) and no TCP listener, and its cookie isolation is checked.
 start_private_xvfb() {
-    local host=${DISPLAY:-} number="" i cookie
+    local host=${DISPLAY:-} number="" i cookie ready supported
     if ! command -v Xvfb >/dev/null 2>&1; then
         echo "non-unit Linux runs need Xvfb on PATH. No display was used." >&2
         return 1
@@ -279,6 +286,33 @@ start_private_xvfb() {
         echo "private Xvfb cookie check failed" >&2
         return 1
     }
+    if [[ ${BIFROST_CI_OPENBOX:-} == 1 ]]; then
+        for tool in openbox xprop; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "BIFROST_CI_OPENBOX=1 needs $tool on PATH" >&2; return 1; }
+        done
+        env -u WAYLAND_DISPLAY DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" openbox --sm-disable \
+            >"$xvfb_run/openbox.log" 2>&1 &
+        openbox_pid=$!
+        ready=0
+        for ((i = 0; i < 50; i++)); do
+            if ! kill -0 "$openbox_pid" 2>/dev/null; then
+                echo "openbox exited before publishing _NET_WM_STATE_FULLSCREEN on $DISPLAY; see $xvfb_run/openbox.log" >&2
+                tail -n 20 "$xvfb_run/openbox.log" >&2 2>/dev/null || true
+                return 1
+            fi
+            if supported=$(xprop -root _NET_SUPPORTED 2>/dev/null) && grep -q '_NET_WM_STATE_FULLSCREEN' <<<"$supported"; then
+                ready=1
+                break
+            fi
+            sleep 0.1
+        done
+        if (( ! ready )); then
+            echo "openbox did not publish _NET_WM_STATE_FULLSCREEN on $DISPLAY within 5s; see $xvfb_run/openbox.log" >&2
+            tail -n 20 "$xvfb_run/openbox.log" >&2 2>/dev/null || true
+            return 1
+        fi
+        echo "openbox: _NET_WM_STATE_FULLSCREEN ready on $DISPLAY"
+    fi
     echo "display: private Xvfb $DISPLAY, cookie checked"
 }
 
@@ -432,6 +466,7 @@ suite studio-tests examples/studio
 suite viewer-tests examples/viewer
 suite mesh-tests examples/mesh
 suite counter-tests examples/counter
+suite updates-tests examples/updates
 bounded "$ODIN" check examples/viewport -vet -strict-style -thread-count:2
 bounded "$ODIN" check examples/bench -vet -strict-style -thread-count:2
 bounded "$ODIN" check examples/components_bench -vet -strict-style -thread-count:2
@@ -519,6 +554,7 @@ fi
 asan_suite asan tests -all-packages "${live[@]}" "${d3d9_live[@]}" "${d3d9_hints[@]}"
 asan_suite asan-studio examples/studio
 asan_suite asan-counter examples/counter
+asan_suite asan-updates examples/updates
 asan_suite asan-model examples/viewport/model -define:BIFROST_GPU=true
 asan_suite asan-viewport examples/viewport
 if [[ $dxvk == 1 ]]; then

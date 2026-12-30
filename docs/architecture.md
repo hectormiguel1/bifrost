@@ -11,27 +11,37 @@ A click lands on the button you saw in the last frame. Its handler updates the m
 
 Bifröst combines a per-frame view with retained components. Each UI build starts at the root. Calls such as `ui.label` and `ui.button` describe elements for that frame. At a [mounted widget](views.md#mount-a-widget-model), Bifröst can reuse the elements and text it saved on an earlier build. It checks nested widgets independently.
 
-In a small app, a click handler can update a struct directly. In an MVVM app, it can invoke a command on the view model. For background work, [wake the main thread](../desktop/README.md#requesting-a-frame) and apply the result there. Use `ui.set_state` to force a particular widget's builder to run even if its model hash hasn't changed.
+The application owns the model. A click can call `counter->set_state(change)` or update a field that the widget hashes. In an MVVM app the same handler can call a command on the view model. A worker can [queue a result](../desktop/README.md#requesting-a-frame) for a mounted widget. Its callback runs on the UI thread.
 
 ### One tree per frame
 
-An [Element](../bifrost.odin) is a handle into the current tree. Its index connects the content, style and handlers in `ui.items` with the parent and layout data in `ui.nodes`. Keep the model between frames and use stable IDs for controls that need to keep focus, scroll position or other state. An element handle expires at the end of the frame.
+An [Element](../view/view.odin) is a handle into the current tree. Its index connects the content, style and handlers in `ui.items` with the parent and layout data in `ui.nodes`. Keep the model between frames and use stable IDs for controls that need to keep focus, scroll position or other state. An element handle expires at the end of the frame.
 
-The [dispatcher](../events.odin) uses the last finished tree until you start a new one. If a click removes a row, call `ui.invalidate` before freeing the row's callback data. See [widget lifetimes](views.md#choose-a-lifetime).
+The [dispatcher](../view/events.odin) uses the last finished tree until you start a new one. If a click removes a row, call `ui.invalidate` before freeing the row's callback data. See [widget lifetimes](views.md#choose-a-lifetime).
 
 ### What a counter update costs
 
-Suppose you mount a counter inside a cached toolbar. Clicking the counter changes its hash. Bifröst runs the counter builder again and reuses the rest of the toolbar if its inputs still match.
+Suppose you mount a counter inside a cached toolbar. Clicking the counter marks its entry in the component map dirty. Finding the entry takes one ID lookup. Bifröst runs the counter builder again and reuses the rest of the toolbar if its inputs still match.
 
 Going from 9 to 10 can make the label wider and push the next button over. [Layout](../layout/layout.odin) checks for that change independently. It can reuse bounds when the viewport, tree structure, layout styles and relevant text sizes match. If you give the label both a fixed width and a fixed height, changes to its measured text size no longer require a layout pass.
 
-Each UI build still applies scroll offsets, updates hit targets and [paints](../paint.odin) the visible elements. `ui.finish` returns the resulting [quads](../scene/scene.odin) in draw order. See [component keys](views.md#choose-the-key) for the rules that govern reuse.
+Each UI build still applies scroll offsets, updates hit targets and [paints](../view/paint.odin) the visible elements. `ui.finish` returns the resulting [quads](../scene/scene.odin) in draw order. See [component keys](views.md#choose-the-key) for the rules that govern reuse.
 
 ## Where to connect a renderer
 
+The model and widget builders stay on the CPU. `ui.finish` hands the host an ordered slice of `scene.Quad` values. The host chooses how to upload the draw list and font atlas, map image IDs to textures and present the frame.
+
+| Host | Renderer entry point | Example |
+| --- | --- | --- |
+| GLFW or SDL3 desktop | Vulkan via `desktop` or `desktop/sdl` | [Desktop counter](../examples/counter/) |
+| Browser canvas | [WebGPU](renderers.md#embed-a-view) | [Wasm counter](../examples/web/) |
+| Native macOS window | [Experimental Metal](renderers.md#experimental-metal-on-macos) | [Metal counter](../examples/metal/) |
+
+The browser and Metal examples share [one counter model and view](../examples/counter_view/view.odin). Each host translates events, supplies the logical viewport and pixel ratio, and schedules the next frame.
+
 ### Standalone application
 
-[desktop.run](../examples/counter/main.odin) opens a GLFW window. For a client-drawn title bar and native drag and resize gestures, use the [SDL3 host](../desktop/sdl/README.md). Both hosts pass the same view and model to the renderer. The [presenter](../present/present.odin) manages the swapchain, acquires images and submits frames.
+[desktop.run](../examples/counter/main.odin) opens a GLFW window. For a client-drawn title bar and native drag and resize gestures, use the [SDL3 host](../desktop/sdl/README.md). Both hosts call your view with its model and submit the resulting draw list to Vulkan. The [presenter](../present/present.odin) manages the swapchain, acquires images and submits frames.
 
 If your application already owns a GLFW window, [desktop.attach](embedding.md#borrow-a-surface) borrows the window, surface and Vulkan handles.
 
@@ -55,10 +65,10 @@ Consume the slice returned by `ui.finish` in order, back to front. For each quad
 | Zero | Atlas coordinates | Glyph coverage |
 | Positive | Image coordinates | External image, indexed from one |
 
-Colors use straight alpha and sRGB. A negative border width encodes a backdrop blur radius on a sampled image. The [fragment shader](../gpu/shaders/quad.frag) shows the coverage and color conversions.
+Colors use straight alpha and sRGB. A negative border width encodes a backdrop blur radius on a sampled image. See the [Vulkan fragment shader](../gpu/shaders/quad.frag), [WebGPU shader](../webgpu/renderer.mjs) and [Metal shader](../metal/quad.metal) for coverage, sampling and color handling. Blur reads the bound image, so its contents must be available before drawing the UI.
 
 ## Buffer lifetimes
 
 Always draw from the slice returned by `finish`. If the supplied buffer fills up, Bifröst moves the list to its own storage. Consume the slice before you reuse the buffer, begin another frame or destroy the UI.
 
-Give each concurrent GPU submission its own stream slot. Wait for that slot's fence before writing to it again. A shared font atlas or image can have readers in several slots, so wait for all of them before replacing its contents. The [desktop renderer](../desktop/render.odin) handles these waits.
+For Vulkan, give each concurrent GPU submission its own stream slot. Wait for that slot's fence before writing to it again. A shared font atlas or image can have readers in several slots, so wait for all of them before replacing its contents. The [desktop renderer](../desktop/render.odin) handles these waits.

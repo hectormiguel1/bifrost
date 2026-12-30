@@ -2,6 +2,9 @@
 # Compile real objects without invoking a cross-linker or running foreign binaries.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Compiler intermediates stay under this checkout's build/, not /tmp.
+mkdir -p build/tmp
+export TMPDIR="$PWD/build/tmp" TEMP="$PWD/build/tmp" TMP="$PWD/build/tmp"
 odin=${ODIN:-odin}
 flags=(-vet -strict-style -build-mode:obj)
 tests=(-define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true)
@@ -13,6 +16,12 @@ for target in "${targets[@]}"; do
     echo "Compiling $target"
     args=("${flags[@]}" "-target:$target")
     ext=o
+    if [[ "$target" == darwin_* ]]; then
+        # Metal is experimental; check only, no object emit.
+        for pkg in examples/metal tests/metal; do
+            "$odin" check "$pkg" "-target:$target" -vet -strict-style -thread-count:2
+        done
+    fi
     if [[ "$target" == windows_* ]]; then
         ext=obj
         "$odin" test examples/dxvk_probe "${args[@]}" "${tests[@]}" -out:"$out/d3d11.$ext"

@@ -25,6 +25,30 @@ expect_no_leaks :: proc(t: ^testing.T, tracker: ^mem.Tracking_Allocator, loc := 
 	testing.expect_value(t, len(tracker.bad_free_array), 0, loc = loc)
 }
 
+@(private = "file")
+use_bare_null_glfw :: proc() {
+	glfw.InitHint(glfw.PLATFORM, glfw.PLATFORM_NULL)
+	glfw.InitVulkanLoader(mock_bare_loader)
+}
+
+@(private = "file")
+restore_glfw_platform :: proc() {
+	glfw.InitVulkanLoader(nil)
+	glfw.InitHint(glfw.PLATFORM, glfw.ANY_PLATFORM)
+}
+
+@(private = "file")
+reset_close_log :: proc() {
+	close_log = {}
+	close_log_n = 0
+}
+
+@(private = "file")
+expect_closes :: proc(t: ^testing.T, n: int, want: [4]int, loc := #caller_location) {
+	testing.expect_value(t, close_log_n, n, loc = loc)
+	testing.expect_value(t, close_log, want, loc = loc)
+}
+
 @(test)
 open_rejects_invalid_args :: proc(t: ^testing.T) {
 	tracker: mem.Tracking_Allocator
@@ -53,6 +77,42 @@ open_rejects_invalid_args :: proc(t: ^testing.T) {
 	close(nil)
 	close(&h)
 	expect_no_leaks(t, &tracker)
+}
+
+@(private = "file")
+guard_probe_calls: int
+
+@(private = "file")
+guard_probe_surface :: proc(window: rawptr, instance: vk.Instance, out: ^vk.SurfaceKHR) -> bool {
+	guard_probe_calls += 1
+	return false
+}
+
+// A live Vulkan instance or GLFW window refuses both openers before any reset or surface step.
+@(test)
+live_host_refused_and_intact :: proc(t: ^testing.T) {
+	sync.mutex_guard(&vk_test_mu)
+	reset_close_log()
+	guard_probe_calls = 0
+	inst := vk.Instance(rawptr(uintptr(1)))
+	h := Host{instance = inst, destroy_instance = fake_destroy_instance}
+
+	testing.expect_value(t, open(&h, "x", 64, 64, false), vk.Result.ERROR_INITIALIZATION_FAILED)
+	testing.expect_value(t, open_vulkan(&h, "x", rawptr(uintptr(1)), nil, rawptr(uintptr(2)), guard_probe_surface), vk.Result.ERROR_INITIALIZATION_FAILED)
+	testing.expect_value(t, h.instance, inst)
+	testing.expect_value(t, guard_probe_calls, 0)
+	testing.expect_value(t, close_log_n, 0)
+
+	// The window check runs before GLFW is touched. Clear the fake handle before cleanup.
+	h.window = glfw.WindowHandle(rawptr(uintptr(3)))
+	testing.expect_value(t, open(&h, "x", 64, 64, false), vk.Result.ERROR_INITIALIZATION_FAILED)
+	h.window = nil
+	testing.expect_value(t, h.instance, inst)
+
+	// The host kept its instance, so close runs one teardown.
+	close(&h)
+	expect_closes(t, 1, {4, 0, 0, 0})
+	testing.expect(t, h == Host{})
 }
 
 @(test)
@@ -577,34 +637,29 @@ check_device_creation :: proc(t: ^testing.T) {
 	testing.expect_value(t, create_device(&h, false, false), vk.Result.ERROR_INITIALIZATION_FAILED)
 
 	// open_device rollback: each failing step closes what it created, in close order, and leaves h zeroed.
+	// The last case has no queue, so open_device fails after create_device succeeds.
 	base := Host{instance = inst, surface = surf, destroy_surface = fake_destroy_surface, destroy_instance = fake_destroy_instance}
-	mock_devices = nil
-	close_log = {}
-	close_log_n = 0
-	h_pick := base
-	testing.expect_value(t, open_device(&h_pick), vk.Result.ERROR_INCOMPATIBLE_DRIVER)
-	testing.expect_value(t, close_log_n, 2)
-	testing.expect_value(t, close_log, [4]int{3, 4, 0, 0})
-	testing.expect(t, h_pick == Host{})
-
-	mock_devices = devs[2:3]
-	mock_create_dev_res = .ERROR_FEATURE_NOT_PRESENT
-	close_log = {}
-	close_log_n = 0
-	h_create := base
-	testing.expect_value(t, open_device(&h_create), vk.Result.ERROR_FEATURE_NOT_PRESENT)
-	testing.expect_value(t, close_log_n, 2)
-	testing.expect_value(t, close_log, [4]int{3, 4, 0, 0})
-	testing.expect(t, h_create == Host{})
-
-	mock_create_dev_res = .SUCCESS
-	close_log = {}
-	close_log_n = 0
-	h_queue := base
-	testing.expect_value(t, open_device(&h_queue), vk.Result.ERROR_INITIALIZATION_FAILED)
-	testing.expect_value(t, close_log_n, 4)
-	testing.expect_value(t, close_log, [4]int{1, 2, 3, 4})
-	testing.expect(t, h_queue == Host{})
+	mock_queue_handle = nil
+	rollback := [?]struct {
+		devs:   []Mock_Phys,
+		create: vk.Result,
+		want:   vk.Result,
+		closes: int,
+		order:  [4]int,
+	}{
+		{devs = nil, create = .SUCCESS, want = .ERROR_INCOMPATIBLE_DRIVER, closes = 2, order = {3, 4, 0, 0}},
+		{devs = devs[2:3], create = .ERROR_FEATURE_NOT_PRESENT, want = .ERROR_FEATURE_NOT_PRESENT, closes = 2, order = {3, 4, 0, 0}},
+		{devs = devs[2:3], create = .SUCCESS, want = .ERROR_INITIALIZATION_FAILED, closes = 4, order = {1, 2, 3, 4}},
+	}
+	for c in rollback {
+		mock_devices = c.devs
+		mock_create_dev_res = c.create
+		reset_close_log()
+		rolled := base
+		testing.expect_value(t, open_device(&rolled), c.want)
+		expect_closes(t, c.closes, c.order)
+		testing.expect(t, rolled == Host{})
+	}
 	mock_devices = nil
 }
 
@@ -715,12 +770,8 @@ check_present_wait :: proc(t: ^testing.T) {
 @(test)
 surface_failure_closes_host :: proc(t: ^testing.T) {
 	sync.mutex_guard(&vk_test_mu)
-	glfw.InitHint(glfw.PLATFORM, glfw.PLATFORM_NULL)
-	glfw.InitVulkanLoader(mock_bare_loader)
-	defer {
-		glfw.InitVulkanLoader(nil)
-		glfw.InitHint(glfw.PLATFORM, glfw.ANY_PLATFORM)
-	}
+	use_bare_null_glfw()
+	defer restore_glfw_platform()
 	testing.expect(t, acquire_glfw())
 	glfw.DefaultWindowHints()
 	glfw.WindowHint(glfw.CLIENT_API, glfw.NO_API)
@@ -734,11 +785,9 @@ surface_failure_closes_host :: proc(t: ^testing.T) {
 	}
 
 	// The bare loader lists no surface extensions: the surface step fails and closes h.
-	close_log = {}
-	close_log_n = 0
+	reset_close_log()
 	testing.expect_value(t, open_surface_device(&h), vk.Result.ERROR_EXTENSION_NOT_PRESENT)
-	testing.expect_value(t, close_log_n, 1)
-	testing.expect_value(t, close_log, [4]int{4, 0, 0, 0})
+	expect_closes(t, 1, {4, 0, 0, 0})
 	testing.expect(t, h == Host{})
 	testing.expect_value(t, glfw_refs, 0)
 }
@@ -753,8 +802,7 @@ close_teardown_order_and_idempotency :: proc(t: ^testing.T) {
 	vk.DestroyDevice = fake_destroy_device
 
 	// Normal close via device vtable: DeviceWaitIdle -> DestroyDevice -> DestroySurfaceKHR -> DestroyInstance.
-	close_log = {}
-	close_log_n = 0
+	reset_close_log()
 	h := Host {
 		instance = vk.Instance(rawptr(uintptr(1))),
 		surface  = vk.SurfaceKHR(2),
@@ -765,8 +813,7 @@ close_teardown_order_and_idempotency :: proc(t: ^testing.T) {
 	}
 	close(&h)
 	testing.expect_value(t, present_handles(&h).device, vk.Device(nil))
-	testing.expect_value(t, close_log_n, 4)
-	testing.expect_value(t, close_log, [4]int{1, 2, 3, 4})
+	expect_closes(t, 4, {1, 2, 3, 4})
 	testing.expect_value(t, h.device, nil)
 	testing.expect_value(t, h.surface, vk.SurfaceKHR(0))
 	testing.expect_value(t, h.instance, nil)
@@ -776,12 +823,10 @@ close_teardown_order_and_idempotency :: proc(t: ^testing.T) {
 	testing.expect_value(t, close_log_n, 4)
 
 	// Fallback when device was created before vtable.DestroyDevice populated.
-	close_log = {}
-	close_log_n = 0
+	reset_close_log()
 	h = Host{device = vk.Device(rawptr(uintptr(5)))}
 	close(&h)
-	testing.expect_value(t, close_log_n, 1)
-	testing.expect_value(t, close_log[0], 2)
+	expect_closes(t, 1, {2, 0, 0, 0})
 }
 
 @(test)
@@ -828,12 +873,8 @@ open_failure_rolls_back_window_and_glfw_ref :: proc(t: ^testing.T) {
 		vk.CreateInstance = saved_create
 		vk.EnumerateInstanceExtensionProperties = saved_exts
 	}
-	glfw.InitHint(glfw.PLATFORM, glfw.PLATFORM_NULL)
-	glfw.InitVulkanLoader(mock_bare_loader)
-	defer {
-		glfw.InitVulkanLoader(nil)
-		glfw.InitHint(glfw.PLATFORM, glfw.ANY_PLATFORM)
-	}
+	use_bare_null_glfw()
+	defer restore_glfw_platform()
 
 	h: Host
 	// Second round: a failed open leaves h reusable.
@@ -847,6 +888,17 @@ open_failure_rolls_back_window_and_glfw_ref :: proc(t: ^testing.T) {
 }
 
 when BIFROST_WSI {
+	// Opens a hidden window, expects success, and closes it when it opened.
+	@(private = "file")
+	expect_hidden_open_close :: proc(t: ^testing.T, title: cstring) {
+		h: Host
+		res := open(&h, title, 64, 64, visible = false)
+		testing.expect_value(t, res, vk.Result.SUCCESS)
+		if res == .SUCCESS {
+			close(&h)
+		}
+	}
+
 	@(test)
 	glfw_acquire_release_refcount :: proc(t: ^testing.T) {
 		sync.mutex_guard(&vk_test_mu)
@@ -856,14 +908,7 @@ when BIFROST_WSI {
 		release_glfw()
 		// If release went negative, this acquire skips Init and open below fails.
 		testing.expect(t, acquire_glfw())
-		{
-			h: Host
-			res := open(&h, "bifrost-glfw-zero", 64, 64, visible = false)
-			testing.expect_value(t, res, vk.Result.SUCCESS)
-			if res == .SUCCESS {
-				close(&h)
-			}
-		}
+		expect_hidden_open_close(t, "bifrost-glfw-zero")
 		release_glfw()
 
 		// Nested shared refs: GLFW stays initialized until the last release.
@@ -871,14 +916,7 @@ when BIFROST_WSI {
 		testing.expect(t, acquire_glfw()) // 2
 		release_glfw()                    // 1, must NOT terminate
 		// Prove GLFW still initialized.
-		{
-			h: Host
-			res := open(&h, "bifrost-glfw-nested", 64, 64, visible = false)
-			testing.expect_value(t, res, vk.Result.SUCCESS)
-			if res == .SUCCESS {
-				close(&h)
-			}
-		}
+		expect_hidden_open_close(t, "bifrost-glfw-nested")
 		release_glfw() // 0
 
 		// Acquire combined with host.open/close, both orders.

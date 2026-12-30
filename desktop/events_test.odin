@@ -116,7 +116,7 @@ shortcut_follows_layout_label :: proc(t: ^testing.T) {
 		{glfw.KEY_I, glfw.MOD_CONTROL, "c", .C}, // Dvorak
 		{glfw.KEY_I, glfw.MOD_SUPER, "c", .C},
 		{glfw.KEY_X, glfw.MOD_CONTROL, "q", .Q},
-		{glfw.KEY_C, glfw.MOD_CONTROL, "j", .Unknown},
+		{glfw.KEY_C, glfw.MOD_CONTROL, "j", .J},
 		{glfw.KEY_Z, glfw.MOD_CONTROL, "y", .Y}, // QWERTZ
 		{glfw.KEY_C, glfw.MOD_CONTROL, "", .C},
 		{glfw.KEY_C, glfw.MOD_CONTROL, "\u0441", .C}, // Cyrillic es
@@ -137,10 +137,10 @@ release_reports_key_of_its_press :: proc(t: ^testing.T) {
 	up, ok2 := key_event(&keys, glfw.KEY_Z, glfw.RELEASE, 0, false, "w")
 	testing.expect(t, ok1 && ok2 && down.key == .W && down.kind == .Key_Down, "press label")
 	testing.expect(t, ok2 && up.kind == .Key_Up && up.key == .W, "release differs from press")
-	// A press that maps to Unknown still releases as Unknown, not its position.
+	// The release keeps the layout key even after Ctrl is released.
 	down, ok1 = key_event(&keys, glfw.KEY_C, glfw.PRESS, glfw.MOD_CONTROL, false, "j")
 	up, ok2 = key_event(&keys, glfw.KEY_C, glfw.RELEASE, 0, false, "j")
-	testing.expect(t, ok1 && ok2 && down.key == .Unknown && up.key == .Unknown, "unknown label release")
+	testing.expect(t, ok1 && ok2 && down.key == .J && up.key == .J, "remapped label release")
 	// A release with no recorded press keeps its position.
 	up, ok2 = key_event(&keys, glfw.KEY_Q, glfw.RELEASE, 0, false, "a")
 	testing.expect(t, ok2 && up.key == .Q, "release without press followed the label")
@@ -185,5 +185,25 @@ page_keys_translate_and_repeat :: proc(t: ^testing.T) {
 			testing.expect(t, ok)
 			testing.expect_value(t, event.key, c.key)
 		}
+	}
+}
+
+@(test)
+expanded_keys_translate :: proc(t: ^testing.T) {
+	keys: Key_Map
+	cases := [?]struct {
+		code: i32,
+		want: input.Key,
+	}{
+		{glfw.KEY_B, .B}, {glfw.KEY_G, .G}, {glfw.KEY_H, .H}, {glfw.KEY_I, .I}, {glfw.KEY_J, .J},
+		{glfw.KEY_L, .L}, {glfw.KEY_M, .M}, {glfw.KEY_N, .N}, {glfw.KEY_O, .O}, {glfw.KEY_P, .P},
+		{glfw.KEY_R, .R}, {glfw.KEY_T, .T}, {glfw.KEY_U, .U},
+		{glfw.KEY_F1, .F1}, {glfw.KEY_F2, .F2}, {glfw.KEY_F12, .F12},
+		{glfw.KEY_0, .D0}, {glfw.KEY_1, .D1}, {glfw.KEY_9, .D9},
+		{glfw.KEY_COMMA, .Comma}, {glfw.KEY_PERIOD, .Period}, {glfw.KEY_SLASH, .Slash},
+	}
+	for c in cases {
+		event, ok := key_event(&keys, c.code, glfw.PRESS, 0)
+		testing.expect(t, ok && event.kind == .Key_Down && event.key == c.want, "expanded key translation")
 	}
 }

@@ -79,9 +79,7 @@ init :: proc(p: ^Presenter, h: Handles, width, height: u32) -> (result: vk.Resul
 	   h.queue == nil || h.surface == {} || h.api == nil || (h.lock == nil) != (h.unlock == nil) {
 		return .ERROR_INITIALIZATION_FAILED
 	}
-	if width == 0 || height == 0 {
-		return .ERROR_OUT_OF_DATE_KHR
-	}
+	if width == 0 || height == 0 do return .ERROR_OUT_OF_DATE_KHR
 	api := h.api
 	support := cast(vk.ProcGetPhysicalDeviceSurfaceSupportKHR)h.resolve(h.instance, "vkGetPhysicalDeviceSurfaceSupportKHR")
 	capabilities := cast(vk.ProcGetPhysicalDeviceSurfaceCapabilitiesKHR)h.resolve(h.instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")
@@ -98,28 +96,15 @@ init :: proc(p: ^Presenter, h: Handles, width, height: u32) -> (result: vk.Resul
 
 	caps: vk.SurfaceCapabilitiesKHR
 	capabilities(h.physical, h.surface, &caps) or_return
-	if .COLOR_ATTACHMENT not_in caps.supportedUsageFlags {
-		return .ERROR_FORMAT_NOT_SUPPORTED
-	}
+	if .COLOR_ATTACHMENT not_in caps.supportedUsageFlags do return .ERROR_FORMAT_NOT_SUPPORTED
 	extent := surface_extent(caps, width, height)
-	if extent.width == 0 || extent.height == 0 {
-		return .ERROR_OUT_OF_DATE_KHR
-	}
+	if extent.width == 0 || extent.height == 0 do return .ERROR_OUT_OF_DATE_KHR
 
 	surface_format: vk.SurfaceFormatKHR
-	for {
-		count: u32
-		get_formats(h.physical, h.surface, &count, nil) or_return
-		if count == 0 do return .ERROR_FORMAT_NOT_SUPPORTED
-		formats, err := make([]vk.SurfaceFormatKHR, count)
-		if err != nil do return .ERROR_OUT_OF_HOST_MEMORY
+	{
+		formats, count := query_array(vk.SurfaceFormatKHR, h.physical, h.surface, get_formats, .ERROR_FORMAT_NOT_SUPPORTED) or_return
 		defer delete(formats)
-		result = get_formats(h.physical, h.surface, &count, raw_data(formats))
-		if result == .INCOMPLETE do continue
-		if result != .SUCCESS do return
-		if count == 0 do return .ERROR_FORMAT_NOT_SUPPORTED
 		surface_format = select_format(formats[:count])
-		break
 	}
 
 	alpha: vk.CompositeAlphaFlagsKHR
@@ -183,15 +168,11 @@ init :: proc(p: ^Presenter, h: Handles, width, height: u32) -> (result: vk.Resul
 
 @(private)
 select_format :: proc(formats: []vk.SurfaceFormatKHR) -> vk.SurfaceFormatKHR {
-	if formats[0].format == .UNDEFINED {
-		return {.B8G8R8A8_SRGB, formats[0].colorSpace}
-	}
+	if formats[0].format == .UNDEFINED do return {.B8G8R8A8_SRGB, formats[0].colorSpace}
 	preferred := [?]vk.Format{.B8G8R8A8_SRGB, .R8G8B8A8_SRGB, .B8G8R8A8_UNORM, .R8G8B8A8_UNORM}
 	for format in preferred {
 		for candidate in formats {
-			if candidate.format == format && candidate.colorSpace == .SRGB_NONLINEAR {
-				return candidate
-			}
+			if candidate.format == format && candidate.colorSpace == .SRGB_NONLINEAR do return candidate
 		}
 	}
 	return formats[0]
@@ -235,47 +216,62 @@ create_pass :: proc(p: ^Presenter) -> vk.Result {
 	return p.h.api.CreateRenderPass(p.h.device, &info, nil, &p.pass)
 }
 
+// Queries a variable-length Vulkan array, retrying on INCOMPLETE. Caller frees items.
+@(private)
+query_array :: proc(
+	$E: typeid,
+	a: $A,
+	b: $B,
+	query: proc "system" (A, B, ^u32, [^]E) -> vk.Result,
+	empty_err: vk.Result,
+) -> (items: []E, count: u32, result: vk.Result) {
+	for {
+		n: u32
+		query(a, b, &n, nil) or_return
+		if n == 0 do return nil, 0, empty_err
+		buf, err := make([]E, n)
+		if err != nil do return nil, 0, .ERROR_OUT_OF_HOST_MEMORY
+		result = query(a, b, &n, raw_data(buf))
+		if result == .SUCCESS && n > 0 do return buf, n, .SUCCESS
+		delete(buf)
+		if result == .INCOMPLETE do continue
+		if result != .SUCCESS do return nil, 0, result
+		return nil, 0, empty_err
+	}
+}
+
 @(private)
 create_images :: proc(p: ^Presenter) -> vk.Result {
 	api, device := p.h.api, p.h.device
-	for {
-		count: u32
-		api.GetSwapchainImagesKHR(device, p.swapchain, &count, nil) or_return
-		if count == 0 do return .ERROR_INITIALIZATION_FAILED
-		images, err := make([]vk.Image, count)
-		if err != nil do return .ERROR_OUT_OF_HOST_MEMORY
-		defer delete(images)
-		result := api.GetSwapchainImagesKHR(device, p.swapchain, &count, raw_data(images))
-		if result == .INCOMPLETE do continue
-		if result != .SUCCESS do return result
-		if count == 0 do return .ERROR_INITIALIZATION_FAILED
+	images, count := query_array(vk.Image, device, p.swapchain, api.GetSwapchainImagesKHR, .ERROR_INITIALIZATION_FAILED) or_return
+	defer delete(images)
 
-		p.images, err = make([]Swapchain_Image, count, p.allocator)
-		if err != nil do return .ERROR_OUT_OF_HOST_MEMORY
-		sem_info := vk.SemaphoreCreateInfo{sType = .SEMAPHORE_CREATE_INFO}
-		for &image, i in p.images {
-			view_info := vk.ImageViewCreateInfo{
-				sType = .IMAGE_VIEW_CREATE_INFO,
-				image = images[i],
-				viewType = .D2,
-				format = p.format,
-				subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-			}
-			api.CreateImageView(device, &view_info, nil, &image.view) or_return
-			framebuffer_info := vk.FramebufferCreateInfo{
-				sType = .FRAMEBUFFER_CREATE_INFO,
-				renderPass = p.pass,
-				attachmentCount = 1,
-				pAttachments = &image.view,
-				width = p.extent.width,
-				height = p.extent.height,
-				layers = 1,
-			}
-			api.CreateFramebuffer(device, &framebuffer_info, nil, &image.framebuffer) or_return
-			api.CreateSemaphore(device, &sem_info, nil, &image.finished) or_return
+	err: mem.Allocator_Error
+	p.images, err = make([]Swapchain_Image, count, p.allocator)
+	if err != nil do return .ERROR_OUT_OF_HOST_MEMORY
+	sem_info := vk.SemaphoreCreateInfo{sType = .SEMAPHORE_CREATE_INFO}
+	for &image, i in p.images {
+		view_info := vk.ImageViewCreateInfo{
+			sType = .IMAGE_VIEW_CREATE_INFO,
+			image = images[i],
+			viewType = .D2,
+			format = p.format,
+			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
 		}
-		return .SUCCESS
+		api.CreateImageView(device, &view_info, nil, &image.view) or_return
+		framebuffer_info := vk.FramebufferCreateInfo{
+			sType = .FRAMEBUFFER_CREATE_INFO,
+			renderPass = p.pass,
+			attachmentCount = 1,
+			pAttachments = &image.view,
+			width = p.extent.width,
+			height = p.extent.height,
+			layers = 1,
+		}
+		api.CreateFramebuffer(device, &framebuffer_info, nil, &image.framebuffer) or_return
+		api.CreateSemaphore(device, &sem_info, nil, &image.finished) or_return
 	}
+	return .SUCCESS
 }
 
 // Nanoseconds. Longer than a refresh, since FIFO acquire normally waits for one,
@@ -290,9 +286,7 @@ PRESENT_BUDGET_NS :: 16_000_000
 
 // Retire this presenter's graphics submission without draining the shared queue.
 wait_frame :: proc(p: ^Presenter) -> vk.Result {
-	if p == nil || p.h.api == nil || p.active || p.unusable {
-		return .ERROR_INITIALIZATION_FAILED
-	}
+	if p == nil || p.h.api == nil || p.active || p.unusable do return .ERROR_INITIALIZATION_FAILED
 	return p.h.api.WaitForFences(p.h.device, 1, &p.submitted, true, max(u64))
 }
 

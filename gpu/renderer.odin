@@ -94,9 +94,7 @@ init :: proc(
 		destroy(r)
 	}
 	streams, err := mem.make([]Buffer, slots, allocator)
-	if err != nil {
-		return .ERROR_OUT_OF_HOST_MEMORY
-	}
+	if err != nil do return .ERROR_OUT_OF_HOST_MEMORY
 	r.streams = streams
 	r.frame.atlas = {i32(width), i32(height)}
 	r.frame.srgb = u32(srgb)
@@ -111,9 +109,7 @@ init :: proc(
 
 // Wait for recordings using this renderer before destroying it. Safe on zero values.
 destroy :: proc(r: ^Renderer) {
-	if r == nil || r.handles.api == nil {
-		return
-	}
+	if r == nil || r.handles.api == nil do return
 	d, a := r.handles.device, r.handles.api
 	if r.image_pipeline != 0 do a.DestroyPipeline(d, r.image_pipeline, nil)
 	if r.image_layout != 0 do a.DestroyPipelineLayout(d, r.image_layout, nil)

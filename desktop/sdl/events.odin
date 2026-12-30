@@ -1,11 +1,11 @@
 #+private
 package sdl
 
-import "core:c"
 import "core:strings"
 import s "vendor:sdl3"
 import bf "../.."
 import "../../input"
+import "../keys"
 
 clipboard_get :: proc(user: rawptr) -> string {
 	data := s.GetClipboardText()
@@ -39,32 +39,52 @@ key_table := [512]input.Key{
 	s.Scancode.A = .A, s.Scancode.C = .C, s.Scancode.V = .V, s.Scancode.X = .X, s.Scancode.W = .W,
 	s.Scancode.S = .S, s.Scancode.D = .D, s.Scancode.Q = .Q, s.Scancode.E = .E, s.Scancode.F = .F,
 	s.Scancode.Y = .Y, s.Scancode.Z = .Z, s.Scancode.K = .K,
+	s.Scancode.B = .B, s.Scancode.G = .G, s.Scancode.H = .H, s.Scancode.I = .I, s.Scancode.J = .J,
+	s.Scancode.L = .L, s.Scancode.M = .M, s.Scancode.N = .N, s.Scancode.O = .O, s.Scancode.P = .P,
+	s.Scancode.R = .R, s.Scancode.T = .T, s.Scancode.U = .U,
+	s.Scancode.F1 = .F1, s.Scancode.F2 = .F2, s.Scancode.F3 = .F3, s.Scancode.F4 = .F4,
+	s.Scancode.F5 = .F5, s.Scancode.F6 = .F6, s.Scancode.F7 = .F7, s.Scancode.F8 = .F8,
+	s.Scancode.F9 = .F9, s.Scancode.F10 = .F10, s.Scancode.F11 = .F11, s.Scancode.F12 = .F12,
+	s.Scancode._1 = .D1, s.Scancode._2 = .D2, s.Scancode._3 = .D3, s.Scancode._4 = .D4,
+	s.Scancode._5 = .D5, s.Scancode._6 = .D6, s.Scancode._7 = .D7, s.Scancode._8 = .D8,
+	s.Scancode._9 = .D9, s.Scancode._0 = .D0,
+	s.Scancode.COMMA = .Comma, s.Scancode.PERIOD = .Period, s.Scancode.SLASH = .Slash,
+	s.Scancode.SEMICOLON = .Semicolon, s.Scancode.APOSTROPHE = .Apostrophe, s.Scancode.MINUS = .Minus,
+	s.Scancode.EQUALS = .Equal, s.Scancode.BACKSLASH = .Backslash,
+	s.Scancode.LEFTBRACKET = .Bracket_Left, s.Scancode.RIGHTBRACKET = .Bracket_Right,
+	s.Scancode.GRAVE = .Grave,
 }
 
 keyboard :: proc(w: ^Window, key: s.KeyboardEvent) -> (event: bf.Event, ok: bool) {
 	code := int(key.scancode)
 	if code < 0 || code >= len(key_table) do return
 	event = modifiers(key.mod)
-	event.kind = .Key_Down if key.down else .Key_Up
-	event.key = key_table[code]
-	if key.repeat && (event.key == .Space || event.key == .Enter) do return
-	if held, found := w.keys[code].?; found && (key.repeat || !key.down) {
-		event.key = held
-	} else if (event.ctrl || event.super) && s.K_A <= key.key && key.key <= s.K_Z {
-		event.key = key_table[int(s.Scancode.A) + int(key.key - s.K_A)]
+	physical := key_table[code]
+	fallback := physical
+	if (event.ctrl || event.super) && s.K_A <= key.key && key.key <= s.K_Z {
+		fallback = key_table[int(s.Scancode.A) + int(key.key - s.K_A)]
 	}
-	if key.down {
-		w.keys[code] = event.key
-	} else {
-		w.keys[code] = nil
-	}
+	kind, mapped, accepted := keys.transition(
+		w.keys[:], code, physical, fallback, key.down, key.repeat,
+		release_fallback = true, record_repeat = true,
+	)
+	if !accepted do return
+	event.kind, event.key = kind, mapped
 	return event, true
 }
 
 // A release belongs to the surface that received the press, even after
 // crossing a resize edge. Native move/resize can consume both events.
-pointer :: proc(w: ^Window, e: bf.Event) {
-	hit, button := window_region(w.handle, c.int(e.x), c.int(e.y))
+pointer :: proc(w: ^Window, e: bf.Event, clicks: u8) {
+	hit, button := window_region(w.handle, w, e.x, e.y)
+	if e.kind == .Down {
+		w.title_press = {}
+		if hit == .DRAGGABLE && e.button == .Primary && clicks == 2 && w.buttons == {} {
+			w.pressed = .None
+			activate(w, .Maximize)
+			return
+		}
+	}
 	if w.hover != button {
 		w.hover = button
 		bf.notify(&w.app.ui)
@@ -94,18 +114,69 @@ route_pointer :: proc(w: ^Window, e: bf.Event, hit: s.HitTestResult, button: Con
 		}
 		w.buttons += {e.button}
 	}
-	bf.dispatch(&w.app.ui, e)
+	dispatch_scaled(w, e)
+}
+
+dispatch_scaled :: proc(w: ^Window, e: bf.Event) {
+	event := e
+	scale := window_scale(w)
+	event.x /= scale
+	event.y /= scale
+	bf.dispatch(&w.app.ui, event)
+}
+
+// The window an event names. Zero means synthetic or global (quit, user), which always reaches the window.
+owner_id :: proc(ev: ^s.Event) -> s.WindowID {
+	#partial switch ev.type {
+	case .KEY_DOWN, .KEY_UP: return ev.key.windowID
+	case .TEXT_INPUT: return ev.text.windowID
+	case .MOUSE_WHEEL: return ev.wheel.windowID
+	case .MOUSE_MOTION: return ev.motion.windowID
+	case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP: return ev.button.windowID
+	case .WINDOW_HIT_TEST, .WINDOW_MOVED, .WINDOW_CLOSE_REQUESTED, .WINDOW_EXPOSED, .WINDOW_SHOWN, .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED,
+	     .WINDOW_RESTORED, .WINDOW_MAXIMIZED, .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN,
+	     .WINDOW_MOUSE_LEAVE, .WINDOW_FOCUS_LOST:
+		return ev.window.windowID
+	}
+	return 0
 }
 
 dispatch :: proc(w: ^Window, ev: ^s.Event) {
+	if id := owner_id(ev); id != 0 && id != s.GetWindowID(w.handle) do return
 	ui := &w.app.ui
 	e: bf.Event
 	#partial switch ev.type {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED:
 		ui.close_requested = true
 		return
-	case .WINDOW_EXPOSED, .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_RESTORED,
-	     .WINDOW_MAXIMIZED, .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN, .WINDOW_SHOWN:
+	case .WINDOW_MOVED:
+		w.title_press = {}
+		return
+	case .WINDOW_HIT_TEST:
+		when ODIN_OS == .Linux {
+			if !w.client || w.handle == nil do return
+			x, y := f32(ev.window.data1), f32(ev.window.data2)
+			if string(s.GetCurrentVideoDriver()) == "x11" {
+				_ = s.GetMouseState(&x, &y)
+			} else if w.title_input.pointer == nil {
+				return
+			}
+			hit, _ := window_region(w.handle, w, x, y)
+			scale := window_scale(w)
+			if title_pair(&w.title_press, hit, ev.window.timestamp, x/scale, y/scale) do activate(w, .Maximize)
+		}
+		return
+	case .WINDOW_EXPOSED, .WINDOW_SHOWN:
+		bf.notify(ui)
+		return
+	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_RESTORED, .WINDOW_MAXIMIZED,
+	     .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN:
+		w.title_press = {}
+		if ev.type == .WINDOW_ENTER_FULLSCREEN || ev.type == .WINDOW_LEAVE_FULLSCREEN {
+			w.hover, w.pressed = .None, .None
+			reset_cursor(w)
+		}
+		if w.resize != nil do w.resize(w)
 		bf.notify(ui)
 		return
 	case .WINDOW_MOUSE_LEAVE, .WINDOW_FOCUS_LOST:
@@ -114,10 +185,25 @@ dispatch :: proc(w: ^Window, ev: ^s.Event) {
 		bf.notify(ui)
 		e.kind = .Leave
 		if ev.type == .WINDOW_FOCUS_LOST {
+			when ODIN_OS == .Linux { w.title_input.press = {} }
+			w.title_press = {}
 			w.pressed, w.buttons, w.keys = .None, {}, {}
 			e.kind = .Blur
 		}
 	case .KEY_DOWN, .KEY_UP:
+		if ev.key.scancode == s.Scancode.F11 {
+			code := int(ev.key.scancode)
+			// .Unknown marks a shortcut-consumed press so repeats and release stay suppressed.
+			if held, found := w.keys[code].?; found && held == .Unknown {
+				if !ev.key.down do w.keys[code] = nil
+				return
+			}
+			if ev.key.down && !ev.key.repeat && ev.key.mod - {.CAPS, .NUM, .SCROLL} == {} && w.fullscreen_shortcut {
+				w.keys[code] = .Unknown
+				_ = toggle_fullscreen(w)
+				return
+			}
+		}
 		key, ok := keyboard(w, ev.key)
 		if ok do bf.dispatch(ui, key)
 		return
@@ -149,10 +235,10 @@ dispatch :: proc(w: ^Window, ev: ^s.Event) {
 			e.x, e.y = ev.button.x, ev.button.y
 		}
 		if w.client {
-			pointer(w, e)
+			pointer(w, e, ev.button.clicks if e.kind == .Down else 0)
 			return
 		}
 	case: return
 	}
-	bf.dispatch(ui, e)
+	dispatch_scaled(w, e)
 }
