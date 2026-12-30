@@ -27,6 +27,10 @@ result := desktop.run({
 
 With `.Client`, the title bar takes the top 36 logical units and SDL sets a minimum window size of 176 × 72. By default (`run`, or `pump` with `manual_bar = false`), the `root` element passed to `view` is the content container below the bar, styled with `options.root`. `root.ui.viewport` and pointer coordinates cover the entire window, including the bar. Fullscreen uses the whole window. Omit `decorations` to keep the system frame. If the hit test fails, the host requests a system frame. If that fallback, minimum size setup or text input setup fails, `create` destroys the window and returns `.ERROR_INITIALIZATION_FAILED`.
 
+Double-click the empty part of the client title bar to maximize or restore the window. Dragging and edge resizing stay with the window manager. The controls and the content below the bar keep their own clicks.
+
+On Linux, SDL consumes the press when it starts a native drag. Bifröst uses SDL hit-test events on X11. On Wayland it observes the pointer on SDL's display and waits for the compositor to finish the move before toggling. This requires `libwayland-client.so.0` with `wl_proxy_marshal_array_flags` and a pointer on the first supported seat (version 5 or newer). If those are unavailable, the maximize button still works.
+
 Call `run` on the main thread. It owns the SDL event queue for one window. Call `ui.notify(root.ui)` to request another frame or set `root.ui.close_requested` to exit. For a borrowed GLFW window, use [desktop](../README.md).
 
 ## Use a render thread

@@ -253,8 +253,7 @@ fake_device :: proc() -> vk.Device_VTable {
 
 @(test)
 present_wait_ids :: proc(t: ^testing.T) {
-	api := fake_device()
-	h := fake_handles(&api)
+	h := fake_handles()
 	h.present_wait = true
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
@@ -302,8 +301,7 @@ present_wait_ids :: proc(t: ^testing.T) {
 
 @(test)
 present_wait_opt_in_and_reset :: proc(t: ^testing.T) {
-	api := fake_device()
-	h := fake_handles(&api)
+	h := fake_handles()
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracker)
@@ -323,7 +321,7 @@ present_wait_opt_in_and_reset :: proc(t: ^testing.T) {
 
 	// Missing wait dispatch disables both IDs and waits even when requested.
 	h.present_wait = true
-	api.WaitForPresentKHR = nil
+	fake_api.WaitForPresentKHR = nil
 	fake = fake_new()
 	result = init_tracked(&p, h, &tracker)
 	testing.expect_value(t, result, vk.Result.SUCCESS)
@@ -338,8 +336,7 @@ present_wait_opt_in_and_reset :: proc(t: ^testing.T) {
 	destroy(&p)
 
 	// Failed queue present does not commit its ID; fresh presenter starts at zero.
-	api = fake_device()
-	h.api = &api
+	fake_api = fake_device()
 	fake = fake_new()
 	fake.present = .ERROR_DEVICE_LOST
 	result = init_tracked(&p, h, &tracker)
@@ -366,14 +363,19 @@ fake_memory :: proc "system" (_: vk.PhysicalDevice, props: ^vk.PhysicalDeviceMem
 	props.memoryTypeCount = 3
 }
 
-fake_handles :: proc(api: ^vk.Device_VTable) -> Handles {
+// Each thread owns one fake vtable, reset by every fake_handles call.
+@(thread_local)
+fake_api: vk.Device_VTable
+
+fake_handles :: proc() -> Handles {
+	fake_api = fake_device()
 	return Handles{
 		instance = vk.Instance(rawptr(uintptr(1))),
 		physical = vk.PhysicalDevice(rawptr(uintptr(1))),
 		device = vk.Device(rawptr(uintptr(1))),
 		queue = vk.Queue(rawptr(uintptr(1))),
 		surface = vk.SurfaceKHR(1),
-		api = api,
+		api = &fake_api,
 		resolve = proc "system" (instance: vk.Instance, name: cstring) -> vk.ProcVoidFunction {
 			if instance != vk.Instance(rawptr(uintptr(1))) do return nil
 			if name == "vkGetPhysicalDeviceSurfaceSupportKHR" do return auto_cast fake_surface_support
@@ -399,10 +401,19 @@ init_tracked :: proc(p: ^Presenter, h: Handles, tracker: ^mem.Tracking_Allocator
 	return init(p, h, 64, 64)
 }
 
+// After destroy: no fake object, queue lock, or pending wait is left behind, and nothing leaked.
+expect_clean_destroy :: proc(t: ^testing.T, tracker: ^mem.Tracking_Allocator) {
+	testing.expect_value(t, fake.live, 0)
+	testing.expect_value(t, fake.lock_depth, 0)
+	testing.expect(t, !fake.queue_error)
+	testing.expect(t, !fake.sync_error)
+	testing.expect(t, !fake.destroyed_pending)
+	testing.expect_value(t, len(tracker.allocation_map), 0)
+}
+
 @(test)
 lifecycle_and_failure :: proc(t: ^testing.T) {
-	api := fake_device()
-	h := fake_handles(&api)
+	h := fake_handles()
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracker)
@@ -480,12 +491,7 @@ lifecycle_and_failure :: proc(t: ^testing.T) {
 
 	destroy(&p)
 	testing.expect_value(t, fake.queue_waits, 1)
-	testing.expect_value(t, fake.lock_depth, 0)
-	testing.expect(t, !fake.queue_error)
-	testing.expect(t, !fake.sync_error)
-	testing.expect(t, !fake.destroyed_pending)
-	testing.expect_value(t, fake.live, 0)
-	testing.expect_value(t, len(tracker.allocation_map), 0)
+	expect_clean_destroy(t, &tracker)
 
 	// Fail each fallible Vulkan operation used to initialize and present the first frame.
 	step_count := 0
@@ -507,12 +513,7 @@ lifecycle_and_failure :: proc(t: ^testing.T) {
 			testing.expect_value(t, fake.step, steps)
 		}
 		destroy(&p)
-		testing.expect_value(t, fake.live, 0)
-		testing.expect_value(t, fake.lock_depth, 0)
-		testing.expect(t, !fake.queue_error)
-		testing.expect(t, !fake.sync_error)
-		testing.expect(t, !fake.destroyed_pending)
-		testing.expect_value(t, len(tracker.allocation_map), 0)
+		expect_clean_destroy(t, &tracker)
 		if fail_at == 0 {
 			testing.expect_value(t, result, vk.Result.SUCCESS)
 			step_count = steps
@@ -546,8 +547,7 @@ fail_allocator_proc :: proc(
 
 @(test)
 init_out_of_memory :: proc(t: ^testing.T) {
-	api := fake_device()
-	h := fake_handles(&api)
+	h := fake_handles()
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracker)
@@ -578,8 +578,7 @@ init_out_of_memory :: proc(t: ^testing.T) {
 
 @(test)
 init_refusals :: proc(t: ^testing.T) {
-	api := fake_device()
-	h := fake_handles(&api)
+	h := fake_handles()
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracker)
@@ -623,8 +622,7 @@ init_refusals :: proc(t: ^testing.T) {
 
 @(test)
 incomplete_retry :: proc(t: ^testing.T) {
-	api := fake_device()
-	h := fake_handles(&api)
+	h := fake_handles()
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracker)
@@ -649,8 +647,7 @@ incomplete_retry :: proc(t: ^testing.T) {
 
 @(test)
 abandoned_frame :: proc(t: ^testing.T) {
-	api := fake_device()
-	h := fake_handles(&api)
+	h := fake_handles()
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracker)
@@ -678,8 +675,7 @@ abandoned_frame :: proc(t: ^testing.T) {
 
 @(test)
 no_queue_callbacks :: proc(t: ^testing.T) {
-	api := fake_device()
-	h := fake_handles(&api)
+	h := fake_handles()
 	h.lock = nil
 	h.unlock = nil
 	tracker: mem.Tracking_Allocator
@@ -705,8 +701,7 @@ no_queue_callbacks :: proc(t: ^testing.T) {
 
 @(test)
 swapchain_image_count :: proc(t: ^testing.T) {
-	api := fake_device()
-	h := fake_handles(&api)
+	h := fake_handles()
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracker)

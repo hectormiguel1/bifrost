@@ -58,7 +58,7 @@ when #config(BIFROST_WSI, false) {
 		return ev
 	}
 
-	@(private = "file")
+	@(private)
 	content_view :: proc(root: bf.Element, user: rawptr) {
 		bf.button(root, 1, "Content", {width = 120, height = 40})
 	}

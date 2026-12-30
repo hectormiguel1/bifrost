@@ -143,3 +143,26 @@ set_cursor :: proc(w: ^Window, hit: s.HitTestResult) {
 	w.shape = shape
 	if w.cursors[shape] != nil do _ = s.SetCursor(w.cursors[shape])
 }
+
+// Native drag notifications have no SDL click count. Pair consecutive title
+// presses in logical coordinates. Consume the pair so a third click starts over.
+TITLE_INTERVAL_NS :: 500_000_000
+
+Title_Press :: struct {
+	ns:   u64,
+	x, y: f32,
+	armed: bool,
+}
+
+title_pair :: proc(last: ^Title_Press, hit: s.HitTestResult, ns: u64, x, y: f32) -> bool {
+	if hit != .DRAGGABLE {
+		last^ = {}
+		return false
+	}
+	// X11 can report both core and XInput hit tests for the same press.
+	if last.ns != 0 && ns >= last.ns && ns - last.ns < 10_000_000 do return false
+	pair := last.armed && ns > last.ns && ns - last.ns <= TITLE_INTERVAL_NS &&
+	        abs(x - last.x) <= 5 && abs(y - last.y) <= 5
+	last^ = {ns, x, y, !pair}
+	return pair
+}

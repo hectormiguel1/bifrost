@@ -3,6 +3,15 @@ package view
 import "base:runtime"
 import "../layout"
 
+// Reason a component builder ran instead of replaying its cache.
+Rebuild_Reason :: enum u8 {
+	Update,         // explicit set_state, mark_dirty, or invalidate
+	Identity,       // first mount, key hash, model pointer, type, build or hash proc changed
+	Input,          // queried hover, press or focus state changed
+	Style_Viewport, // viewport, pixel ratio, fg, font_size or disabled changed
+	Non_Cacheable,  // dynamic builder, uncacheable output, or cache allocation failure
+}
+
 // Component IDs are unique within a UI, independent of interactive element IDs.
 // The builder emits children directly under parent. Keep model at a stable
 // address until unmounted or invalidated. The key covers all model inputs,
@@ -24,9 +33,11 @@ component :: proc(parent: Element, id: u64, $build: proc(Element, ^$T), model: ^
 		if err != nil {
 			if c != nil do free(c, ui.allocator)
 			component_dynamic(ui)
+			if ui.on_component_rebuild != nil do ui.on_component_rebuild(ui.on_component_rebuild_user, id, .Non_Cacheable)
 			build(parent, model)
 			return
 		}
+		c.id = id
 		c.nodes.allocator = ui.allocator
 		c.text.allocator = ui.allocator
 		c.children.allocator = ui.allocator
@@ -44,7 +55,10 @@ component :: proc(parent: Element, id: u64, $build: proc(Element, ^$T), model: ^
 // As with notify, call on the UI thread. Multiple requests coalesce.
 @(private)
 mark_dirty :: proc(ui: ^UI, id: u64) {
-	if c := ui.components[id]; c != nil do c.valid = false
+	if c := ui.components[id]; c != nil {
+		c.valid = false
+		c.dirty = true
+	}
 	notify(ui)
 }
 
@@ -67,15 +81,17 @@ Component_Node :: struct {
 	style: Style,
 	intrinsic: layout.Size,
 	image: u32,
+	keep_focus: bool,
 	parent, start, end: int,
 	live: int,
 }
 
 @(private)
 Component_Cache :: struct {
+	id: u64,
 	call: Component_Call,
 	gen, key, mount_id: u64,
-	valid: bool,
+	valid, dirty: bool,
 	viewport: Rect,
 	ratio: f32,
 	fg: Color,
@@ -105,6 +121,7 @@ register_id :: proc(ui: ^UI, id: u64, i: int) {
 visit_component :: proc(parent: Element, c: ^Component_Cache, call: Component_Call) {
 	ui := parent.ui
 	if c.gen == ui.frame_gen do panic("Component IDs must be unique within a view")
+	first := c.gen == 0
 	c.gen = ui.frame_gen
 	if c.call != call do c.mount_id = 0
 	key := call.hash(call.model)
@@ -117,7 +134,11 @@ visit_component :: proc(parent: Element, c: ^Component_Cache, call: Component_Ca
 		return
 	}
 
-	c.call, c.key, c.valid = call, key, true
+	if ui.on_component_rebuild != nil {
+		reason := rebuild_reason(ui, c, call, key, s, first)
+		ui.on_component_rebuild(ui.on_component_rebuild_user, c.id, reason)
+	}
+	c.call, c.key, c.valid, c.dirty = call, key, true, false
 	c.viewport, c.ratio = ui.viewport, ui.pixel_ratio
 	c.fg, c.font_size, c.disabled = s.fg, s.font_size, s.disabled
 	clear(&c.children)
@@ -130,6 +151,19 @@ visit_component :: proc(parent: Element, c: ^Component_Cache, call: Component_Ca
 	call.build(parent, call.model)
 	ui.recording = outer
 	if c.valid && !ui.stale do c.valid = save_component(parent, c, start)
+}
+
+@(private)
+rebuild_reason :: proc(ui: ^UI, c: ^Component_Cache, call: Component_Call, key: u64, s: ^Style, first: bool) -> Rebuild_Reason {
+	if ui.stale || c.dirty do return .Update
+	if first do return .Update if ui.invalidated else .Identity
+	if c.key != key || c.call != call do return .Identity
+	if c.viewport != ui.viewport || c.ratio != ui.pixel_ratio ||
+	   c.fg != s.fg || c.font_size != s.font_size || c.disabled != s.disabled {
+		return .Style_Viewport
+	}
+	if !query_fresh(ui, c) do return .Input
+	return .Non_Cacheable
 }
 
 // Store only builder output. A nested component occupies a gap between
@@ -167,7 +201,7 @@ save_component :: proc(parent: Element, c: ^Component_Cache, start: int) -> bool
 		if p < -1 do return false
 		offset := len(c.text)
 		if _, err := non_zero_append(&c.text, item.value); err != nil do return false
-		if _, err := non_zero_append(&c.nodes, Component_Node{s^, n.intrinsic, item.image, p, offset, len(c.text), 0}); err != nil do return false
+		if _, err := non_zero_append(&c.nodes, Component_Node{s^, n.intrinsic, item.image, item.keep_focus, p, offset, len(c.text), 0}); err != nil do return false
 		if local != nil do local[i-start] = len(c.nodes)
 		i += 1
 	}
@@ -191,7 +225,7 @@ replay_component :: proc(parent: Element, c: ^Component_Cache) {
 			n.live = i
 			p := parent.index if n.parent < 0 else c.nodes[n.parent].live
 			ui.nodes[i] = {parent = p, style = n.style.box, intrinsic = n.intrinsic}
-			ui.items[i] = {style = n.style, image = n.image, value = string(c.text[n.start:n.end])}
+			ui.items[i] = {style = n.style, image = n.image, value = string(c.text[n.start:n.end]), keep_focus = n.keep_focus}
 			if n.style.id != 0 do register_id(ui, n.style.id, i)
 		}
 		if part < len(c.children) {

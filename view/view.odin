@@ -83,6 +83,15 @@ Item :: struct {
 	dy:     f32,
 }
 
+// Execution phase of a UI instance on its owner thread.
+Phase :: enum u8 {
+	Idle,
+	Dispatch,
+	Build,
+	Paint,
+	Destroy,
+}
+
 UI :: struct {
 	updates: Updates,
 	font:      text.Font,
@@ -97,9 +106,12 @@ UI :: struct {
 	output:    []scene.Quad,
 	order:     [dynamic]int,
 	indices:   map[u64]int,
+	phase:     Phase,
 	building:  bool,
+	allocation_failed: bool,
 	dirty:     bool,
 	stale:     bool,
+	invalidated: bool,
 	close_requested: bool,
 	paged:     u64, // scroll container PageUp/PageDown keeps driving after focus is lost
 	releasing: u64, // primary pressed id before an .Up currently being dispatched
@@ -112,6 +124,9 @@ UI :: struct {
 	recording: ^Component_Cache,
 	layout_cache: Layout_Cache,
 	frame_time: time.Tick,
+	// Optional diagnostic called before each component rebuild; do not mutate UI or models.
+	on_component_rebuild:      proc(user: rawptr, id: u64, reason: Rebuild_Reason),
+	on_component_rebuild_user: rawptr,
 }
 
 init :: proc(ui: ^UI, allocator := context.allocator, font_data: []u8 = text.DEFAULT_FONT) -> bool {
@@ -136,8 +151,30 @@ init :: proc(ui: ^UI, allocator := context.allocator, font_data: []u8 = text.DEF
 	return true
 }
 
+// Current execution phase of ui, or .Idle when ui is nil.
+phase :: proc(ui: ^UI) -> Phase {
+	if ui == nil do return .Idle
+	return ui.phase
+}
+
+// Frame generation incremented by begin, or 0 when ui is nil.
+frame_generation :: proc(ui: ^UI) -> u64 {
+	if ui == nil do return 0
+	return ui.frame_gen
+}
+
+// True when ui is initialized and the caller is on its owner thread.
+is_ui_thread :: proc(ui: ^UI) -> bool {
+	return ui != nil && ui.font.ready && sync.current_thread_id() == ui.updates.owner
+}
+
 destroy :: proc(ui: ^UI) {
 	if ui == nil || !ui.font.ready do return
+	assert(is_ui_thread(ui), "destroy must run on the UI owner thread")
+	// An owner may abandon its unfinished frame during teardown.
+	assert(ui.phase == .Idle || (ui.phase == .Build && ui.building && ui.recording == nil), "destroy during a UI callback")
+	ui.phase = .Destroy
+	ui.updates.in_frame = true
 	ui.building = false
 	drain_updates(ui, discard = true)
 	sweep(ui, all = true)
@@ -174,9 +211,13 @@ invalidate :: proc(ui: ^UI) {
 
 // pixel_ratio is framebuffer pixels per logical unit. It only affects rasterization.
 begin :: proc(ui: ^UI, width, height: f32, style := Style{}, pixel_ratio: f32 = 1) -> Element {
-	assert(ui.font.ready && !ui.building)
+	assert(ui != nil && ui.font.ready && is_ui_thread(ui), "begin must run on an initialized UI owner thread")
+	assert(ui.phase == .Idle && !ui.building && !ui.updates.in_frame, "begin requires idle phase")
+	ui.phase = .Build
+	// Apply nested owner updates immediately until tree construction starts.
 	drain_updates(ui)
 	ui.updates.in_frame = true
+	ui.invalidated = ui.stale
 	if ui.stale do sweep_components(ui, all = true)
 	runtime.arena_free_all(&ui.frame)
 	ui.frame_time = time.tick_now()
@@ -186,6 +227,7 @@ begin :: proc(ui: ^UI, width, height: f32, style := Style{}, pixel_ratio: f32 = 
 	clear(&ui.items)
 	clear(&ui.indices)
 	ui.quads = nil
+	ui.allocation_failed = false
 	clear(&ui.storage)
 	ui.viewport = {0, 0, max(0, width), max(0, height)}
 	ui.pixel_ratio = pixel_ratio if 0 < pixel_ratio && pixel_ratio <= max(f32) else 1

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
+import { readTexture } from "./readback.mjs";
 
 const WIDTH = 900;
 const HEIGHT = 520;
@@ -221,14 +222,9 @@ if (process.env.WEBGPU_MODULE) {
   try {
     const { createWebGPUDriver } = await import(file("docs/renderer.js"));
     driver = await createWebGPUDriver(device, format, wasm);
-    const bytesPerRow = Math.ceil((WIDTH * 4) / 256) * 256;
     const texture = device.createTexture({
       size: { width: WIDTH, height: HEIGHT }, format,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
-    });
-    const readback = device.createBuffer({
-      size: bytesPerRow * HEIGHT,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
     if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
     try {
@@ -237,19 +233,7 @@ if (process.env.WEBGPU_MODULE) {
         wasm.web_config(page, 38, 0, 0.6);
         const { count } = settle(3);
         driver.draw(texture.createView(), count);
-        const encoder = device.createCommandEncoder();
-        encoder.copyTextureToBuffer({ texture }, { buffer: readback, bytesPerRow }, { width: WIDTH, height: HEIGHT });
-        device.queue.submit([encoder.finish()]);
-        await readback.mapAsync(GPUMapMode.READ);
-        const pixels = Buffer.alloc(WIDTH * HEIGHT * 4);
-        try {
-          const padded = new Uint8Array(readback.getMappedRange());
-          for (let y = 0; y < HEIGHT; y++) {
-            pixels.set(padded.subarray(y * bytesPerRow, y * bytesPerRow + WIDTH * 4), y * WIDTH * 4);
-          }
-        } finally {
-          readback.unmap();
-        }
+        const pixels = await readTexture(device, texture, WIDTH, HEIGHT);
         const colors = new Set();
         let nonEmpty = 0;
         for (let i = 0; i < pixels.length; i += 4) {
@@ -265,7 +249,6 @@ if (process.env.WEBGPU_MODULE) {
       }
       console.log(`WebGPU playground passed: ${summary.join(", ")} colors${shotsDir ? `; shots in ${shotsDir}` : ""}`);
     } finally {
-      readback.destroy();
       texture.destroy();
     }
   } finally {

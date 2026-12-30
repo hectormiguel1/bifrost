@@ -92,10 +92,15 @@ render_test_close_hook :: proc(r: ^Render, user: rawptr) {
 }
 
 @(private)
-render_test_open :: proc(t: ^testing.T, r: ^Render, f: ^Render_Test_Fake) -> bool {
+render_test_prepare :: proc(t: ^testing.T, r: ^Render, f: ^Render_Test_Fake) -> bool {
 	r.draw = render_test_draw
 	r.hooks.user = f
-	if !testing.expect(t, mailbox_init(&r.mail)) do return false
+	return testing.expect(t, mailbox_init(&r.mail))
+}
+
+@(private)
+render_test_open :: proc(t: ^testing.T, r: ^Render, f: ^Render_Test_Fake) -> bool {
+	if !render_test_prepare(t, r, f) do return false
 	if !testing.expect(t, render_start(r)) {
 		mailbox_destroy(&r.mail)
 		return false
@@ -253,18 +258,11 @@ render_set_image_without_device :: proc(t: ^testing.T) {
 }
 
 // Direct render_step calls: no thread, so retry and suboptimal state are deterministic.
-@(private)
-render_test_direct :: proc(t: ^testing.T, r: ^Render, f: ^Render_Test_Fake) -> bool {
-	r.draw = render_test_draw
-	r.hooks.user = f
-	return testing.expect(t, mailbox_init(&r.mail))
-}
-
 @(test)
 render_retry_not_bypassed :: proc(t: ^testing.T) {
 	r: Render
 	f := Render_Test_Fake{results = []vk.Result{.TIMEOUT}}
-	if !render_test_direct(t, &r, &f) do return
+	if !render_test_prepare(t, &r, &f) do return
 	defer mailbox_destroy(&r.mail)
 	render_test_publish(&r, 1, {1, 1})
 	before := time.tick_now()
@@ -289,7 +287,7 @@ render_retry_not_bypassed :: proc(t: ^testing.T) {
 render_suboptimal_rebuilds_once_per_extent :: proc(t: ^testing.T) {
 	r: Render
 	f := Render_Test_Fake{results = []vk.Result{.SUBOPTIMAL_KHR, .SUBOPTIMAL_KHR, .SUBOPTIMAL_KHR, .SUBOPTIMAL_KHR, .SUCCESS}}
-	if !render_test_direct(t, &r, &f) do return
+	if !render_test_prepare(t, &r, &f) do return
 	defer mailbox_destroy(&r.mail)
 	// First sighting at an extent: released (requested cleared) and retried.
 	render_test_publish(&r, 1, {4, 4})
@@ -321,7 +319,7 @@ render_suboptimal_rebuilds_once_per_extent :: proc(t: ^testing.T) {
 render_fatal_failure_notifies_main :: proc(t: ^testing.T) {
 	r: Render
 	f := Render_Test_Fake{results = []vk.Result{.ERROR_DEVICE_LOST}}
-	if !render_test_direct(t, &r, &f) do return
+	if !render_test_prepare(t, &r, &f) do return
 	defer mailbox_destroy(&r.mail)
 	wakes: int
 	context.user_ptr = &wakes
@@ -517,7 +515,7 @@ render_suboptimal_query_failure_accepts :: proc(t: ^testing.T) {
 render_out_of_date_releases_target :: proc(t: ^testing.T) {
 	r: Render
 	f := Render_Test_Fake{results = []vk.Result{.ERROR_OUT_OF_DATE_KHR, .SUCCESS}}
-	if !render_test_direct(t, &r, &f) do return
+	if !render_test_prepare(t, &r, &f) do return
 	defer mailbox_destroy(&r.mail)
 	render_test_publish(&r, 5, {5, 5})
 	testing.expect(t, render_step(&r) > 0)

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import {createRequire} from "node:module";
 import {createApp} from "../../build/web/examples/web/app.mjs";
+import {readTexture} from "./readback.mjs";
 
 const require = createRequire(new URL("../../build/web/examples/web/app.mjs", import.meta.url));
 const {create, globals} = await import(require.resolve("webgpu"));
@@ -21,23 +22,13 @@ const wasm = fs.readFileSync("build/web/examples/web/app.wasm");
 
 async function render(app, width, height, ratio, targetFormat = format) {
     const size = {width: width * ratio, height: height * ratio};
-    const bytesPerRow = size.width * 4;
-    assert.equal(bytesPerRow % 256, 0);
     const texture = device.createTexture({
         size, format: targetFormat, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
     });
-    const readback = device.createBuffer({
-        size: bytesPerRow * size.height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
     try {
         app.draw(texture.createView(), width, height, ratio);
-        const encoder = device.createCommandEncoder();
-        encoder.copyTextureToBuffer({texture}, {buffer: readback, bytesPerRow}, size);
-        device.queue.submit([encoder.finish()]);
-        await readback.mapAsync(GPUMapMode.READ);
-        return Buffer.from(new Uint8Array(readback.getMappedRange()));
+        return await readTexture(device, texture, size.width, size.height);
     } finally {
-        readback.destroy();
         texture.destroy();
     }
 }

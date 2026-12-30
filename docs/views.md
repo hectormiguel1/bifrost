@@ -14,9 +14,13 @@ A view builds the screen from your model. A button you build now can receive a c
 | A `field` editor or `Style.user` | The next `begin` or `destroy`, unless you invalidate the tree and the current callback has returned. |
 | A `Style.scroll` target, such as a list's `ui.Scroll` | Your model, for as long as the element is built. It must outlive each frame that uses it. |
 | Model and pointers stored in the desktop root style | `desktop.close` returns. |
-| Quads from `finish` | The next `begin`, destruction or reuse of the supplied output buffer, whichever comes first. |
+| Quads from `finish` or `finish_checked` | The next `begin`, destruction or reuse of the supplied output buffer, whichever comes first. |
 
 Use `ui.notify` when another frame is enough. Use `ui.invalidate` when the old tree can no longer handle input safely. For example, a delete button can mark the row for removal, invalidate the tree, and let the next view release the row. Invalidation suppresses later actions in the same input batch. It keeps focus but clears hover and capture. Clear any application-owned drag or held key at the same time, since its release event may never reach you.
+
+Call `quads, ok := ui.finish_checked(&app.ui, output)` to detect a failed frame. The output buffer is optional and `ok` is true for an empty frame. If the draw order, input targets or quad storage cannot grow, the call returns `nil, false` and invalidates the tree. Bifröst ignores dispatch during build and paint. Rebuild before handling new actions. Callback side effects remain, and other allocations can still fail outside this check. Your buffer can hold a prefix of the draw list after a failure, so consume only the returned quads. `ui.finish` returns nil on failure.
+
+Call `ui.phase(&app.ui)` to inspect the current `ui.Phase` (`.Idle`, `.Dispatch`, `.Build`, `.Paint`, or `.Destroy`), `ui.frame_generation(&app.ui)` for the generation incremented by `begin`, and `ui.is_ui_thread(&app.ui)` to check whether the caller owns an initialized UI. `begin`, `finish_checked`, `dispatch`, and `destroy` require the UI owner thread. `begin` enters `.Build` before draining queued updates, `finish_checked` runs layout, paint, and dropped-state cleanup in `.Paint` and restores `.Idle` on every return including failure, and `destroy` ignores nil or uninitialized UIs. The owner can abandon an unfinished frame at teardown. Never destroy the UI from a callback. Updates applied during the initial drain may update other mounted models synchronously. Calls from tree construction or paint queue for a later drain. `dispatch` ignores calls during `.Build`, `.Paint`, `.Destroy`, and nested `.Dispatch`.
 
 ## Mount a widget model
 
@@ -59,6 +63,20 @@ On the UI thread, copy `c.target` while the widget is mounted. Give the worker t
 
 An immediate update returns `.Applied` or `.Stale`. A deferred update returns `.Queued` on acceptance. If the target has gone away by the time the UI drains the queue, it drops the change without running the callback. The queue holds 64 pending changes. Handle `.Full` and `.Failed` at the call site. The queue copies values shallowly, so keep any referenced data alive until the change has run or been discarded.
 
+### Transfer owned payloads
+
+Use `ui.set_state_owned(target, payload, apply)` or `ui.set_state_owned(&model, payload, apply)` when the submitted value owns heap memory or another resource. The callback signature is `proc(self: ^T, value: C, disposition: ui.Update_Disposition)`.
+
+Refusals return `.Full` or `.Failed`, never invoke `apply`, and leave ownership of `payload` with the caller. Refusal happens when `target.ui` is `nil`, the UI is uninitialized or destroyed, `apply` is `nil`, allocating the queue node fails, or the shared 64-item queue is full.
+
+Accepted calls return `.Applied`, `.Stale`, or `.Queued`. Ownership transfers to Bifröst, and `apply` runs once on the UI thread with one `Update_Disposition`:
+
+- `.Applied`: `self` is the live mounted `^T`. Move `value` into the model and free any replaced model data. Bifröst marks the component dirty.
+- `.Stale`: `self` is `nil`. The target was unmounted, remounted, mismatched, or invalidated. Release `value`.
+- `.Discard`: `self` is `nil`. `destroy` discarded the queued item before draining. Release `value` and do not submit new updates.
+
+On the UI thread outside a frame, `set_state_owned` runs `apply` before returning `.Applied` or `.Stale`. On a worker thread or during a frame, an accepted call returns `.Queued` and runs `apply` during a later `flush_updates`, `begin`, or `destroy`. Because `apply` runs with the UI thread's `context`, carry the payload's allocator inside `value` or free with a known allocator. Join all senders before calling `destroy`.
+
 ## Layout and input
 
 Use [`grid`](../flow/flow.odin) to wrap cells of known widths. For a long list with different row heights, give `variable_list` a cumulative offset array. Three rows of heights 20, 30 and 10 use `{0, 20, 50, 60}`. Update the offsets when heights change. The list locates visible rows by binary search and builds two extra rows on either side where possible.
@@ -95,6 +113,20 @@ view :: proc(root: ui.Element, model: rawptr) {
 
 The example uses the [counter's imports](../examples/counter/main.odin). When a job reports progress, [wake the desktop loop](../desktop/README.md#requesting-a-frame) and update the model on the UI thread. Bifröst checks the key the next time the view runs.
 
+### Find out why a component rebuilt
+
+Set `ui.on_component_rebuild` to a procedure taking `(user: rawptr, id: u64, reason: bf.Rebuild_Reason)` and set `ui.on_component_rebuild_user` to your counter or trace state. The callback runs synchronously during the build. Record the reason without mutating the tree. Replays produce no callback. Leave it nil to skip diagnosis.
+
+| Reason | Check first |
+| --- | --- |
+| `.Update` | Explicit updates, dirty marks or invalidation |
+| `.Identity` | First mount or a change to the key, builder, model address or type |
+| `.Style_Viewport` | Viewport size, pixel ratio, foreground, font size or disabled state |
+| `.Input` | Hover, press or focus queried by the builder |
+| `.Non_Cacheable` | Dynamic output or unavailable cache storage |
+
+The [collection example](../examples/collection/) counts rebuilds while adding, reversing and removing rows. Each row keeps its own stable allocation and widget identity. Removal retires the model until the next completed build. A worker holds a copied target so a late result cannot update a replacement row.
+
 ### Choose the key
 
 - For a counter or a flat struct of scalars without padding, pass `ui.hash_bits` as the last argument. It reads the stored bits, including the sign of a floating-point zero.
@@ -123,7 +155,7 @@ The root view still runs on every requested frame. Reuse saves work such as form
 
 For playback controls, keep a [`Motion`](../animation/motion.odin) on the model. Start it with `motion_start` and sample it with `animate_motion` in the view. Pause, seek, reverse and resume against the same `ui.frame_time`. Paused and finished motions stop requesting frames. For a repeating animation, enable `motion_repeat` while the control is visible.
 
-A custom paint callback can use the [canvas drawing helpers](../drawing/drawing.odin) for lines, curves, polygon fills, gradients and layered shadows. They emit ordinary quads. Long paths and large gradients can add many quads to the draw list.
+A custom paint callback can use the [canvas drawing helpers](../drawing/drawing.odin) for lines, curves, polygon fills, gradients and layered shadows. They emit ordinary quads. Long paths and large gradients can add many quads to the draw list. A paint callback must not call `ui.begin` or `ui.dispatch`. Bifröst ignores a reentrant `ui.dispatch`.
 
 For each moving value, choose where to keep its progress.
 

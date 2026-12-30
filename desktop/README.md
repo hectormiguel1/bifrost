@@ -4,6 +4,8 @@
 
 If presentation stalls input, try `run_threaded`. The main thread still builds and paints the view. The render thread picks up the latest draw list, records commands and waits for presentation.
 
+Read `desktop.frame_status(&app)` on the UI thread to compare frame generations. `built` advances after a successful build. `published` advances when the mailbox takes the packet or the synchronous renderer finishes recording. `submitted` advances when presentation returns success or suboptimal. A newer packet can replace an unread one. Use a fence to decide when GPU resources can be reused.
+
 ## Threaded API
 
 ```odin
@@ -75,7 +77,9 @@ If `open_threaded`, `attach_threaded` or `attach_driver_threaded` fails after op
 
 The render thread inherits the caller's context. Use a thread-safe logger and allocators that outlive `close`. If you share a Vulkan queue, supply both `lock` and `unlock`. Release the lock before calling `close` or a synchronous `frame`, since each can take it again.
 
-Three slots let the main thread write a draw list while the renderer reads another. A newer frame can replace the third, pending list. Don't rely on every intermediate frame reaching the display. A list larger than `MAX_QUADS` (or an allocation failure growing a slot or atlas snapshot) makes `publish` return `.ERROR_OUT_OF_HOST_MEMORY`.
+Three slots let the main thread write a draw list while the renderer reads another. A newer frame can replace the third, pending list. Don't rely on every intermediate frame reaching the display.
+
+If [finish_checked](../docs/views.md) fails, `frame` returns `.ERROR_OUT_OF_HOST_MEMORY` and skips submission. Threaded `publish` returns the same error if the draw list exceeds `MAX_QUADS` or a slot or atlas snapshot cannot grow. These failures invalidate input for the failed tree and leave any pending packet available to the render thread. Input normally uses the latest finished tree, which can be newer than the image on screen.
 
 ## Resize and shutdown
 

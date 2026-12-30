@@ -14,7 +14,11 @@ static_assert(sizeof(Quad) == 92, "scene.Quad stride");
 struct Frame {
     float2 viewport;
     int2 atlas;
+    uint srgb;
+    uint pad;
 };
+static_assert(sizeof(Frame) == 24, "Frame size");
+static_assert(alignof(Frame) == 8, "Frame align");
 
 struct Vertex {
     float4 position [[position]];
@@ -61,6 +65,15 @@ static float coverage(const device uchar *pixels, int2 size, float2 uv) {
                mix(float(bottom[a.x]), float(bottom[b.x]), t.x), t.y) / 255.0f;
 }
 
+static float4 premultiply(float4 c, uint srgb) {
+    if (srgb != 0u) {
+        c.rgb = select(c.rgb / 12.92f,
+                       pow((c.rgb + 0.055f) / 1.055f, float3(2.4f)),
+                       c.rgb > float3(0.04045f));
+    }
+    return float4(c.rgb * c.a, c.a);
+}
+
 fragment float4 quad_fragment(Vertex v [[stage_in]], constant Frame &frame [[buffer(0)]],
                               const device uchar *pixels [[buffer(1)]]) {
     float2 extent = v.rect.zw * 0.5f;
@@ -73,14 +86,20 @@ fragment float4 quad_fragment(Vertex v [[stage_in]], constant Frame &frame [[buf
     float inner = saturate(0.5f - (dist + v.style.y) / aa);
     if (radius == 0 && v.style.y == 0) outer = inner = 1;
     float4 fill = v.fill;
-    if (v.glyph != 0) fill.a *= coverage(pixels, frame.atlas, v.uv);
-    float4 edge = v.edge;
-    fill.rgb *= fill.a;
-    edge.rgb *= edge.a;
-    return fill * inner + edge * (outer - inner);
+    if (v.glyph != 0) {
+        float ink = coverage(pixels, frame.atlas, v.uv);
+        if (frame.srgb != 0u) {
+            // Compensate for the uneven weight of dark and light strokes in linear blending.
+            float luma = dot(v.fill.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+            float weight = mix(0.62f, 1.6f, luma);
+            ink /= ink + (1.0f - ink) * weight;
+        }
+        fill.a *= ink;
+    }
+    return premultiply(fill, frame.srgb) * inner + premultiply(v.edge, frame.srgb) * (outer - inner);
 }
 
-fragment float4 image_fragment(Vertex v [[stage_in]],
+fragment float4 image_fragment(Vertex v [[stage_in]], constant Frame &frame [[buffer(0)]],
                                texture2d<float> source [[texture(0)]]) {
     float2 extent = v.rect.zw * 0.5f;
     float radius = clamp(v.style.x, 0.0f, min(extent.x, extent.y));
@@ -121,8 +140,5 @@ fragment float4 image_fragment(Vertex v [[stage_in]],
         sample_color = source.sample(source_sampler, v.uv, level(0.0f));
     }
     float4 fill = v.fill * sample_color;
-    float4 edge = v.edge;
-    fill.rgb *= fill.a;
-    edge.rgb *= edge.a;
-    return fill * inner + edge * (outer - inner);
+    return premultiply(fill, frame.srgb) * inner + premultiply(v.edge, frame.srgb) * (outer - inner);
 }

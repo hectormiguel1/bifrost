@@ -96,35 +96,25 @@ be_u32 :: proc(data: []u8, off: int) -> u64 {
 // before stb_truetype (pointer-only, trusted data) reads past it.
 @(private)
 valid_sfnt :: proc(data: []u8, off: int) -> bool {
-	if off < 0 || off > len(data) || len(data) - off < 12 {
-		return false
-	}
+	if off < 0 || off > len(data) || len(data) - off < 12 do return false
 	tag := be_u32(data, off)
 	if tag == 0x74746366 { // 'ttcf': validate first font offset
-		if off != 0 || len(data) < 16 {
-			return false
-		}
+		if off != 0 || len(data) < 16 do return false
 		font_count := be_u32(data, 8)
 		if font_count < 1 || font_count > u64((len(data) - 12) / 4) { return false }
 		font_off := be_u32(data, 12)
-		if font_off < 16 || font_off > u64(len(data) - 12) {
-			return false
-		}
+		if font_off < 16 || font_off > u64(len(data) - 12) do return false
 		return valid_sfnt(data, int(font_off))
 	}
 	if tag != 0x00010000 && tag != 0x74727565 && tag != 0x4F54544F { // 1.0, 'true', 'OTTO'
 		return false
 	}
 	num := be_u16(data, off + 4)
-	if num == 0 || num > (len(data) - off - 12) / 16 {
-		return false
-	}
+	if num == 0 || num > (len(data) - off - 12) / 16 do return false
 	for i in 0 ..< num {
 		rec := off + 12 + i * 16
 		table_off, table_len := be_u32(data, rec + 8), be_u32(data, rec + 12)
-		if table_off > u64(len(data)) || table_len > u64(len(data)) - table_off {
-			return false
-		}
+		if table_off > u64(len(data)) || table_len > u64(len(data)) - table_off do return false
 	}
 	return true
 }
@@ -193,9 +183,7 @@ pack :: proc(font: ^Font, info: ^stbtt.fontinfo, bold: ^stbtt.fontinfo, allocato
 // initializes info. Data must be trusted: stb_truetype reads pointers only.
 @(private)
 load_face :: proc(data: []u8, info: ^stbtt.fontinfo) -> bool {
-	if !valid_sfnt(data, 0) {
-		return false
-	}
+	if !valid_sfnt(data, 0) do return false
 	validated_offset := 0
 	if be_u32(data, 0) == 0x74746366 {
 		validated_offset = int(be_u32(data, 12))
@@ -224,14 +212,10 @@ bake_metrics :: proc(info: ^stbtt.fontinfo, advances: ^[NUM_GLYPHS]f32, strikes:
 // Re-initializing a live Font destroys its previous atlas first.
 // Returns false on empty/invalid data; font is left zeroed.
 init :: proc(font: ^Font, data: []u8 = DEFAULT_FONT, allocator := context.allocator) -> bool {
-	if font == nil {
-		return false
-	}
+	if font == nil do return false
 	destroy(font)
 	info, bold_info, mono_info: stbtt.fontinfo
-	if !load_face(data, &info) {
-		return false
-	}
+	if !load_face(data, &info) do return false
 	bold, mono: ^stbtt.fontinfo
 	if string(data) == string(DEFAULT_FONT) {
 		if !load_face(DEFAULT_BOLD_FONT, &bold_info) || !load_face(DEFAULT_MONO_FONT, &mono_info) {
@@ -264,9 +248,7 @@ init :: proc(font: ^Font, data: []u8 = DEFAULT_FONT, allocator := context.alloca
 }
 
 destroy :: proc(font: ^Font) {
-	if font == nil {
-		return
-	}
+	if font == nil do return
 	cjk_destroy(font)
 	if font.pixels != nil {
 		delete(font.pixels, font.allocator)
@@ -316,9 +298,7 @@ strike_glyphs :: proc(font: ^Font, face: int, target: f32) -> (glyphs: ^[NUM_GLY
 // bold and mono fall back to regular when the font has no such face. Runes past
 // Latin-1 use the CJK fallback, which may rasterize them into font.
 measure :: proc(font: ^Font, value: string, size: f32, bold := false, mono := false) -> (w, h: f32) {
-	if font == nil || !font.ready || size <= 0 || len(value) == 0 {
-		return 0, 0
-	}
+	if font == nil || !font.ready || size <= 0 || len(value) == 0 do return 0, 0
 	ratio := size / BAKE_SIZE
 	adv := &font.advances[face_of(font, bold, mono)]
 	line_w, consumed := ascii_prefix(adv, value, ratio)

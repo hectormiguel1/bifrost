@@ -4,7 +4,7 @@ Bifröst is a declarative UI toolkit for Odin. The same view can run on differen
 
 **[Open the engine playground](https://hectormiguel1.github.io/bifrost/)** to inspect a layout, draw a scene, compare easing curves, or scroll through 100,000 rows. For ready-made controls, open the [Bifröst UI widget gallery](https://hectormiguel1.github.io/bifrost-ui/).
 
-[Quick start](#quick-start) · [Platform support](#platform-support) · [Renderers](docs/renderers.md) · [Animation](#animating-a-widget) · [Architecture](docs/architecture.md) · [Writing views](docs/views.md) · [Embedding](docs/embedding.md) · [Render thread](desktop/README.md) · [DXVK](docs/dxvk.md) · [Performance](docs/performance.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[Quick start](#quick-start) · [Platform support](#platform-support) · [Renderers](docs/renderers.md) · [Animation](#animating-a-widget) · [Architecture](docs/architecture.md) · [Writing views](docs/views.md) · [Embedding](docs/embedding.md) · [Render thread](desktop/README.md) · [DXVK](docs/dxvk.md) · [Performance](docs/performance.md) · [Text and accessibility roadmap](docs/text-and-accessibility.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 ![Color studio built with Bifröst. The painted hills respond to the palette swatches and RGB sliders.](docs/studio.png)
 

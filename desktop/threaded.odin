@@ -92,20 +92,32 @@ publish :: proc(app: ^App, view: View, model: rawptr = nil) -> vk.Result {
 		p.count = 0
 		p.framebuffer = {}
 		p.width, p.height = 0, 0
+		p.frame_id = 0
 		mailbox_publish(&r.mail)
 		render_wake(r)
 		return .NOT_READY
 	}
 	root := bifrost.begin(&app.ui, f32(w), f32(h), app.root, f32(extent.height) / f32(h))
 	view(root, model)
-	quads := bifrost.finish(&app.ui, p.storage)
+	quads, finished := bifrost.finish_checked(&app.ui, p.storage)
+	if !finished do return .ERROR_OUT_OF_HOST_MEMORY
+	frame_id := app.ui.frame_gen
+	app.frame_built = frame_id
 	stored := packet_store(&r.mail, p, quads)
 	app.ui.quads = nil
-	if !stored do return .ERROR_OUT_OF_HOST_MEMORY
+	if !stored {
+		bifrost.invalidate(&app.ui)
+		return .ERROR_OUT_OF_HOST_MEMORY
+	}
 	p.width, p.height = f32(w), f32(h)
 	p.framebuffer = extent
-	if !mailbox_store_atlas(&r.mail, app.ui.font.pixels, app.ui.font.atlas_gen) do return .ERROR_OUT_OF_HOST_MEMORY
+	if !mailbox_store_atlas(&r.mail, app.ui.font.pixels, app.ui.font.atlas_gen) {
+		bifrost.invalidate(&app.ui)
+		return .ERROR_OUT_OF_HOST_MEMORY
+	}
+	p.frame_id = frame_id
 	mailbox_publish(&r.mail)
+	app.frame_published = frame_id
 	render_wake(r)
 	return .SUCCESS
 }

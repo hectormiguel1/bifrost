@@ -25,6 +25,10 @@ Options :: struct {
 	fullscreen_shortcut: bool,
 }
 
+when ODIN_OS != .Linux {
+	@(private) Title_Input :: struct {}
+}
+
 // Keep the window at a stable address from create through destroy. SDL's
 // native hit test uses it to match the current logical UI scale.
 Window :: struct {
@@ -38,6 +42,8 @@ Window :: struct {
 	model:   rawptr,
 	style:   bf.Style,
 	hover, pressed: Control,
+	title_input: Title_Input,
+	title_press: Title_Press,
 	buttons: bit_set[bf.Button],
 	keys:    [512]Maybe(input.Key),
 	cursors: [s.SystemCursor]^s.Cursor,
@@ -78,6 +84,9 @@ create :: proc(w: ^Window, options: Options) -> (result: vk.Result) {
 		if !w.client && !s.SetWindowBordered(win, true) do return .ERROR_INITIALIZATION_FAILED
 		if w.client && !s.SetWindowMinimumSize(win, 176, 72) do return .ERROR_INITIALIZATION_FAILED
 	}
+	when ODIN_OS == .Linux {
+		if w.client && string(s.GetCurrentVideoDriver()) == "wayland" do observe_title(w)
+	}
 	if !s.StartTextInput(win) do return .ERROR_INITIALIZATION_FAILED
 	return .SUCCESS
 }
@@ -85,6 +94,7 @@ create :: proc(w: ^Window, options: Options) -> (result: vk.Result) {
 // Call after desktop.close and after releasing any borrowed Vulkan surface.
 destroy :: proc(w: ^Window) {
 	if w == nil || w.handle == nil do return
+	when ODIN_OS == .Linux { stop_title(w) }
 	host.close_vulkan(&w.host)
 	_ = s.StopTextInput(w.handle)
 	reset_cursor(w)

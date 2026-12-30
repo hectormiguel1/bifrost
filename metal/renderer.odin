@@ -6,20 +6,25 @@ import MTL "vendor:darwin/Metal"
 import NS "core:sys/darwin/Foundation"
 
 // Experimental Metal backend. Pipelines target single-sample BGRA8Unorm
-// (default) or RGBA8Unorm color attachments with premultiplied alpha blending.
+// (default), RGBA8Unorm, BGRA8Unorm_sRGB, or RGBA8Unorm_sRGB color
+// attachments with premultiplied alpha blending.
 Renderer :: struct {
 	device:         ^MTL.Device,
 	pipeline:       ^MTL.RenderPipelineState,
 	image_pipeline: ^MTL.RenderPipelineState,
+	srgb:           bool,
 }
 
 @(private)
-Frame :: struct {
+Frame :: struct #align(8) {
 	viewport: [2]f32,
 	atlas:    [2]i32,
+	srgb:     u32,
+	pad:      u32,
 }
 
-#assert(size_of(Frame) == 16)
+#assert(size_of(Frame) == 24)
+#assert(align_of(Frame) == 8)
 #assert(size_of(scene.Quad) == 92)
 
 @(private)
@@ -35,7 +40,8 @@ init_renderer :: proc(
 	error_out: ^^NS.Error = nil,
 ) -> (r: Renderer, ok: bool) {
 	if error_out != nil do error_out^ = nil
-	if device == nil || (format != .BGRA8Unorm && format != .RGBA8Unorm) do return
+	is_srgb := format == .BGRA8Unorm_sRGB || format == .RGBA8Unorm_sRGB
+	if device == nil || (format != .BGRA8Unorm && format != .RGBA8Unorm && !is_srgb) do return
 	source := NS.String.alloc()->initWithOdinString(#load("quad.metal", string))
 	if source == nil do return
 	defer source->release()
@@ -79,7 +85,7 @@ init_renderer :: proc(
 		pipeline->release()
 		return
 	}
-	return {device = device, pipeline = pipeline, image_pipeline = image_pipeline}, true
+	return {device = device, pipeline = pipeline, image_pipeline = image_pipeline, srgb = is_srgb}, true
 }
 
 release_renderer :: proc(r: ^Renderer) {
@@ -134,9 +140,10 @@ draw :: proc(
 
 	buffer, count, ok := upload(u, quads)
 	if !ok do return false
-	frame := Frame{viewport, atlas_size}
+	frame := Frame{viewport = viewport, atlas = atlas_size, srgb = 1 if r.srgb else 0}
 	encoder->setVertexBuffer_offset_atIndex(buffer, 0, 0)
 	encoder->setVertexBytes(&frame, size_of(Frame), 1)
+	encoder->setFragmentBytes(&frame, size_of(Frame), 0)
 	bound_pipeline: ^MTL.RenderPipelineState
 	quad_bound := false
 	for first := 0; first < count; {
@@ -149,7 +156,6 @@ draw :: proc(
 				bound_pipeline = r.pipeline
 			}
 			if !quad_bound {
-				encoder->setFragmentBytes(&frame, size_of(Frame), 0)
 				// Metal requires a valid binding even when no glyph reads the atlas.
 				encoder->setFragmentBuffer(atlas_buffer if atlas_buffer != nil else buffer, 0, 1)
 				quad_bound = true

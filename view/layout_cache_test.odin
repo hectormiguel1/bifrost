@@ -79,3 +79,25 @@ layout_cache_recomputes_on_node_count :: proc(t: ^testing.T) {
 	testing.expect_value(t, nodes[2].bounds.h, f32(20))
 	destroy_layout_cache(&cache)
 }
+
+// Node 1 is restored from the cache before node 2 misses, and the miss must still resize it.
+@(test)
+layout_cache_miss_resizes_restored_flex_sibling :: proc(t: ^testing.T) {
+	cache: Layout_Cache
+	nodes := [?]layout.Node{
+		{parent = -1, style = {direction = .Row}},
+		{parent = 0, style = {grow = 1}},
+		{parent = 0, style = {width = 20}},
+	}
+	viewport := Rect{0, 0, 120, 80}
+	layout_cache_compute(&cache, nodes[:], viewport, context.allocator)
+	testing.expect_value(t, nodes[1].bounds.w, f32(100))
+	nodes[2].style.width = 60
+	layout_cache_compute(&cache, nodes[:], viewport, context.allocator)
+	fresh := nodes
+	for &node in fresh do node.scratch = {}
+	layout.compute(fresh[:], viewport)
+	testing.expect_value(t, nodes[1].bounds.w, f32(60))
+	for node, i in nodes do testing.expect_value(t, node.bounds, fresh[i].bounds)
+	destroy_layout_cache(&cache)
+}

@@ -29,6 +29,7 @@ gate_token=""
 inner_run=0
 xvfb_pid=""
 xvfb_run=""
+openbox_pid=""
 # Per stage (compile and run). A stage over this limit is killed and fails the gate.
 stage_limit=1200
 # Intel lane caps: the nested session as a whole (six stage limits; a full run is many short stages), and the
@@ -59,6 +60,10 @@ cleanup() {
     if [[ -n $hw_pid ]]; then kill_session "$hw_pid"; fi
     # Private homes, runtime dir and sockets go. Logs stay in $hw_run.
     if [[ -n $hw_run ]]; then rm -rf -- "$hw_run/xdg"; fi
+    if [[ -n $openbox_pid ]]; then
+        kill -TERM "$openbox_pid" 2>/dev/null || true
+        wait "$openbox_pid" 2>/dev/null || true
+    fi
     if [[ -n $xvfb_pid ]]; then
         kill -TERM "$xvfb_pid" 2>/dev/null || true
         wait "$xvfb_pid" 2>/dev/null || true
@@ -248,7 +253,7 @@ live=(-define:BIFROST_GPU=true -define:BIFROST_WSI=true)
 # that the Intel lane's session already started (inner_run). The caller's DISPLAY, WAYLAND_DISPLAY and XAUTHORITY
 # are never used. The Xvfb gets its own cookie (-auth) and no TCP listener, and its cookie isolation is checked.
 start_private_xvfb() {
-    local host=${DISPLAY:-} number="" i cookie
+    local host=${DISPLAY:-} number="" i cookie ready supported
     if ! command -v Xvfb >/dev/null 2>&1; then
         echo "non-unit Linux runs need Xvfb on PATH. No display was used." >&2
         return 1
@@ -281,6 +286,33 @@ start_private_xvfb() {
         echo "private Xvfb cookie check failed" >&2
         return 1
     }
+    if [[ ${BIFROST_CI_OPENBOX:-} == 1 ]]; then
+        for tool in openbox xprop; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "BIFROST_CI_OPENBOX=1 needs $tool on PATH" >&2; return 1; }
+        done
+        env -u WAYLAND_DISPLAY DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" openbox --sm-disable \
+            >"$xvfb_run/openbox.log" 2>&1 &
+        openbox_pid=$!
+        ready=0
+        for ((i = 0; i < 50; i++)); do
+            if ! kill -0 "$openbox_pid" 2>/dev/null; then
+                echo "openbox exited before publishing _NET_WM_STATE_FULLSCREEN on $DISPLAY; see $xvfb_run/openbox.log" >&2
+                tail -n 20 "$xvfb_run/openbox.log" >&2 2>/dev/null || true
+                return 1
+            fi
+            if supported=$(xprop -root _NET_SUPPORTED 2>/dev/null) && grep -q '_NET_WM_STATE_FULLSCREEN' <<<"$supported"; then
+                ready=1
+                break
+            fi
+            sleep 0.1
+        done
+        if (( ! ready )); then
+            echo "openbox did not publish _NET_WM_STATE_FULLSCREEN on $DISPLAY within 5s; see $xvfb_run/openbox.log" >&2
+            tail -n 20 "$xvfb_run/openbox.log" >&2 2>/dev/null || true
+            return 1
+        fi
+        echo "openbox: _NET_WM_STATE_FULLSCREEN ready on $DISPLAY"
+    fi
     echo "display: private Xvfb $DISPLAY, cookie checked"
 }
 

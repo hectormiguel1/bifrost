@@ -1,5 +1,6 @@
 package desktop
 
+@(require) import "base:runtime"
 import "core:c"
 @(require) import "core:math/bits"
 @(require) import "core:mem"
@@ -12,6 +13,7 @@ import "core:c"
 @(require) import ui ".."
 @(require) import "../host"
 @(require) import "../present"
+@(require) import "../scene"
 
 // The render thread inherits context.user_ptr, so wake needs no global test state.
 @(test)
@@ -158,6 +160,15 @@ when #config(BIFROST_WSI, false) {
 	@(private)
 	threaded_test_hooks :: proc(f: ^Threaded_Probe) -> Render_Hooks {
 		return {user = f, poll = threaded_test_poll, close = threaded_test_close}
+	}
+
+	@(private)
+	threaded_test_open :: proc(
+		t: ^testing.T, app: ^App, title: string, hooks := Render_Hooks{},
+		width := 240, height := 160,
+	) -> bool {
+		options := Options{title = title, width = width, height = height, hidden = true}
+		return testing.expect_value(t, open_threaded(app, options, hooks), vk.Result.SUCCESS)
 	}
 
 	@(private)
@@ -391,8 +402,7 @@ when #config(BIFROST_WSI, false) {
 	threaded_frames_presented :: proc(t: ^testing.T) {
 		probe := Threaded_Probe{hold = true}
 		app: App
-		options := Options{title = "Bifröst presented", width = 240, height = 160, hidden = true}
-		if !testing.expect_value(t, open_threaded(&app, options, threaded_test_hooks(&probe)), vk.Result.SUCCESS) do return
+		if !threaded_test_open(t, &app, "Bifröst presented", threaded_test_hooks(&probe)) do return
 		defer close(&app)
 		// Render is parked in poll: publish must return without waiting for it.
 		for _ in 0 ..< 50 {
@@ -409,8 +419,7 @@ when #config(BIFROST_WSI, false) {
 	threaded_pump_paces_animation :: proc(t: ^testing.T) {
 		probe := Threaded_Probe{hold = true}
 		app: App
-		options := Options{title = "Bifröst pacing", width = 240, height = 160, hidden = true}
-		if !testing.expect_value(t, open_threaded(&app, options, threaded_test_hooks(&probe)), vk.Result.SUCCESS) do return
+		if !threaded_test_open(t, &app, "Bifröst pacing", threaded_test_hooks(&probe)) do return
 		defer close(&app)
 		calls: int
 		testing.expect_value(t, publish(&app, threaded_test_animate, &calls), vk.Result.SUCCESS)
@@ -439,8 +448,7 @@ when #config(BIFROST_WSI, false) {
 	threaded_resize_follows_framebuffer :: proc(t: ^testing.T) {
 		probe: Threaded_Probe
 		app: App
-		options := Options{title = "Bifröst resize", width = 240, height = 160, hidden = true}
-		if !testing.expect_value(t, open_threaded(&app, options, threaded_test_hooks(&probe)), vk.Result.SUCCESS) do return
+		if !threaded_test_open(t, &app, "Bifröst resize", threaded_test_hooks(&probe)) do return
 		defer close(&app)
 		fw, fh := glfw.GetFramebufferSize(app.window)
 		testing.expect(t, threaded_test_await(&app, &probe, u32(fw), u32(fh)))
@@ -452,8 +460,7 @@ when #config(BIFROST_WSI, false) {
 	threaded_close_in_flight :: proc(t: ^testing.T) {
 		probe: Threaded_Probe
 		app: App
-		options := Options{title = "Bifröst in flight", width = 240, height = 160, hidden = true}
-		if !testing.expect_value(t, open_threaded(&app, options, threaded_test_hooks(&probe)), vk.Result.SUCCESS) do return
+		if !threaded_test_open(t, &app, "Bifröst in flight", threaded_test_hooks(&probe)) do return
 		fw, fh := glfw.GetFramebufferSize(app.window)
 		testing.expect_value(t, publish(&app, threaded_test_view), vk.Result.SUCCESS)
 		testing.expect(t, threaded_test_await(&app, &probe, u32(fw), u32(fh)))
@@ -470,8 +477,7 @@ when #config(BIFROST_WSI, false) {
 		for _ in 0 ..< 20 {
 			probe: Threaded_Probe
 			app: App
-			options := Options{title = "Bifröst immediate", width = 240, height = 160, hidden = true}
-			if !testing.expect_value(t, open_threaded(&app, options, threaded_test_hooks(&probe)), vk.Result.SUCCESS) do return
+			if !threaded_test_open(t, &app, "Bifröst immediate", threaded_test_hooks(&probe)) do return
 			close(&app)
 			testing.expect_value(t, sync.atomic_load(&probe.closes), u64(1))
 			testing.expect_value(t, sync.atomic_load(&probe.early), u64(0))
@@ -484,9 +490,8 @@ when #config(BIFROST_WSI, false) {
 		for _ in 0 ..< 8 {
 			probe: Idle_Probe
 			app: App
-			options := Options{title = "Bifröst idle", width = 240, height = 160, hidden = true}
 			hooks := Render_Hooks{user = &probe, poll = threaded_test_idle_poll, close = threaded_test_idle_close}
-			if !testing.expect_value(t, open_threaded(&app, options, hooks), vk.Result.SUCCESS) do return
+			if !threaded_test_open(t, &app, "Bifröst idle", hooks) do return
 			close(&app)
 			testing.expect_value(t, probe.result, vk.Result.SUCCESS)
 			testing.expect_value(t, probe.closes, 1)
@@ -497,8 +502,7 @@ when #config(BIFROST_WSI, false) {
 	threaded_repaint_publishes_while_pending :: proc(t: ^testing.T) {
 		probe := Threaded_Probe{hold = true}
 		app: App
-		options := Options{title = "Bifröst repaint", width = 240, height = 160, hidden = true}
-		if !testing.expect_value(t, open_threaded(&app, options, threaded_test_hooks(&probe)), vk.Result.SUCCESS) do return
+		if !threaded_test_open(t, &app, "Bifröst repaint", threaded_test_hooks(&probe)) do return
 		defer close(&app)
 		calls: int
 		testing.expect_value(t, publish(&app, threaded_test_animate, &calls), vk.Result.SUCCESS)
@@ -513,8 +517,7 @@ when #config(BIFROST_WSI, false) {
 	@(test)
 	threaded_pump_sleeps_when_idle :: proc(t: ^testing.T) {
 		app: App
-		options := Options{title = "Bifröst idle pump", width = 240, height = 160, hidden = true}
-		if !testing.expect_value(t, open_threaded(&app, options), vk.Result.SUCCESS) do return
+		if !threaded_test_open(t, &app, "Bifröst idle pump") do return
 		defer close(&app)
 		testing.expect_value(t, publish(&app, threaded_test_view), vk.Result.SUCCESS)
 		done: bool
@@ -535,8 +538,7 @@ when #config(BIFROST_WSI, false) {
 	threaded_acquire_wakes_pump :: proc(t: ^testing.T) {
 		probe := Threaded_Probe{hold = true}
 		app: App
-		options := Options{title = "Bifröst acquire wake", width = 240, height = 160, hidden = true}
-		if !testing.expect_value(t, open_threaded(&app, options, threaded_test_hooks(&probe)), vk.Result.SUCCESS) do return
+		if !threaded_test_open(t, &app, "Bifröst acquire wake", threaded_test_hooks(&probe)) do return
 		defer close(&app)
 		calls: int
 		testing.expect_value(t, publish(&app, threaded_test_animate, &calls), vk.Result.SUCCESS)
@@ -640,8 +642,7 @@ when #config(BIFROST_WSI, false) {
 
 		probe: Threaded_Probe
 		app: App
-		options := Options{title = "Bifröst frame", width = 240, height = 160, hidden = true}
-		if !testing.expect_value(t, open_threaded(&app, options, threaded_test_hooks(&probe)), vk.Result.SUCCESS) do return
+		if !threaded_test_open(t, &app, "Bifröst frame", threaded_test_hooks(&probe)) do return
 		defer close(&app)
 		testing.expect_value(t, frame(&app, threaded_test_view), vk.Result.SUCCESS)
 		testing.expect_value(t, set_image(&app, 1, {3, 4, .SHADER_READ_ONLY_OPTIMAL}), vk.Result.ERROR_INITIALIZATION_FAILED)
@@ -696,6 +697,61 @@ when !#config(BIFROST_WSI, false) {
 		testing.expect_value(t, publish(&app, headless_view, &calls), vk.Result.ERROR_DEVICE_LOST)
 		testing.expect_value(t, calls, 0)
 		testing.expect(t, !mailbox_pending(&r.mail))
+	}
+
+	@(private)
+	publish_oom_boxes :: proc(root: ui.Element, model: rawptr) {
+		ui.div(root, {bg = ui.rgb(0xc00000), width = 10, height = 10})
+		ui.div(root, {bg = ui.rgb(0x0000c0), width = 10, height = 10})
+	}
+
+	@(test)
+	publish_allocation_failure_keeps_pending_packet :: proc(t: ^testing.T) {
+		app: App
+		if !testing.expect(t, ui.init(&app.ui)) do return
+		defer ui.destroy(&app.ui)
+		app.driver.size = proc(_: rawptr) -> (w, h: c.int, extent: vk.Extent2D, ok: bool) {
+			return 100, 100, {100, 100}, true
+		}
+		r: Render
+		if !testing.expect(t, mailbox_init(&r.mail, 1)) do return
+		defer mailbox_destroy(&r.mail)
+		app.render = &r
+		// Known good frame the render thread has not taken yet.
+		want := scene.Quad{bounds = {1, 2, 3, 4}}
+		seed := mailbox_write(&r.mail)
+		seed.count = 1
+		seed.width, seed.height = 7, 5
+		seed.framebuffer = {11, 13}
+		seed.storage[0] = want
+		mailbox_publish(&r.mail)
+		// Fail the spill from the one-quad packet into owned UI storage.
+		storage_alloc := app.ui.storage.allocator
+		app.ui.storage.allocator = runtime.nil_allocator()
+		result := publish(&app, publish_oom_boxes)
+		app.ui.storage.allocator = storage_alloc
+		testing.expect_value(t, result, vk.Result.ERROR_OUT_OF_HOST_MEMORY)
+		testing.expect(t, app.ui.stale && mailbox_pending(&r.mail))
+
+		// Now let finish succeed but fail packet growth, then atlas snapshotting.
+		mail_alloc := r.mail.allocator
+		r.mail.allocator = runtime.nil_allocator()
+		defer r.mail.allocator = mail_alloc
+		testing.expect_value(t, publish(&app, publish_oom_boxes), vk.Result.ERROR_OUT_OF_HOST_MEMORY)
+		testing.expect(t, len(app.ui.storage) == 2 && app.ui.stale && mailbox_pending(&r.mail))
+		app.ui.font.atlas_gen += 1
+		app.root.bg = ui.rgb(0x132338)
+		testing.expect_value(t, publish(&app, proc(_: ui.Element, _: rawptr) {}), vk.Result.ERROR_OUT_OF_HOST_MEMORY)
+		testing.expect(t, app.ui.stale && mailbox_pending(&r.mail))
+
+		// All three failures leave the original packet intact.
+		testing.expect(t, mailbox_acquire(&r.mail))
+		read := mailbox_read(&r.mail)
+		testing.expect_value(t, read.count, 1)
+		testing.expect_value(t, read.width, f32(7))
+		testing.expect_value(t, read.height, f32(5))
+		testing.expect_value(t, read.framebuffer, vk.Extent2D{11, 13})
+		testing.expect(t, read.storage[0] == want)
 	}
 
 	// The fail_at-th allocation fails and the rest are forwarded. Zero-size requests are not counted.

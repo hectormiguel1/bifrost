@@ -55,14 +55,22 @@ reveal_focus :: proc(ui: ^UI) -> bool {
 		}
 	}
 	// Keep hit testing current for the rest of this event batch.
-	if changed do arrange(ui)
+	if changed && !arrange(ui) {
+		invalidate(ui)
+		return false
+	}
 	return changed
 }
 
 // Route against the most recently finished tree. The next frame reflects
 // changes made by callbacks. Do not rebuild the tree inside a callback.
 dispatch :: proc(ui: ^UI, event: Event) -> Result {
-	assert(!ui.building)
+	if ui == nil || !ui.font.ready do return {}
+	assert(is_ui_thread(ui), "dispatch must run on the UI owner thread")
+	if ui.phase != .Idle || ui.updates.in_frame || ui.building do return {}
+	prev_phase := ui.phase
+	ui.phase = .Dispatch
+	defer ui.phase = prev_phase
 	if ui.stale {
 		// Input bookkeeping only. Keep focus for overlays that treat clear focus as Escape.
 		focused := ui.state.focused

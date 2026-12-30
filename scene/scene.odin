@@ -17,6 +17,20 @@ Quad :: struct {
 	image:                u32, // One-based sampled image index. Zero selects the glyph atlas or solid color.
 }
 
+// Wire ABI for renderers that read Quad bytes directly. Bump with any layout or semantic change.
+QUAD_ABI_VERSION :: 1
+
+#assert(size_of(Quad) == 92)
+#assert(align_of(Quad) == 4)
+#assert(offset_of(Quad, bounds) == 0)
+#assert(offset_of(Quad, clip) == 16)
+#assert(offset_of(Quad, color) == 32)
+#assert(offset_of(Quad, border_color) == 48)
+#assert(offset_of(Quad, radius) == 64)
+#assert(offset_of(Quad, border_width) == 68)
+#assert(offset_of(Quad, uv) == 72)
+#assert(offset_of(Quad, image) == 88)
+
 rgb :: proc(hex: u32) -> Color {
 	return rgba(hex << 8 | 255)
 }

@@ -479,3 +479,94 @@ pointer_keeps_editor_focus :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.clicked, u64(12))
 	testing.expect_value(t, ui.state.focused, u64(11))
 }
+
+@(test)
+finish_checked_spill_failure_is_all_or_nothing :: proc(t: ^testing.T) {
+	ui := init_ui(t)
+	defer destroy(&ui)
+	clicks: Clicks
+	// Two boxes need owned storage. This borrowed output holds one quad.
+	buffer: [1]scene.Quad
+	build_boxes :: proc(u: ^UI, c: ^Clicks) {
+		root := begin(u, 80, 40)
+		div(root, Style{width = 40, height = 20, id = 1, bg = rgb(0x112233), user = c, on_click = on_click})
+		div(root, Style{width = 40, height = 20, id = 2, bg = rgb(0x445566)})
+	}
+	build_boxes(&ui, &clicks)
+	// Fail only the spill. Restore before destroy frees the storage.
+	saved := ui.storage.allocator
+	ui.storage.allocator = runtime.nil_allocator()
+	quads, ok := finish_checked(&ui, buffer[:])
+	ui.storage.allocator = saved
+	testing.expect(t, !ok, "spill failure reported")
+	testing.expect_value(t, len(quads), 0)
+	// The failed tree is inert: no target and no callback.
+	r := dispatch(&ui, Event{kind = .Down, x = 5, y = 5})
+	testing.expect_value(t, r.target, u64(0))
+	r = dispatch(&ui, Event{kind = .Up, x = 5, y = 5})
+	testing.expect_value(t, r.clicked, u64(0))
+	testing.expect_value(t, clicks.count, 0)
+	// A later frame spills with the restored allocator.
+	build_boxes(&ui, &clicks)
+	quads, ok = finish_checked(&ui, buffer[:])
+	testing.expect(t, ok && len(quads) == 2, "later frame succeeds")
+	dispatch(&ui, Event{kind = .Down, x = 5, y = 5})
+	r = dispatch(&ui, Event{kind = .Up, x = 5, y = 5})
+	testing.expect_value(t, r.clicked, u64(1))
+	testing.expect_value(t, clicks.count, 1)
+}
+
+@(test)
+finish_rejects_incomplete_order_and_targets :: proc(t: ^testing.T) {
+	ui := init_ui(t)
+	defer destroy(&ui)
+	build :: proc(u: ^UI) {
+		root := begin(u, 80, 40)
+		div(root, {id = 1, width = 40, height = 20, bg = rgb(0x112233)})
+	}
+	build(&ui)
+	saved := ui.order.allocator
+	ui.order.allocator = runtime.nil_allocator()
+	quads, ok := finish_checked(&ui)
+	ui.order.allocator = saved
+	testing.expect(t, !ok && quads == nil && ui.stale && len(ui.order) == 0)
+
+	build(&ui)
+	saved = ui.targets.allocator
+	ui.targets.allocator = runtime.nil_allocator()
+	quads = finish(&ui)
+	ui.targets.allocator = saved
+	testing.expect(t, quads == nil && ui.stale && len(ui.order) == 0 && len(ui.targets) == 0)
+
+	build(&ui)
+	quads, ok = finish_checked(&ui)
+	testing.expect(t, ok && len(quads) == 1 && !ui.stale && len(ui.targets) == 1)
+}
+
+@(private)
+Reentry :: struct { ui: ^UI, calls: int, target: u64 }
+
+@(private)
+reenter_paint :: proc(canvas: Canvas, user: rawptr) {
+	p := cast(^Reentry)user
+	p.calls += 1
+	p.target = dispatch(p.ui, Event{kind = .Down, x = 5, y = 5}).target
+}
+
+@(test)
+finish_checked_empty_and_reentrant_dispatch :: proc(t: ^testing.T) {
+	ui := init_ui(t)
+	defer destroy(&ui)
+	begin(&ui, 80, 40)
+	quads, ok := finish_checked(&ui)
+	testing.expect(t, ok && len(quads) == 0, "empty frame succeeds")
+	reentry := Reentry{ui = &ui}
+	root := begin(&ui, 80, 40)
+	div(root, Style{width = 40, height = 20, id = 1, bg = rgb(0x112233), user = &reentry, paint = reenter_paint})
+	quads, ok = finish_checked(&ui)
+	testing.expect(t, ok && len(quads) == 1, "solid box painted")
+	// Dispatch from a paint callback during finish is ignored.
+	testing.expect_value(t, reentry.calls, 1)
+	testing.expect_value(t, reentry.target, u64(0))
+	testing.expect_value(t, ui.state.pressed, u64(0))
+}

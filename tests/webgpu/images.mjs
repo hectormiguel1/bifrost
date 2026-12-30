@@ -1,13 +1,13 @@
 // Standalone Dawn WebGPU test for bound image textures, ordering, and blur.
 import assert from "node:assert/strict";
 import { createRenderer } from "../../webgpu/renderer.mjs";
+import { readTexture } from "./readback.mjs";
 
 const { create, globals } = await import(process.env.WEBGPU_MODULE || "webgpu");
 Object.assign(globalThis, globals);
 
 const WIDTH = 64;
 const HEIGHT = 32;
-const BYTES_PER_ROW = WIDTH * 4;
 const QUAD_STRIDE = 92;
 const FORMAT = "rgba8unorm";
 
@@ -49,7 +49,6 @@ function pixel(data, x, y) {
     return [data[i], data[i + 1], data[i + 2], data[i + 3]];
 }
 
-assert.equal(BYTES_PER_ROW % 256, 0);
 const gpu = create([]);
 const adapter = await gpu.requestAdapter();
 assert(adapter, "WebGPU adapter required");
@@ -76,8 +75,8 @@ let redTex;
 let blueTex;
 let splitTex;
 let target;
-let readback;
 let quadBuffer;
+const viewportBuffers = [];
 try {
     renderer = await createRenderer(device, FORMAT);
     renderer.updateAtlas(new Uint8Array([255]), 1, 1);
@@ -119,11 +118,6 @@ try {
         format: FORMAT,
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
     });
-    readback = device.createBuffer({
-        size: BYTES_PER_ROW * HEIGHT,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
         colorAttachments: [{
@@ -138,16 +132,7 @@ try {
     } finally {
         pass.end();
     }
-    encoder.copyTextureToBuffer(
-        { texture: target },
-        { buffer: readback, bytesPerRow: BYTES_PER_ROW },
-        { width: WIDTH, height: HEIGHT, depthOrArrayLayers: 1 },
-    );
-    device.queue.submit([encoder.finish()]);
-
-    await readback.mapAsync(GPUMapMode.READ);
-    const frame = Buffer.from(new Uint8Array(readback.getMappedRange()));
-    readback.unmap();
+    const frame = await readTexture(device, target, WIDTH, HEIGHT, encoder);
 
     // Interleaved solids and bound textures preserve draw order and bindings.
     assert.deepEqual(pixel(frame, 2, 8), [0, 255, 0, 255]);
@@ -167,6 +152,91 @@ try {
     const rightBlur = pixel(frame, 57, 24);
     assert(Math.abs(leftBlur[0] - 170) <= 6 && leftBlur[1] <= 2 && Math.abs(leftBlur[2] - 85) <= 6 && leftBlur[3] === 255, `unexpected left blur ${leftBlur}`);
     assert(Math.abs(rightBlur[0] - 85) <= 6 && rightBlur[1] <= 2 && Math.abs(rightBlur[2] - 170) <= 6 && rightBlur[3] === 255, `unexpected right blur ${rightBlur}`);
+
+    // Both records are encoded before submission, so each must keep its own viewport.
+    const viewportQuads = [
+        packQuads([{ bounds: [0, 0, 16, 32], color: [0, 1, 0, 1] }]),
+        packQuads([{ bounds: [32, 0, 32, 32], color: [1, 0, 0, 1] }]),
+    ];
+    for (const bytes of viewportQuads) {
+        const buffer = device.createBuffer({ size: bytes.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+        device.queue.writeBuffer(buffer, 0, bytes);
+        viewportBuffers.push(buffer);
+    }
+    const viewportEncoder = device.createCommandEncoder();
+    const viewportPass = viewportEncoder.beginRenderPass({
+        colorAttachments: [{
+            view: target.createView(),
+            clearValue: { r: 0, g: 0, b: 0, a: 1 },
+            loadOp: "clear",
+            storeOp: "store",
+        }],
+    });
+    try {
+        renderer.record(viewportPass, viewportBuffers[0], 1, 32, 32, viewportQuads[0]);
+        renderer.record(viewportPass, viewportBuffers[1], 1, WIDTH, HEIGHT, viewportQuads[1]);
+    } finally {
+        viewportPass.end();
+    }
+    const viewportFrame = await readTexture(device, target, WIDTH, HEIGHT, viewportEncoder);
+    assert.deepEqual(pixel(viewportFrame, 8, 16), [0, 255, 0, 255]);
+    assert.deepEqual(pixel(viewportFrame, 24, 16), [0, 255, 0, 255]);
+    assert.deepEqual(pixel(viewportFrame, 48, 16), [255, 0, 0, 255]);
+
+    // Empty records validate then return without touching the pass.
+    const stubCalls = [];
+    const stubPass = {
+        setVertexBuffer: () => stubCalls.push("setVertexBuffer"),
+        setPipeline: () => stubCalls.push("setPipeline"),
+        setBindGroup: () => stubCalls.push("setBindGroup"),
+        draw: () => stubCalls.push("draw"),
+    };
+    const stubBuffer = {};
+    renderer.record(stubPass, stubBuffer, 0, WIDTH, HEIGHT);
+    renderer.record(stubPass, stubBuffer, 0, WIDTH, HEIGHT, new Uint8Array(0));
+    assert.deepEqual(stubCalls, []);
+    assert.throws(() => renderer.record(stubPass, stubBuffer, 0, WIDTH, HEIGHT, new Uint8Array(1)), TypeError);
+
+    // Two atlas generations recorded before one submit keep their own texture.
+    const genQuads = [
+        packQuads([{ bounds: [0, 0, 16, 32], color: [1, 1, 1, 1], uv: [0, 0, 1, 1] }]),
+        packQuads([{ bounds: [32, 0, 16, 32], color: [1, 1, 1, 1], uv: [0, 0, 1, 1] }]),
+    ];
+    const genBuffers = [];
+    for (const bytes of genQuads) {
+        const buffer = device.createBuffer({ size: bytes.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+        device.queue.writeBuffer(buffer, 0, bytes);
+        genBuffers.push(buffer);
+    }
+    try {
+        for (const [first, second, secondWidth, secondHeight, label] of [
+            [new Uint8Array([255]), new Uint8Array([0]), 1, 1, "same dimensions"],
+            [new Uint8Array([255]), new Uint8Array(4), 2, 2, "changed dimensions"],
+        ]) {
+            renderer.updateAtlas(first, 1, 1);
+            const encoder = device.createCommandEncoder();
+            const pass = encoder.beginRenderPass({
+                colorAttachments: [{
+                    view: target.createView(),
+                    clearValue: { r: 0, g: 0, b: 0, a: 1 },
+                    loadOp: "clear",
+                    storeOp: "store",
+                }],
+            });
+            try {
+                renderer.record(pass, genBuffers[0], 1, WIDTH, HEIGHT, genQuads[0]);
+                renderer.updateAtlas(second, secondWidth, secondHeight);
+                renderer.record(pass, genBuffers[1], 1, WIDTH, HEIGHT, genQuads[1]);
+            } finally {
+                pass.end();
+            }
+            const genFrame = await readTexture(device, target, WIDTH, HEIGHT, encoder);
+            assert.deepEqual(pixel(genFrame, 8, 16), [255, 255, 255, 255], label);
+            assert.deepEqual(pixel(genFrame, 40, 16), [0, 0, 0, 255], label);
+        }
+    } finally {
+        for (const buffer of genBuffers) buffer.destroy();
+    }
 
     // Reject image indices outside the bound table before drawing.
     const badEncoder = device.createCommandEncoder();
@@ -189,11 +259,11 @@ try {
     }
     badEncoder.finish();
 
-    console.log("WebGPU images, ordering, blur and missing-image checks passed");
+    console.log("WebGPU images, ordering, blur, viewport isolation and missing-image checks passed");
 } finally {
-    readback?.destroy();
     target?.destroy();
     quadBuffer?.destroy();
+    for (const buffer of viewportBuffers) buffer.destroy();
     splitTex?.destroy();
     blueTex?.destroy();
     redTex?.destroy();

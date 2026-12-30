@@ -822,6 +822,11 @@ d3d9_defrag_off_config :: proc(t: ^testing.T) {
 			{"dxvk.numCompilerThreads = 2;[other.exe];dxvk.hud = fps", "dxvk.enableMemoryDefrag = False;dxvk.numCompilerThreads = 2;[other.exe];dxvk.hud = fps"},
 			{"dxvk.enableMemoryDefrag = True", ""},
 			{"dxvk.hud = fps;dxvk.enableMemoryDefrag=Auto;dxvk.x = 1", ""},
+			{"[other.exe];dxvk.enableMemoryDefrag = True", "dxvk.enableMemoryDefrag = False;[other.exe];dxvk.enableMemoryDefrag = True"},
+			{" dxvk.hud = fps ; [a.exe] ; [b.exe] ;  dxvk.enableMemoryDefrag   =   Auto ", "dxvk.enableMemoryDefrag = False; dxvk.hud = fps ; [a.exe] ; [b.exe] ;  dxvk.enableMemoryDefrag   =   Auto "},
+			{"dxvk.hud = fps;[app.exe];dxvk.enableMemoryDefrag = True", "dxvk.enableMemoryDefrag = False;dxvk.hud = fps;[app.exe];dxvk.enableMemoryDefrag = True"},
+			{"  dxvk.numCompilerThreads = 2 ;  dxvk.enableMemoryDefrag   =   True  ", ""},
+			{"dxvk.enableMemoryDefrag = Auto", ""},
 		}
 		for c in cases {
 			got, err := defrag_off_config(c.user)

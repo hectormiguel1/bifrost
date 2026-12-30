@@ -18,6 +18,7 @@ Packet :: struct {
 	width:       f32,
 	height:      f32,
 	framebuffer: vk.Extent2D,
+	frame_id:    u64,
 }
 
 // Three slots: the producer writes one, the consumer reads one, and middle hands over the newest.

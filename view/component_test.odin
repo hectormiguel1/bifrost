@@ -210,6 +210,75 @@ component_identity_and_borrowed_text :: proc(t: ^testing.T) {
 	testing.expect_value(t, b.builds, 1)
 }
 
+@(private)
+Keep_Focus_Model :: struct {
+	outer_builds, inner_builds: int,
+}
+
+@(private)
+keep_focus_key :: proc(m: ^Keep_Focus_Model) -> u64 {
+	return 0
+}
+
+@(private)
+keep_focus_inner :: proc(parent: Element, m: ^Keep_Focus_Model) {
+	m.inner_builds += 1
+	button(parent, 13, "go", {width = 80, height = 30})
+}
+
+@(private)
+keep_focus_outer :: proc(parent: Element, m: ^Keep_Focus_Model) {
+	m.outer_builds += 1
+	shell := div(parent, {id = 12, width = 120, height = 60})
+	keep_focus_on_press(shell)
+	component(shell, 2, keep_focus_inner, m, keep_focus_key)
+}
+
+@(private)
+keep_focus_frame :: proc(ui: ^UI, editor: ^edit.Edit, m: ^Keep_Focus_Model) {
+	root := begin(ui, 200, 140)
+	field(root, 11, editor)
+	component(root, 1, keep_focus_outer, m, keep_focus_key)
+	finish(ui)
+}
+
+@(test)
+component_keep_focus_survives_replay :: proc(t: ^testing.T) {
+	ui := init_ui(t)
+	defer destroy(&ui)
+	editor, _ := edit.init("hello")
+	defer edit.destroy(&editor)
+	m: Keep_Focus_Model
+
+	keep_focus_frame(&ui, &editor, &m)
+	testing.expect_value(t, m.outer_builds, 1)
+	testing.expect_value(t, m.inner_builds, 1)
+	testing.expect(t, ui.items[ui.indices[12]].keep_focus)
+	first := ui.nodes[ui.indices[13]].bounds
+
+	testing.expect(t, focus(&ui, 11))
+	keep_focus_frame(&ui, &editor, &m)
+	testing.expect_value(t, m.outer_builds, 1)
+	testing.expect_value(t, m.inner_builds, 1)
+	testing.expect(t, ui.items[ui.indices[12]].keep_focus)
+	testing.expect_value(t, ui.nodes[ui.indices[13]].bounds, first)
+
+	at := ui.nodes[ui.indices[13]].bounds
+	x, y := at.x + at.w / 2, at.y + at.h / 2
+	down := dispatch(&ui, {kind = .Down, x = x, y = y})
+	testing.expect_value(t, down.target, u64(13))
+	testing.expect_value(t, ui.state.focused, u64(11))
+	up := dispatch(&ui, {kind = .Up, x = x, y = y})
+	testing.expect_value(t, up.clicked, u64(13))
+	testing.expect_value(t, ui.state.focused, u64(11))
+
+	keep_focus_frame(&ui, &editor, &m)
+	testing.expect_value(t, m.outer_builds, 1)
+	testing.expect_value(t, m.inner_builds, 1)
+	testing.expect(t, ui.items[ui.indices[12]].keep_focus)
+	testing.expect_value(t, ui.state.focused, u64(11))
+}
+
 @(test)
 component_shared_model_independent_keys :: proc(t: ^testing.T) {
 	ui := init_ui(t)

@@ -43,6 +43,21 @@ App :: struct {
 	callback_ctx: runtime.Context,
 	render:      ^Render, // nil for the synchronous mode
 	keys:        Key_Map, // key sent by each held physical key's press
+	frame_built:     u64,
+	frame_published: u64,
+	frame_submitted: u64, // synchronous mode only
+}
+
+Frame_Status :: struct {
+	built, published, submitted: u64,
+}
+
+// Snapshot frame generations on the UI thread. Submitted means queued for presentation, not shown.
+frame_status :: proc(app: ^App) -> Frame_Status {
+	if app == nil do return {}
+	submitted := app.frame_submitted
+	if app.render != nil do submitted = render_submitted(app.render)
+	return {built = app.frame_built, published = app.frame_published, submitted = submitted}
 }
 
 @(private)
@@ -198,14 +213,22 @@ draw :: proc(app: ^App, w, h: c.int, extent: vk.Extent2D, view: View, model: raw
 		// A smaller frame may still fit an existing or smaller stream.
 		output = nil
 	}
-	quads := bifrost.finish(&app.ui, output)
+	quads, finished := bifrost.finish_checked(&app.ui, output)
+	if !finished {
+		result = .ERROR_OUT_OF_HOST_MEMORY
+		release_target(app)
+		return
+	}
+	app.frame_built = app.ui.frame_gen
 	result = graphics_atlas(&app.graphics, app.ui.font.atlas_gen)
 	if result == .SUCCESS do result = gpu.record(&app.renderer, cmd, p.extent, f32(w), f32(h), quads)
 	if result != .SUCCESS {
 		release_target(app)
 		return
 	}
+	app.frame_published = app.ui.frame_gen
 	result = present.end(p)
+	if result == .SUCCESS || result == .SUBOPTIMAL_KHR do app.frame_submitted = app.ui.frame_gen
 	#partial switch result {
 	case .SUCCESS:
 		app.suboptimal = {}

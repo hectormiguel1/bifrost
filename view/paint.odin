@@ -8,7 +8,11 @@ import "../text"
 
 // Walk siblings in paint order even if children were added to earlier parents.
 @(private)
-arrange :: proc(ui: ^UI) {
+arrange :: proc(ui: ^UI) -> (ok: bool) {
+	defer if !ok {
+		clear(&ui.order)
+		clear(&ui.targets)
+	}
 	clear(&ui.order)
 	clear(&ui.targets)
 	ui.items[0].dy = 0
@@ -45,9 +49,10 @@ arrange :: proc(ui: ^UI) {
 			s.scroll.y = clamp(s.scroll.y, 0, limit)
 			item.dy += s.scroll.y
 		}
-		append(&ui.order, i)
+		if _, err := non_zero_append(&ui.order, i); err != nil do return false
 		if s.id != 0 {
-			append(&ui.targets, input.Target{s.id, n.bounds, item.clip, s.focusable, s.disabled, s.aux_buttons})
+			target := input.Target{s.id, n.bounds, item.clip, s.focusable, s.disabled, s.aux_buttons}
+			if _, err := non_zero_append(&ui.targets, target); err != nil do return false
 		}
 		if n.scratch.first_child != 0 {
 			i = n.scratch.first_child
@@ -59,6 +64,7 @@ arrange :: proc(ui: ^UI) {
 		if i >= 0 do i = nodes[i].scratch.next_sibling
 	}
 	input.reconcile(&ui.state, ui.targets[:])
+	return true
 }
 
 @(private)
@@ -120,10 +126,14 @@ paint_text :: proc(ui: ^UI, item: ^Item, node: ^layout.Node, focused: bool) {
 // spills to owned storage once, without repeating any paint callbacks.
 @(private)
 emit :: proc(ui: ^UI, quad: scene.Quad) {
+	if ui.allocation_failed do return
 	i := len(ui.quads)
 	if i == len(ui.output) {
 		was_owned := len(ui.storage) > 0
-		if non_zero_resize(&ui.storage, max(cap(ui.storage), 8, 2*i)) != nil do return
+		if non_zero_resize(&ui.storage, max(cap(ui.storage), 8, 2*i)) != nil {
+			ui.allocation_failed = true
+			return
+		}
 		if !was_owned do copy(ui.storage[:i], ui.output)
 		ui.output = ui.storage[:]
 	}
@@ -163,13 +173,19 @@ emit_backdrop :: proc(ui: ^UI, i: int, bounds, item_clip: Rect) {
 
 // Optional output is borrowed. Consume the result before the next begin,
 // destruction or reuse of the output buffer, whichever comes first.
-finish :: proc(ui: ^UI, output: []scene.Quad = nil) -> []scene.Quad {
-	defer ui.updates.in_frame = false
-	assert(ui.building)
+// Failed order, hit target or quad allocation invalidates input. Discard any writes to output.
+finish_checked :: proc(ui: ^UI, output: []scene.Quad = nil) -> (quads: []scene.Quad, ok: bool) {
+	assert(ui != nil && ui.font.ready && is_ui_thread(ui), "finish_checked must run on an initialized UI owner thread")
+	assert(ui.phase == .Build && ui.building && ui.updates.in_frame, "finish_checked requires build phase")
 	ui.building = false
+	ui.phase = .Paint
+	defer {
+		ui.phase = .Idle
+		ui.updates.in_frame = false
+		ui.output = nil
+	}
 	ui.output = output
-	defer ui.output = nil
-	arrange(ui)
+	ok = arrange(ui)
 	for i in ui.order {
 		item, node := &ui.items[i], &ui.nodes[i]
 		s := &item.style
@@ -204,16 +220,30 @@ finish :: proc(ui: ^UI, output: []scene.Quad = nil) -> []scene.Quad {
 				radius = s.radius, border_width = stroke,
 			})
 		}
+		if ui.allocation_failed do break
 		if s.paint != nil {
 			s.paint({ui, b, visible}, s.user)
-			if ui.stale do break
+			if ui.stale || ui.allocation_failed do break
 		}
 		if item.value != "" || item.editor != nil {
 			paint_text(ui, item, node, focused)
+			if ui.allocation_failed do break
 		}
 	}
 	sweep(ui)
 	sweep_components(ui)
 	if len(ui.storage) > 0 do non_zero_resize(&ui.storage, len(ui.quads))
-	return ui.quads[:]
+	if !ok || ui.allocation_failed {
+		invalidate(ui)
+		ui.quads = nil
+		clear(&ui.order)
+		clear(&ui.targets)
+		return nil, false
+	}
+	return ui.quads[:], true
+}
+
+finish :: proc(ui: ^UI, output: []scene.Quad = nil) -> []scene.Quad {
+	quads, _ := finish_checked(ui, output)
+	return quads
 }

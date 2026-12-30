@@ -24,6 +24,10 @@ Scroll :: view.Scroll
 Style :: view.Style
 Element :: view.Element
 UI :: view.UI
+Phase :: view.Phase
+phase :: view.phase
+frame_generation :: view.frame_generation
+is_ui_thread :: view.is_ui_thread
 init :: view.init
 destroy :: view.destroy
 notify :: view.notify
@@ -44,6 +48,7 @@ Clipboard :: view.Clipboard
 focus :: view.focus
 dispatch :: view.dispatch
 finish :: view.finish
+finish_checked :: view.finish_checked
 frame_allocator :: view.frame_allocator
 frame_new :: view.frame_new
 frame_slice :: view.frame_slice
@@ -58,8 +63,11 @@ focused :: view.focused
 captured :: view.captured
 released_from :: view.released_from
 Target :: view.Target
+Rebuild_Reason :: view.Rebuild_Reason
 Update_Result :: view.Update_Result
+Update_Disposition :: view.Update_Disposition
 set_state :: view.set_state
+set_state_owned :: view.set_state_owned
 pending_updates :: view.pending_updates
 flush_updates :: view.flush_updates
 Widget :: view.Widget

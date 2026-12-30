@@ -76,11 +76,13 @@ DXVK_STATIC_SENTINEL :: dynlib.Library(rawptr(uintptr(1)))
 
 // DXVK_CONFIG text that puts dxvk.enableMemoryDefrag = False before a ';'-separated user value.
 // First, because a [other.exe] section in the user text would swallow an appended option.
-// Returns "" when the user already set the option. A nonempty result is allocated; the caller frees it.
+// Only entries before the first [section] header are global, so an inactive section cannot suppress the default.
+// Returns "" when a global entry already sets the option. A nonempty result is allocated; the caller frees it.
 @(private)
 defrag_off_config :: proc(user: string) -> (config: string, err: runtime.Allocator_Error) {
 	rest := user
 	for part in strings.split_iterator(&rest, ";") {
+		if strings.has_prefix(strings.trim_space(part), "[") do break
 		name, _, _ := strings.partition(part, "=")
 		if strings.trim_space(name) == "dxvk.enableMemoryDefrag" do return "", nil
 	}

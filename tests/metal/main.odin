@@ -29,6 +29,18 @@ main :: proc() {
 		panic("RGBA8Unorm pipeline creation failed")
 	}
 	metal.release_renderer(&rgba_renderer)
+	rgba_srgb_renderer, rgba_srgb_ready := metal.init_renderer(device, .RGBA8Unorm_sRGB, &err)
+	if !rgba_srgb_ready {
+		print_error(err)
+		panic("RGBA8Unorm_sRGB pipeline creation failed")
+	}
+	metal.release_renderer(&rgba_srgb_renderer)
+	srgb_renderer, srgb_ready := metal.init_renderer(device, .BGRA8Unorm_sRGB, &err)
+	if !srgb_ready {
+		print_error(err)
+		panic("BGRA8Unorm_sRGB pipeline creation failed")
+	}
+	defer metal.release_renderer(&srgb_renderer)
 
 	// Atlas same-generation reuse, invalid dimensions, and refresh.
 	atlas: metal.Atlas
@@ -78,7 +90,7 @@ main :: proc() {
 	if cb == nil do panic("command buffer failed")
 
 	// Upload RGBA8 test textures via a shared buffer with 256-byte-aligned rows and offsets for discrete Macs.
-	staging := device->newBufferWithLength(STAGING_ALIGN * (2 + 2 + 1 + 2), {})
+	staging := device->newBufferWithLength(STAGING_ALIGN * (2 + 2 + 1 + 2 + 2), {})
 	if staging == nil || staging->contents() == nil do panic("staging allocation failed")
 	defer staging->release()
 	staging_bytes := MTL.Buffer_contentsAsSlice(staging, []u8)
@@ -88,6 +100,7 @@ main :: proc() {
 	red_data := [16]u8{255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255}
 	blue_data := [16]u8{0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255}
 	alpha_data := [16]u8{0, 255, 0, 128, 0, 255, 0, 128, 0, 255, 0, 128, 0, 255, 0, 128}
+	gray_data := [16]u8{128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255}
 	split_data: [16 * 4]u8
 	for x in 0 ..< 16 {
 		i := x * 4
@@ -103,8 +116,11 @@ main :: proc() {
 	defer split_tex->release()
 	alpha_tex := make_texture(device, upload, staging_bytes, &staging_offset, staging, 2, 2, alpha_data[:])
 	defer alpha_tex->release()
+	gray_tex := make_texture(device, upload, staging_bytes, &staging_offset, staging, 2, 2, gray_data[:])
+	defer gray_tex->release()
 	upload->endEncoding()
 	images := [4]^MTL.Texture{red_tex, blue_tex, split_tex, alpha_tex}
+	gray_images := [1]^MTL.Texture{gray_tex}
 
 	encoder := cb->renderCommandEncoderWithDescriptor(rp)
 	if encoder == nil do panic("render encoder failed")
@@ -144,18 +160,73 @@ main :: proc() {
 	}
 	if !metal.draw(&renderer, encoder, &draw_stream, draw_quads[:], {WIDTH, HEIGHT}, atlas.buffer, atlas.size, images[:]) do panic("offscreen draw rejected")
 	encoder->endEncoding()
-	// Copy into a shared buffer so discrete Macs can read back a private texture.
+
+	SRGB_HEIGHT :: 16
+	SRGB_CLIP :: scene.Rect{0, 0, WIDTH, SRGB_HEIGHT}
+	srgb_td := MTL.TextureDescriptor_texture2DDescriptorWithPixelFormat(.BGRA8Unorm_sRGB, WIDTH, SRGB_HEIGHT, false)
+	if srgb_td == nil do panic("sRGB texture descriptor failed")
+	srgb_td->setStorageMode(.Private)
+	srgb_td->setUsage({.RenderTarget})
+	srgb_target := device->newTextureWithDescriptor(srgb_td)
+	if srgb_target == nil do panic("sRGB offscreen texture failed")
+	defer srgb_target->release()
+	srgb_rp := MTL.RenderPassDescriptor_renderPassDescriptor()
+	if srgb_rp == nil do panic("sRGB render pass descriptor failed")
+	srgb_ca := srgb_rp->colorAttachments()->objectAtIndexedSubscript(0)
+	srgb_ca->setTexture(srgb_target)
+	srgb_ca->setLoadAction(.Clear)
+	srgb_ca->setStoreAction(.Store)
+	srgb_ca->setClearColor({0, 0, 0, 0})
+	srgb_encoder := cb->renderCommandEncoderWithDescriptor(srgb_rp)
+	if srgb_encoder == nil do panic("sRGB render encoder failed")
+	srgb_stream := metal.init(device)
+	defer metal.release(&srgb_stream)
+	srgb_quads := [9]scene.Quad{
+		// Opaque mid-gray: sRGB decode then hardware encode round-trips to 128.
+		{bounds = {0, 0, 8, SRGB_HEIGHT}, clip = SRGB_CLIP, color = {0.5, 0.5, 0.5, 1}},
+		// 50% white over black blends in linear to 0.5, encoded to 188.
+		{bounds = {8, 0, 8, SRGB_HEIGHT}, clip = SRGB_CLIP, color = {0, 0, 0, 1}},
+		{bounds = {8, 0, 8, SRGB_HEIGHT}, clip = SRGB_CLIP, color = {1, 1, 1, 0.5}},
+		// 50% mid-gray over black blends in linear to 0.107, encoded to 92.
+		{bounds = {16, 0, 8, SRGB_HEIGHT}, clip = SRGB_CLIP, color = {0, 0, 0, 1}},
+		{bounds = {16, 0, 8, SRGB_HEIGHT}, clip = SRGB_CLIP, color = {0.5, 0.5, 0.5, 0.5}},
+		// Mid-gray RGBA8Unorm texture decodes in image_fragment and encodes to 128.
+		{bounds = {24, 0, 8, SRGB_HEIGHT}, clip = SRGB_CLIP, color = WHITE, uv = FULL_UV, image = 1},
+		// Mid-gray border decodes before premultiplication and encodes to 128.
+		{bounds = {32, 0, 8, SRGB_HEIGHT}, clip = SRGB_CLIP, border_color = {0.5, 0.5, 0.5, 1}, border_width = 4},
+		// White glyph (texel 0 = 128) over black applies linear stroke compensation (167 vs 188).
+		{bounds = {40, 0, 8, SRGB_HEIGHT}, clip = SRGB_CLIP, color = {0, 0, 0, 1}},
+		{bounds = {40, 0, 8, SRGB_HEIGHT}, clip = SRGB_CLIP, color = WHITE, uv = {0, 0, 0.25, 1}},
+	}
+	if !metal.draw(&srgb_renderer, srgb_encoder, &srgb_stream, srgb_quads[:], {WIDTH, SRGB_HEIGHT}, atlas.buffer, atlas.size, gray_images[:]) do panic("sRGB offscreen draw rejected")
+	srgb_encoder->endEncoding()
+
+	// Copy into shared buffers so discrete Macs can read back private textures.
 	readback := device->newBufferWithLength(STRIDE * HEIGHT, {})
 	if readback == nil do panic("readback allocation failed")
 	defer readback->release()
+	srgb_readback := device->newBufferWithLength(STRIDE * SRGB_HEIGHT, {})
+	if srgb_readback == nil do panic("sRGB readback allocation failed")
+	defer srgb_readback->release()
 	blit := cb->blitCommandEncoder()
 	if blit == nil do panic("blit encoder failed")
 	blit->copyFromTexture(target, 0, 0, {0, 0, 0}, {WIDTH, HEIGHT, 1}, readback, 0, STRIDE, STRIDE * HEIGHT)
+	blit->copyFromTexture(srgb_target, 0, 0, {0, 0, 0}, {WIDTH, SRGB_HEIGHT, 1}, srgb_readback, 0, STRIDE, STRIDE * SRGB_HEIGHT)
 	blit->endEncoding()
 	cb->commit()
 	cb->waitUntilCompleted()
 	if cb->status() != .Completed do panic("command buffer failed")
 	pixels := MTL.Buffer_contentsAsSlice(readback, []u8)
+	srgb_pixels := MTL.Buffer_contentsAsSlice(srgb_readback, []u8)
+
+	// BGRA8Unorm_sRGB solid, blending, textured, border, and glyph compensation.
+	if !near(px(srgb_pixels, STRIDE, 4, 8), {128, 128, 128, 255}, 1) do panic("sRGB mid-gray solid mismatch")
+	if !near(px(srgb_pixels, STRIDE, 12, 8), {188, 188, 188, 255}, 1) do panic("sRGB white-over-black blend mismatch")
+	if !near(px(srgb_pixels, STRIDE, 20, 8), {92, 92, 92, 255}, 1) do panic("sRGB mid-gray-over-black blend mismatch")
+	if !near(px(srgb_pixels, STRIDE, 28, 8), {128, 128, 128, 255}, 1) do panic("sRGB textured mid-gray mismatch")
+	if !near(px(srgb_pixels, STRIDE, 34, 8), {128, 128, 128, 255}, 1) do panic("sRGB mid-gray border mismatch")
+	if !near(px(srgb_pixels, STRIDE, 44, 8), {167, 167, 167, 255}, 2) do panic("sRGB glyph compensation mismatch")
+	if !near(px(srgb_pixels, STRIDE, 56, 8), {0, 0, 0, 0}, 0) do panic("sRGB clear region modified")
 
 	// Interleaved solid and texture draw order.
 	if !near(px(pixels, STRIDE, 2, 8), {0, 255, 0, 255}, 0) do panic("solid green missing")

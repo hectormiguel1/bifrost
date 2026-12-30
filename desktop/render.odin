@@ -112,6 +112,7 @@ Render :: struct {
 	wake_ui:        proc(), // immutable while rendering
 	wake_pending, stop, done, repaint: bool, // atomics
 	failure:        i32, // atomic vk.Result
+	submitted:      u64, // atomic latest packet accepted by presentation
 	pending:        bool, // render only: newest packet not yet presented
 	font_gen:       u64,  // render only: generation held in font_pixels
 	not_before:     time.Tick, // render only: no acquire before this retry deadline
@@ -156,6 +157,10 @@ render_failure :: proc(r: ^Render) -> vk.Result {
 	return vk.Result(sync.atomic_load(&r.failure))
 }
 
+render_submitted :: proc(r: ^Render) -> u64 {
+	return sync.atomic_load(&r.submitted)
+}
+
 render_handles :: proc(r: ^Render) -> gpu.Handles {
 	return present.gpu_handles(r.destination)
 }
@@ -194,10 +199,12 @@ render_step :: proc(r: ^Render) -> time.Duration {
 	}
 	#partial switch result := r.draw(r, p); result {
 	case .SUCCESS:
+		sync.atomic_store(&r.submitted, p.frame_id)
 		r.pending = false
 		r.suboptimal = {}
 		return 0
 	case .SUBOPTIMAL_KHR:
+		sync.atomic_store(&r.submitted, p.frame_id)
 		if !graphics_suboptimal(&r.graphics, p.framebuffer) {
 			r.pending = false
 			return 0

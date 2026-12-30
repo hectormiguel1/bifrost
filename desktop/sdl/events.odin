@@ -5,6 +5,7 @@ import "core:strings"
 import s "vendor:sdl3"
 import bf "../.."
 import "../../input"
+import "../keys"
 
 clipboard_get :: proc(user: rawptr) -> string {
 	data := s.GetClipboardText()
@@ -58,26 +59,32 @@ keyboard :: proc(w: ^Window, key: s.KeyboardEvent) -> (event: bf.Event, ok: bool
 	code := int(key.scancode)
 	if code < 0 || code >= len(key_table) do return
 	event = modifiers(key.mod)
-	event.kind = .Key_Down if key.down else .Key_Up
-	event.key = key_table[code]
-	if key.repeat && (event.key == .Space || event.key == .Enter) do return
-	if held, found := w.keys[code].?; found && (key.repeat || !key.down) {
-		event.key = held
-	} else if (event.ctrl || event.super) && s.K_A <= key.key && key.key <= s.K_Z {
-		event.key = key_table[int(s.Scancode.A) + int(key.key - s.K_A)]
+	physical := key_table[code]
+	fallback := physical
+	if (event.ctrl || event.super) && s.K_A <= key.key && key.key <= s.K_Z {
+		fallback = key_table[int(s.Scancode.A) + int(key.key - s.K_A)]
 	}
-	if key.down {
-		w.keys[code] = event.key
-	} else {
-		w.keys[code] = nil
-	}
+	kind, mapped, accepted := keys.transition(
+		w.keys[:], code, physical, fallback, key.down, key.repeat,
+		release_fallback = true, record_repeat = true,
+	)
+	if !accepted do return
+	event.kind, event.key = kind, mapped
 	return event, true
 }
 
 // A release belongs to the surface that received the press, even after
 // crossing a resize edge. Native move/resize can consume both events.
-pointer :: proc(w: ^Window, e: bf.Event) {
+pointer :: proc(w: ^Window, e: bf.Event, clicks: u8) {
 	hit, button := window_region(w.handle, w, e.x, e.y)
+	if e.kind == .Down {
+		w.title_press = {}
+		if hit == .DRAGGABLE && e.button == .Primary && clicks == 2 && w.buttons == {} {
+			w.pressed = .None
+			activate(w, .Maximize)
+			return
+		}
+	}
 	if w.hover != button {
 		w.hover = button
 		bf.notify(&w.app.ui)
@@ -126,7 +133,7 @@ owner_id :: proc(ev: ^s.Event) -> s.WindowID {
 	case .MOUSE_WHEEL: return ev.wheel.windowID
 	case .MOUSE_MOTION: return ev.motion.windowID
 	case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP: return ev.button.windowID
-	case .WINDOW_CLOSE_REQUESTED, .WINDOW_EXPOSED, .WINDOW_SHOWN, .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED,
+	case .WINDOW_HIT_TEST, .WINDOW_MOVED, .WINDOW_CLOSE_REQUESTED, .WINDOW_EXPOSED, .WINDOW_SHOWN, .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED,
 	     .WINDOW_RESTORED, .WINDOW_MAXIMIZED, .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN,
 	     .WINDOW_MOUSE_LEAVE, .WINDOW_FOCUS_LOST:
 		return ev.window.windowID
@@ -142,11 +149,29 @@ dispatch :: proc(w: ^Window, ev: ^s.Event) {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED:
 		ui.close_requested = true
 		return
+	case .WINDOW_MOVED:
+		w.title_press = {}
+		return
+	case .WINDOW_HIT_TEST:
+		when ODIN_OS == .Linux {
+			if !w.client || w.handle == nil do return
+			x, y := f32(ev.window.data1), f32(ev.window.data2)
+			if string(s.GetCurrentVideoDriver()) == "x11" {
+				_ = s.GetMouseState(&x, &y)
+			} else if w.title_input.pointer == nil {
+				return
+			}
+			hit, _ := window_region(w.handle, w, x, y)
+			scale := window_scale(w)
+			if title_pair(&w.title_press, hit, ev.window.timestamp, x/scale, y/scale) do activate(w, .Maximize)
+		}
+		return
 	case .WINDOW_EXPOSED, .WINDOW_SHOWN:
 		bf.notify(ui)
 		return
 	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_RESTORED, .WINDOW_MAXIMIZED,
 	     .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN:
+		w.title_press = {}
 		if ev.type == .WINDOW_ENTER_FULLSCREEN || ev.type == .WINDOW_LEAVE_FULLSCREEN {
 			w.hover, w.pressed = .None, .None
 			reset_cursor(w)
@@ -160,6 +185,8 @@ dispatch :: proc(w: ^Window, ev: ^s.Event) {
 		bf.notify(ui)
 		e.kind = .Leave
 		if ev.type == .WINDOW_FOCUS_LOST {
+			when ODIN_OS == .Linux { w.title_input.press = {} }
+			w.title_press = {}
 			w.pressed, w.buttons, w.keys = .None, {}, {}
 			e.kind = .Blur
 		}
@@ -208,7 +235,7 @@ dispatch :: proc(w: ^Window, ev: ^s.Event) {
 			e.x, e.y = ev.button.x, ev.button.y
 		}
 		if w.client {
-			pointer(w, e)
+			pointer(w, e, ev.button.clicks if e.kind == .Down else 0)
 			return
 		}
 	case: return

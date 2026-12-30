@@ -9,7 +9,7 @@ If you already draw the scene with Vulkan, the simplest integration is to draw t
 | GLFW window and Vulkan surface | `desktop.attach` or `desktop.attach_threaded` | GLFW callbacks, clipboard, UI, presenter and renderer |
 | Native window, events and Vulkan surface | `present.init` with `gpu.init` | Swapchain, compatible pass, command resources and renderer |
 | Render pass, framebuffer and command buffer | `gpu.init` and `gpu.record` | Renderer buffers, descriptors and pipelines |
-| Its own renderer | `ui.init`, `ui.begin`, `ui.finish` | Font atlas, layout, input and draw-list storage |
+| Its own renderer | `ui.init`, `ui.begin`, `ui.finish_checked` | Font atlas, layout, input and draw-list storage |
 
 Keep borrowed objects at stable addresses. Use `host.present_handles(&h)` for the host window's Vulkan objects or `desktop.handles(&app)` to share a desktop device with another renderer. The [D3D9 viewer](dxvk.md) uses GLFW. On Linux the bridge also supports SDL3 with the dual-backend DXVK archive.
 
@@ -27,7 +27,8 @@ record_ui :: proc(
     stream := gpu.map_stream(renderer, 256, slot) or_return
     root := ui.begin(ctx, w, h, {padding = ui.all(16)}, f32(extent.height) / h)
     ui.label(root, "Bifröst", {font_size = 22})
-    quads := ui.finish(ctx, stream)
+    quads, ok := ui.finish_checked(ctx, stream)
+    if !ok do return .ERROR_OUT_OF_HOST_MEMORY
     return gpu.record(renderer, cmd, extent, w, h, quads, slot)
 }
 ```
@@ -36,11 +37,11 @@ Pass a nonzero framebuffer size in pixels as `extent` and positive logical units
 
 `gpu.record` changes the viewport, scissor, pipeline, vertex buffer, descriptor sets and push constants (except when `len(quads) == 0`, when it returns `.SUCCESS` immediately). Rebind them if you draw more geometry afterwards. For a separate overlay pass, load the existing color attachment so the UI preserves the scene. Your engine ends and submits the pass.
 
-Always record the slice that `finish` returns, and consume it before the next `ui.begin`, `ui.destroy` or reuse of the output buffer. If a frame outgrows the mapped stream, Bifröst finishes painting in CPU memory, enlarges the stream and copies that frame. `gpu.record` returns `.ERROR_INITIALIZATION_FAILED` if any quad references an image index past `len(images)` or if dimensions are invalid. Leave each slot untouched until its last submission completes.
+On failure, ignore any partial writes to the mapped stream. On success, record the slice that `finish_checked` returns and consume it before the next `ui.begin`, `ui.destroy` or reuse of the output buffer. If a frame outgrows the mapped stream, Bifröst finishes painting in CPU memory, enlarges the stream and copies that frame. `gpu.record` returns `.ERROR_INITIALIZATION_FAILED` if any quad references an image index past `len(images)` or if dimensions are invalid. Leave each slot untouched until its last submission completes.
 
 ### Updating the font atlas
 
-The label above already fits in the initial atlas. For text outside Latin-1, compare `ctx.font.atlas_gen` after `ui.finish` with the last generation you uploaded. If it changed, retire **all** submissions using this atlas, call `gpu.update_atlas(renderer, ctx.font.pixels)` (whose length must match the dimensions passed to `gpu.init`) before recording and save the new generation on `.SUCCESS`. A slot fence alone may leave other readers active. Keep the pixels stable throughout the upload. [Desktop rendering](../desktop/render.odin) handles this automatically.
+The label above already fits in the initial atlas. For text outside Latin-1, compare `ctx.font.atlas_gen` after `ui.finish_checked` with the last generation you uploaded. If it changed, retire **all** submissions using this atlas, call `gpu.update_atlas(renderer, ctx.font.pixels)` (whose length must match the dimensions passed to `gpu.init`) before recording and save the new generation on `.SUCCESS`. A slot fence alone may leave other readers active. Keep the pixels stable throughout the upload. [Desktop rendering](../desktop/render.odin) handles this automatically.
 
 After the last frame retires, call `gpu.destroy`, then `ui.destroy`.
 
