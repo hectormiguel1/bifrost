@@ -28,6 +28,7 @@ lock_owned=0
 gate_token=""
 inner_run=0
 xvfb_pid=""
+START_X_PID=""
 xvfb_run=""
 openbox_pid=""
 # Per stage (compile and run). A stage over this limit is killed and fails the gate.
@@ -64,9 +65,10 @@ cleanup() {
         kill -TERM "$openbox_pid" 2>/dev/null || true
         wait "$openbox_pid" 2>/dev/null || true
     fi
-    if [[ -n $xvfb_pid ]]; then
-        kill -TERM "$xvfb_pid" 2>/dev/null || true
-        wait "$xvfb_pid" 2>/dev/null || true
+    local xpid=${xvfb_pid:-$START_X_PID}
+    if [[ -n $xpid ]]; then
+        kill -TERM "$xpid" 2>/dev/null || true
+        wait "$xpid" 2>/dev/null || true
     fi
     if [[ -n $xvfb_run ]]; then rm -rf -- "$xvfb_run"; fi
     if (( lock_owned )); then rm -rf -- "$lock"; fi
@@ -91,6 +93,47 @@ gate_lock() {
     printf '%s\n' "$gate_token" > "$lock/token"
 }
 gate_lock || exit $?
+
+# Private X cookie, -displayfd display number, and isolation check. Sets START_X_PID and START_X_NUMBER.
+# Cookies reach xauth on stdin only. Args: host_display xauthf work_dir check_py log_name -- server_cmd...
+start_x_display() {
+    local host_display=$1 xauthf=$2 work_dir=$3 check_py=$4 log_name=$5
+    shift 5
+    [[ $1 == -- ]] || { echo "start_x_display: missing -- before server command" >&2; return 1; }
+    shift
+    local cookie i number disp
+    rm -f -- "$xauthf"
+    (umask 077; : > "$xauthf")
+    cookie=$(mcookie) || { echo "mcookie failed" >&2; return 1; }
+    [[ $cookie =~ ^[0-9a-f]{32}$ ]] || { echo "mcookie gave no 128-bit cookie" >&2; return 1; }
+    printf 'add :0 MIT-MAGIC-COOKIE-1 %s\n' "$cookie" | xauth -f "$xauthf" source - >/dev/null 2>&1 ||
+        { echo "xauth could not store the cookie" >&2; return 1; }
+    "$@" -noreset -displayfd 3 -nolisten tcp -auth "$xauthf" \
+        3>"$work_dir/display.txt" >"$work_dir/$log_name" 2>&1 &
+    START_X_PID=$!
+    # Kill the background server if any post-launch check fails (caller only adopts START_X_PID on success).
+    _start_x_fail() {
+        kill -TERM "$START_X_PID" 2>/dev/null || true
+        wait "$START_X_PID" 2>/dev/null || true
+        START_X_PID=""
+        return 1
+    }
+    for ((i = 0; i < 150; i++)); do
+        [[ -s $work_dir/display.txt ]] && break
+        kill -0 "$START_X_PID" 2>/dev/null || break
+        sleep 0.1
+    done
+    number=$(tr -d '\n' < "$work_dir/display.txt" 2>/dev/null) || true
+    case $number in
+        ''|*[!0-9]*) echo "X server published no display; see $work_dir/$log_name" >&2; _start_x_fail; return ;;
+    esac
+    disp=:$number
+    [[ $disp != "$host_display" ]] || { echo "$disp is the caller's display; refusing" >&2; _start_x_fail; return; }
+    printf 'add %s MIT-MAGIC-COOKIE-1 %s\n' "$disp" "$cookie" | xauth -f "$xauthf" source - >/dev/null 2>&1 ||
+        { echo "xauth could not add the $disp entry" >&2; _start_x_fail; return; }
+    python3 -I "$check_py" "$number" "$xauthf" || { _start_x_fail; return; }
+    START_X_NUMBER=$number
+}
 
 # Opt-in Intel lane: BIFROST_GPU_ICD=/abs/intel_icd.json with `full` on Linux. The same script runs again inside
 # a private nested KWin (--virtual --xwayland) whose env is rebuilt with env -i, so the caller's DISPLAY,
@@ -129,36 +172,16 @@ hardware_full() {
     {
         printf '#!/usr/bin/env bash\nRUN=%q\nXDG=%q\nREPO=%q\nICD=%q\nHOST_DISPLAY=%q\nODIN=%q\nTOKEN=%q\nQUERY=%q\n' \
             "$hw_run" "$xdg" "$PWD" "$icd" "$host_display" "$odin_path" "$gate_token" "$query_limit"
+        declare -f start_x_display
         cat <<'SESSION'
 : > "$RUN/session.started"
 [[ -S $XDG/run/vk-desk ]] || { echo "session: KWin socket is not in the private runtime dir" >&2; exit 1; }
 XAUTHF=$XDG/run/.Xauthority
-rm -f -- "$XAUTHF"
-(umask 077; : > "$XAUTHF")
-# Every cookie reaches xauth on stdin (`source -`), never argv, so `ps` and traces never show it.
-# The server reads this file at start, so the cookie is in it before Xwayland. `xauth generate` would contact a
-# live display, which does not exist yet, so the 128-bit random value comes from mcookie and xauth stores it.
-# The client entry for the display number is added once -displayfd reports it, with the same cookie value.
-cookie=$(mcookie) || { echo "session: mcookie failed" >&2; exit 1; }
-[[ $cookie =~ ^[0-9a-f]{32}$ ]] || { echo "session: mcookie gave no 128-bit cookie" >&2; exit 1; }
-printf 'add :0 MIT-MAGIC-COOKIE-1 %s\n' "$cookie" | xauth -f "$XAUTHF" source - >/dev/null 2>&1 ||
-    { echo "session: xauth could not store the cookie" >&2; exit 1; }
-# KWin's lazy --xwayland exports a DISPLAY that never listens, so Xwayland is started here.
-Xwayland -noreset -displayfd 3 -nolisten tcp -auth "$XAUTHF" 3>"$RUN/display.txt" >"$RUN/xwayland.log" 2>&1 &
-xpid=$!
-for ((i = 0; i < 150; i++)); do
-    [[ -s $RUN/display.txt ]] && break
-    kill -0 "$xpid" 2>/dev/null || break
-    sleep 0.1
-done
-number=$(tr -d '\n' < "$RUN/display.txt" 2>/dev/null)
-case $number in
-    ''|*[!0-9]*) echo "session: Xwayland published no display; see $RUN/xwayland.log" >&2; exit 1 ;;
-esac
+start_x_display "$HOST_DISPLAY" "$XAUTHF" "$RUN" "$REPO/tools/xwayland_check.py" xwayland.log -- Xwayland ||
+    { echo "session: private Xwayland setup failed" >&2; exit 1; }
+xpid=$START_X_PID
+number=$START_X_NUMBER
 disp=:$number
-[[ $disp != "$HOST_DISPLAY" ]] || { echo "session: $disp is the caller's display; refusing" >&2; exit 1; }
-printf 'add %s MIT-MAGIC-COOKIE-1 %s\n' "$disp" "$cookie" | xauth -f "$XAUTHF" source - >/dev/null 2>&1 ||
-    { echo "session: xauth could not add the $disp entry" >&2; exit 1; }
 # No TCP listener may belong to Xwayland (-nolisten tcp). ss must run, or the check fails.
 ss -Htlnp >"$RUN/tcp-listeners.txt" 2>&1 || { echo "session: ss failed; see $RUN/tcp-listeners.txt" >&2; exit 1; }
 if grep -q "pid=$xpid," "$RUN/tcp-listeners.txt"; then echo "session: Xwayland listens on TCP" >&2; exit 1; fi
@@ -180,8 +203,6 @@ if [[ -z $devices ]] || grep -qv Intel <<<"$devices"; then
     echo "session: $ICD must expose only Intel devices, got: ${devices:-none}" >&2
     exit 1
 fi
-# Cookie isolation: right cookie accepted; no cookie and a wrong cookie refused. Only this display's socket is used.
-python3 -I "$REPO/tools/xwayland_check.py" "$number" "$XAUTHF" || { echo "session: Xwayland cookie check failed" >&2; exit 1; }
 echo "hardware: display=$disp icd=$ICD device=$devices"
 : > "$RUN/inner.started"
 "$REPO/tools/verify.sh" full
@@ -253,7 +274,7 @@ live=(-define:BIFROST_GPU=true -define:BIFROST_WSI=true)
 # that the Intel lane's session already started (inner_run). The caller's DISPLAY, WAYLAND_DISPLAY and XAUTHORITY
 # are never used. The Xvfb gets its own cookie (-auth) and no TCP listener, and its cookie isolation is checked.
 start_private_xvfb() {
-    local host=${DISPLAY:-} number="" i cookie ready supported
+    local host=${DISPLAY:-} i ready supported
     if ! command -v Xvfb >/dev/null 2>&1; then
         echo "non-unit Linux runs need Xvfb on PATH. No display was used." >&2
         return 1
@@ -262,30 +283,12 @@ start_private_xvfb() {
         command -v "$tool" >/dev/null 2>&1 || { echo "non-unit Linux runs need $tool on PATH" >&2; return 1; }
     done
     xvfb_run=$(mktemp -d "$PWD/build/xvfb-XXXXXX")
-    cookie=$(mcookie) || return 1
-    [[ $cookie =~ ^[0-9a-f]{32}$ ]] || { echo "mcookie gave no 128-bit cookie" >&2; return 1; }
-    (umask 077; : > "$xvfb_run/xauth")
-    printf 'add :0 MIT-MAGIC-COOKIE-1 %s\n' "$cookie" | xauth -f "$xvfb_run/xauth" source - >/dev/null 2>&1 || return 1
-    Xvfb -noreset -displayfd 3 -screen 0 1280x960x24 -nolisten tcp -auth "$xvfb_run/xauth" \
-        3>"$xvfb_run/display.txt" >"$xvfb_run/xvfb.log" 2>&1 &
-    xvfb_pid=$!
-    for ((i = 0; i < 150; i++)); do
-        [[ -s $xvfb_run/display.txt ]] && break
-        kill -0 "$xvfb_pid" 2>/dev/null || break
-        sleep 0.1
-    done
-    number=$(tr -d '\n' < "$xvfb_run/display.txt" 2>/dev/null) || true
-    case $number in
-        ''|*[!0-9]*) echo "Xvfb published no display; see $xvfb_run/xvfb.log" >&2; return 1 ;;
-    esac
-    [[ ":$number" != "$host" ]] || { echo "Xvfb :$number is the caller's display; refusing" >&2; return 1; }
-    printf 'add :%s MIT-MAGIC-COOKIE-1 %s\n' "$number" "$cookie" | xauth -f "$xvfb_run/xauth" source - >/dev/null 2>&1 || return 1
-    export DISPLAY=":$number" XAUTHORITY="$xvfb_run/xauth"
+    start_x_display "$host" "$xvfb_run/xauth" "$xvfb_run" "$PWD/tools/xwayland_check.py" xvfb.log -- \
+        Xvfb -screen 0 1280x960x24 || return 1
+    xvfb_pid=$START_X_PID
+    START_X_PID=""
+    export DISPLAY=":$START_X_NUMBER" XAUTHORITY="$xvfb_run/xauth"
     unset WAYLAND_DISPLAY
-    python3 -I tools/xwayland_check.py "$number" "$xvfb_run/xauth" || {
-        echo "private Xvfb cookie check failed" >&2
-        return 1
-    }
     if [[ ${BIFROST_CI_OPENBOX:-} == 1 ]]; then
         for tool in openbox xprop; do
             command -v "$tool" >/dev/null 2>&1 || { echo "BIFROST_CI_OPENBOX=1 needs $tool on PATH" >&2; return 1; }
