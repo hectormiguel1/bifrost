@@ -50,6 +50,7 @@ Window :: struct {
 	shape:               s.SystemCursor,
 	fullscreen_shortcut: bool,
 	native_failed:       bool,
+	min_scale:           f32, // scale last applied to SDL's minimum size
 }
 
 @(private)
@@ -82,7 +83,7 @@ create :: proc(w: ^Window, options: Options) -> (result: vk.Result) {
 	if options.decorations == .Client {
 		w.client = s.SetWindowHitTest(win, hit_test, w)
 		if !w.client && !s.SetWindowBordered(win, true) do return .ERROR_INITIALIZATION_FAILED
-		if w.client && !s.SetWindowMinimumSize(win, 176, 72) do return .ERROR_INITIALIZATION_FAILED
+		if w.client && !sync_minimum(w) do return .ERROR_INITIALIZATION_FAILED
 	}
 	when ODIN_OS == .Linux {
 		if w.client && string(s.GetCurrentVideoDriver()) == "wayland" do observe_title(w)
@@ -195,9 +196,25 @@ window_size :: proc(user: rawptr) -> (width, height: c.int, extent: vk.Extent2D,
 	return width, height, {u32(pw), u32(ph)}, true
 }
 
+// Reapply the minimum only when the scale changed since the last call.
+@(private)
+sync_minimum :: proc(w: ^Window) -> bool {
+	scale := window_scale(w)
+	if !w.client || w.handle == nil || scale == w.min_scale do return true
+	width, height := minimum_size(scale)
+	if !s.SetWindowMinimumSize(w.handle, width, height) do return false
+	w.min_scale = scale
+	return true
+}
+
 @(private)
 wait :: proc(user: rawptr, timeout: f64) {
 	w := cast(^Window)user
+	// Scale may change before pumping or in a resize callback, so sync before blocking.
+	if !sync_minimum(w) {
+		w.native_failed = true
+		return
+	}
 	ev: s.Event
 	// Keep servicing the compositor while desktop.close joins the renderer.
 	// The application may already have released its input handlers.

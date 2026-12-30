@@ -214,7 +214,7 @@ Import the `edit` package. Call `keep` on every build that still uses the pointe
 
 Give each interactive element a unique nonzero ID. `ui.sub` derives a child ID from a parent ID, a part name and an optional index. Read state with `hovered`, `pressed`, `focused` and `captured`.
 
-Use Tab and Shift+Tab to move focus, then Enter or Space to activate a button. `ui.focus(&app.ui, id)` scrolls the target into view. ID zero clears focus.
+Use Tab and Shift+Tab to move focus, then Enter or Space to activate a button. A shortcut recorder can set `Style.capture_tab` to offer Tab to its focused `on_event` first. Return true to record the chord or false to allow traversal. `ui.focus(&app.ui, id)` scrolls the target into view. ID zero clears focus.
 
 Escape routes to the previously focused element. With no focus, Escape invalidates the tree. Set `app.ui.state.key_fallback` to a container's ID to send key events to it when focus is empty. Use a container that can handle those keys. Page Up and Page Down page the focused scroll container. With nothing focused, they keep paging the last container paged, or else the one under the pointer.
 

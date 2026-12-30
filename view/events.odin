@@ -82,6 +82,16 @@ dispatch :: proc(ui: ^UI, event: Event) -> Result {
 	}
 	if event.kind == .Down || event.kind == .Blur || event.kind == .Key_Down && event.key == .Escape do ui.paged = 0
 	before := ui.state
+	if event.kind == .Key_Down && event.key == .Tab && before.focused != 0 {
+		if i, ok := ui.indices[before.focused]; ok {
+			s := ui.items[i].style
+			if s.capture_tab && !s.disabled && s.on_event != nil && (s.on_event(s.user, s.id, event) || ui.stale) {
+				notify(ui)
+				lost_input(ui, before, event)
+				return {target = s.id}
+			}
+		}
+	}
 	result := input.dispatch(&ui.state, ui.targets[:], event)
 	if event.kind == .Down && event.button == .Primary && result.target != 0 {
 		i, ok := ui.indices[result.target]

@@ -48,7 +48,11 @@ frame_status_setup :: proc(t: ^testing.T, app: ^App, r: ^Render, driver: ^Frame_
 	r.wake_ui = proc() {}
 	r.hooks.user = nil
 	r.draw = frame_status_draw
-	return testing.expect(t, mailbox_init(&r.mail))
+	if !testing.expect(t, mailbox_init(&r.mail)) {
+		ui.destroy(&app.ui)
+		return false
+	}
+	return true
 }
 
 @(test)
@@ -113,4 +117,33 @@ frame_status_failure_does_not_advance :: proc(t: ^testing.T) {
 	testing.expect_value(t, publish(&app, frame_status_empty_view), vk.Result.SUCCESS)
 	_ = render_step(&r)
 	testing.expect_value(t, frame_status(&app), Frame_Status{built = 2, published = 2, submitted = 0})
+}
+
+@(test)
+pump_reclaims_update_scratch_while_minimized :: proc(t: ^testing.T) {
+	app: App
+	r: Render
+	driver: Frame_Status_Driver
+	if !frame_status_setup(t, &app, &r, &driver) do return
+	defer mailbox_destroy(&r.mail)
+	defer ui.destroy(&app.ui)
+	app.driver.wait = proc(_: rawptr, _: f64) {}
+	// Queue from inside a frame. Even stale results run their disposal callback.
+	calls := 0
+	_ = ui.begin(&app.ui, 120, 80)
+	target := ui.Target(int){ui = &app.ui, id = 1}
+	queued := ui.set_state_owned(target, &calls, proc(_: ^int, calls: ^int, _: ui.Update_Disposition) {
+		_ = make([]byte, 16384, context.temp_allocator)
+		calls^ += 1
+	})
+	ui.finish(&app.ui)
+	testing.expect_value(t, queued, ui.Update_Result.Queued)
+	before := runtime.default_temp_allocator_temp_begin()
+	defer runtime.default_temp_allocator_temp_end(before)
+	result := pump(&app, frame_status_empty_view, nil, 0)
+	after := runtime.default_temp_allocator_temp_begin()
+	defer runtime.default_temp_allocator_temp_end(after)
+	testing.expect_value(t, result, vk.Result.SUCCESS)
+	testing.expect_value(t, calls, 1)
+	testing.expect(t, before.block == after.block && before.used == after.used, "pump retained update scratch")
 }

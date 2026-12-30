@@ -1,5 +1,6 @@
 package desktop
 
+import "base:runtime"
 import "core:mem"
 import "core:testing"
 import "core:thread"
@@ -127,6 +128,15 @@ mailbox_store_rejects_too_many :: proc(t: ^testing.T) {
 	testing.expect(t, !packet_store(&m, p, huge))
 	testing.expect_value(t, p.count, 3)
 	testing.expect_value(t, len(p.storage), 1)
+}
+
+@(test)
+mailbox_init_failure_cleans_partial_slots :: proc(t: ^testing.T) {
+	m: Mailbox
+	testing.expect(t, !mailbox_init(&m, 8, runtime.nil_allocator()))
+	for slot in m.slots do testing.expect(t, slot.storage == nil)
+	testing.expect(t, m.atlas == nil)
+	mailbox_destroy(&m) // zero value safe after a failed init
 }
 
 @(test)

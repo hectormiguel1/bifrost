@@ -139,6 +139,7 @@ wait_events :: proc(app: ^App, timeout: f64) {
 // timeout < 0 waits for an event, 0 only polls, > 0 waits at most that many seconds.
 pump :: proc(app: ^App, view: View, model: rawptr = nil, timeout: f64 = -1) -> vk.Result {
 	if !attached(app) || app.render == nil || view == nil do return .ERROR_INITIALIZATION_FAILED
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	r := app.render
 	// UI changes wait for the pending frame; its consumption posts an event that wakes this wait.
 	busy := bifrost.pending_updates(&app.ui) || len(app.events) != 0 || sync.atomic_load(&r.repaint) || app.ui.dirty && !mailbox_pending(&r.mail)

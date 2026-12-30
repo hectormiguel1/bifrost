@@ -70,3 +70,20 @@ when #config(BIFROST_WSI, false) {
 		}
 	}
 }
+
+when ODIN_OS == .Linux {
+	@(test)
+	wayland_queued_presses :: proc(t: ^testing.T) {
+		w: Window
+		wl_enter(&w, nil, 1, nil, 42*256, 18*256)
+		testing.expect(t, w.title_input.inside && w.title_input.x == 42)
+		wl_motion(&w, nil, 0, 43*256+128, 19*256)
+		testing.expect(t, w.title_input.x == 43.5 && w.title_input.y == 19)
+		last: Title_Press
+		a := press_time(&w.title_input, max(u32) - 99, 1_000_000_000)
+		b := press_time(&w.title_input, 100, 1_000_000_000)
+		testing.expect_value(t, b - a, u64(200_000_000))
+		testing.expect(t, !title_pair(&last, .DRAGGABLE, a, 42, 18))
+		testing.expect(t, title_pair(&last, .DRAGGABLE, b, 43, 19))
+	}
+}

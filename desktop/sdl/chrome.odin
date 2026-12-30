@@ -48,14 +48,27 @@ logical_size :: proc "contextless" (width, height: c.int, scale: f32) -> (c.int,
 	return max(1, c.int(math.round(f32(width) / scale))), max(1, c.int(math.round(f32(height) / scale)))
 }
 
+// Points are window coordinates. Reject points outside the window first, then clamp
+// the logical result: rounding can make the logical size smaller than the last point.
+point_region :: proc "contextless" (width, height: c.int, scale: f32, resize: bool, x, y: f32) -> (hit: s.HitTestResult, button: Control) {
+	if x < 0 || y < 0 || x >= f32(width) || y >= f32(height) do return
+	lw, lh := logical_size(width, height, scale)
+	lx := clamp(c.int(math.floor(x / scale)), 0, lw - 1)
+	ly := clamp(c.int(math.floor(y / scale)), 0, lh - 1)
+	return region(lw, lh, lx, ly, resize)
+}
+
 window_region :: proc "contextless" (win: ^s.Window, w: ^Window, x, y: f32) -> (hit: s.HitTestResult, button: Control) {
 	width, height: c.int
 	flags := s.GetWindowFlags(win)
 	if .FULLSCREEN in flags || !s.GetWindowSize(win, &width, &height) do return
-	scale := window_scale(w)
-	width, height = logical_size(width, height, scale)
 	resize := .MAXIMIZED not_in flags && .RESIZABLE in flags
-	return region(width, height, c.int(math.floor(x / scale)), c.int(math.floor(y / scale)), resize)
+	return point_region(width, height, window_scale(w), resize, x, y)
+}
+
+// SDL's minimum size is in window points. Scale it so the client minimum stays 176 × 72 logical units.
+minimum_size :: proc "contextless" (scale: f32) -> (c.int, c.int) {
+	return c.int(math.ceil(176 * scale)), c.int(math.ceil(72 * scale))
 }
 
 hit_test :: proc "c" (win: ^s.Window, point: ^s.Point, data: rawptr) -> s.HitTestResult {

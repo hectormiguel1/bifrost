@@ -290,6 +290,7 @@ function bindCanvas(el) {
             send(4, 0, 0, 0, 0, 1);
             return;
         }
+        if (e.key === 'Escape' && page === 3) tabPresses = 0;
         const k = keys[e.key];
         if (!k) return;
         e.preventDefault();

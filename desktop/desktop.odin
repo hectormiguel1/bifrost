@@ -248,6 +248,7 @@ run :: proc(options: Options, view: View, model: rawptr = nil) -> vk.Result {
 	open(&app, options) or_return
 	defer close(&app)
 	for !app.ui.close_requested && !glfw.WindowShouldClose(app.window) {
+		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 		if app.ui.dirty || bifrost.pending_updates(&app.ui) || len(app.events) != 0 {
 			glfw.PollEvents()
 		} else {

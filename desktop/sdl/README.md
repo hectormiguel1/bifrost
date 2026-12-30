@@ -25,7 +25,7 @@ result := desktop.run({
 }, view, &model)
 ```
 
-With `.Client`, the title bar takes the top 36 logical units and SDL sets a minimum window size of 176 × 72. By default (`run`, or `pump` with `manual_bar = false`), the `root` element passed to `view` is the content container below the bar, styled with `options.root`. `root.ui.viewport` and pointer coordinates cover the entire window, including the bar. Fullscreen uses the whole window. Omit `decorations` to keep the system frame. If the hit test fails, the host requests a system frame. If that fallback, minimum size setup or text input setup fails, `create` destroys the window and returns `.ERROR_INITIALIZATION_FAILED`.
+With `.Client`, the title bar takes the top 36 logical units and SDL sets a minimum window size of 176 × 72 logical units, scaled by `w.scale`. By default (`run`, or `pump` with `manual_bar = false`), the `root` element passed to `view` is the content container below the bar, styled with `options.root`. `root.ui.viewport` and pointer coordinates cover the entire window, including the bar. Fullscreen uses the whole window. Omit `decorations` to keep the system frame. If the hit test fails, the host requests a system frame. If that fallback, minimum size setup or text input setup fails, `create` destroys the window and returns `.ERROR_INITIALIZATION_FAILED`.
 
 Double-click the empty part of the client title bar to maximize or restore the window. Dragging and edge resizing stay with the window manager. The controls and the content below the bar keep their own clicks.
 
@@ -51,7 +51,7 @@ for !app.ui.close_requested {
 
 To share a device, use `w.handle` to create the Vulkan surface after `create`. Pass the populated `present.Handles` and render hooks to `attach` (it does not accept an `images` slice). Release borrowed resources after `desktop.close` and before `sdl.destroy`. If attachment fails, it resets `w.app` and closes any window-owned Vulkan host it opened. The caller still owns the window and any supplied Vulkan resources.
 
-Set `w.scale` before `create` or before pumping to scale the title bar, content and input together. Zero or negative selects 1. The framebuffer keeps its native pixel extent. For views that size from the full viewport, subtract `sdl.bar_height(&w)` from the available height. Call `sdl.wake()` from a worker to interrupt the main thread's wait. A zero pump timeout polls, a positive value waits up to that many seconds and a negative value waits for an event. A failed size query or an error in the indefinite event wait returns `.ERROR_INITIALIZATION_FAILED`. A timed wait can return with no event.
+Set `w.scale` before `create` or before pumping to scale the title bar, content and input together. Zero or negative selects 1. The minimum window size follows the scale. The framebuffer keeps its native pixel extent. For views that size from the full viewport, subtract `sdl.bar_height(&w)` from the available height. Call `sdl.wake()` from a worker to interrupt the main thread's wait. A zero pump timeout polls, a positive value waits up to that many seconds and a negative value waits for an event. A failed size query, minimum-size update, or error in the indefinite event wait returns `.ERROR_INITIALIZATION_FAILED`. A timed wait can return with no event.
 
 If a view uses window-relative overlay anchors, pass `manual_bar = true` to
 `sdl.pump`. Start the overlay stack on the full root, call `sdl.title_bar(page, &w)`

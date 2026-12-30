@@ -56,6 +56,7 @@ Style :: struct {
 	bold:               bool, // applies to this element only; children stay regular
 	mono:               bool, // monospace face; this element only. Wins over bold.
 	focusable:          bool,
+	capture_tab:        bool, // Offer Tab to the focused on_event before traversal (shortcut recorders).
 	aux_buttons:        bool, // Needs an id. Non-primary presses capture it; it gets .Blur when capture or focus ends.
 	scroll:             ^Scroll,
 	paint:              proc(canvas: Canvas, user: rawptr),

@@ -1,5 +1,6 @@
 package sdl
 
+import "core:c"
 import "core:testing"
 import s "vendor:sdl3"
 import vk "vendor:vulkan"
@@ -77,6 +78,35 @@ logical_scale_matches_content_and_chrome :: proc(t: ^testing.T) {
 	route_pointer(&w, {kind = .Up, x = 135, y = 81}, .NORMAL, .None)
 	dispatch_scaled(&w, {kind = .Move, x = 30, y = 90})
 	testing.expect(t, ui.state.hovered == 17 && ui.state.x == 20 && ui.state.y == 60)
+}
+
+@(test)
+point_region_clamps_last_logical_pixel :: proc(t: ^testing.T) {
+	// 601 points at scale 3 round to 200 logical columns. The last point maps to column 199.
+	hit, button := point_region(601, 299, 3, true, 600, 298)
+	testing.expect_value(t, hit, s.HitTestResult.RESIZE_BOTTOMRIGHT)
+	testing.expect_value(t, button, Control.None)
+	hit, button = point_region(601, 299, 3, false, 600, 10)
+	testing.expect_value(t, hit, s.HitTestResult.NORMAL)
+	testing.expect_value(t, button, Control.None if ODIN_OS == .Darwin else Control.Close)
+	// Outside the physical window is rejected, not clamped to the right edge.
+	hit, _ = point_region(601, 299, 3, true, 601, 10)
+	testing.expect_value(t, hit, s.HitTestResult.NORMAL)
+	hit, _ = point_region(601, 299, 3, true, 10, 299)
+	testing.expect_value(t, hit, s.HitTestResult.NORMAL)
+	hit, _ = point_region(601, 299, 3, true, -0.5, 10)
+	testing.expect_value(t, hit, s.HitTestResult.NORMAL)
+}
+
+@(test)
+minimum_size_scales_logical_minimum :: proc(t: ^testing.T) {
+	for tc in ([]struct{scale: f32, width, height: c.int}{{1, 176, 72}, {1.5, 264, 108}, {1.3, 229, 94}}) {
+		width, height := minimum_size(tc.scale)
+		testing.expect(t, width == tc.width && height == tc.height)
+	}
+	// Without a native handle, sync skips SDL and leaves the applied scale unchanged.
+	w := Window{client = true, scale = 2}
+	testing.expect(t, sync_minimum(&w) && w.min_scale == 0)
 }
 
 when #config(BIFROST_WSI, false) {
