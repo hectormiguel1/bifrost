@@ -3,6 +3,7 @@ package d3d9
 
 import "core:dynlib"
 @(require) import "core:fmt"
+@(require) import "core:log"
 @(require) import "core:os"
 import "core:sync"
 import "core:testing"
@@ -191,6 +192,7 @@ unit_single_active_target :: proc(t: ^testing.T) {
 
 @(test)
 unit_failure_injection_and_closed_destroy :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	r: Fake_Rig
 	init_fake_rig(&r)
 	tgt: Target
@@ -233,6 +235,7 @@ unit_failure_injection_and_closed_destroy :: proc(t: ^testing.T) {
 
 @(test)
 unit_depth_format_selection :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	r: Fake_Rig
 	init_fake_rig(&r)
 	cases := [?]struct { no_d24, no_d16, fail_depth, ok: bool, w, h, fmt: u32, calls: int, err: string }{
@@ -266,6 +269,7 @@ fake_sdl_cleanup :: proc(window: ^sdl.Window) {
 
 @(test)
 unit_open_guards_and_sdl_lifetime :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	dev := Device{library = dynlib.Library(rawptr(uintptr(1))), targets = 1}
 	expected := dev
 	expected.error = "d3d9: driver busy"

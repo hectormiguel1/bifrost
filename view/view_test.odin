@@ -2,6 +2,7 @@
 package view
 
 import "base:runtime"
+import "core:log"
 import "core:mem"
 import "core:testing"
 import edit "../edit"
@@ -62,6 +63,7 @@ import "../scene"
 
 @(test)
 lifecycle_and_allocator :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	ui: UI
 	destroy(nil)
 	destroy(&ui)
@@ -257,6 +259,7 @@ scroll_wheel_and_page_keys :: proc(t: ^testing.T) {
 
 @(test)
 draw_output_and_finish_failures :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	ui := init_ui(t)
 	defer destroy(&ui)
 	buf: [40]scene.Quad

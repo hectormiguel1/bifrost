@@ -2,6 +2,7 @@
 package text
 
 import "base:runtime"
+import "core:log"
 import "core:math"
 import "core:mem"
 import "core:slice"
@@ -65,6 +66,7 @@ import stbtt "vendor:stb/truetype"
 
 @(test)
 test_init_and_validators :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	track: mem.Tracking_Allocator
 	font: Font
 	destroy(&font)

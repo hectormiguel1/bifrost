@@ -2,6 +2,7 @@
 package sdl
 
 import "core:c"
+import "core:log"
 import "core:math"
 import s "vendor:sdl3"
 import bf "../.."
@@ -121,6 +122,7 @@ paint_buttons :: proc(canvas: bf.Canvas, user: rawptr) {
 }
 
 activate :: proc(w: ^Window, button: Control) {
+	if button != .None do log.debugf("SDL title control activated: %v", button)
 	switch button {
 	case .None:
 	case .Close: w.app.ui.close_requested = true
@@ -152,7 +154,10 @@ set_cursor :: proc(w: ^Window, hit: s.HitTestResult) {
 	if w.shape == shape do return
 	reset_cursor(w)
 	if shape == .DEFAULT do return
-	if w.cursors[shape] == nil do w.cursors[shape] = s.CreateSystemCursor(shape)
+	if w.cursors[shape] == nil {
+		w.cursors[shape] = s.CreateSystemCursor(shape)
+		if w.cursors[shape] == nil do log.warnf("SDL system cursor unavailable: %v", shape)
+	}
 	w.shape = shape
 	if w.cursors[shape] != nil do _ = s.SetCursor(w.cursors[shape])
 }

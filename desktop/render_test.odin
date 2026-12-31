@@ -2,6 +2,7 @@ package desktop
 
 import "base:runtime"
 import "core:c"
+import "core:log"
 import "core:mem"
 import "core:sync"
 import "core:testing"
@@ -97,6 +98,7 @@ Surface_Fake :: struct { caps: vk.SurfaceCapabilitiesKHR, fail: bool }
 
 @(test)
 render_thread_and_results :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	for mode in 0 ..< 4 {
 		r, f := Render{}, Render_Fake{block = mode < 2}
 		if !render_open_fake(t, &r, &f) do return
@@ -161,6 +163,7 @@ render_thread_and_results :: proc(t: ^testing.T) {
 
 @(test)
 render_step_and_status :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	sub := [5]vk.Result{.SUBOPTIMAL_KHR, .SUBOPTIMAL_KHR, .SUBOPTIMAL_KHR, .SUBOPTIMAL_KHR, .SUCCESS}
 	for results, mode in ([4][]vk.Result{{.TIMEOUT}, sub[:], {.ERROR_OUT_OF_DATE_KHR, .SUCCESS}, {.ERROR_DEVICE_LOST}}) {
 		r, f := Render{}, Render_Fake{results = results}
@@ -268,6 +271,7 @@ pump_reclaims_update_scratch_while_minimized :: proc(t: ^testing.T) {
 
 @(test)
 render_shutdown_suboptimal_and_images :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	api, api_nil := vk.Device_VTable{QueueWaitIdle = queue_fake_wait_idle}, vk.Device_VTable{}
 	memory_props :: proc "system" (_: vk.PhysicalDevice, props: ^vk.PhysicalDeviceMemoryProperties) { props^ = {} }
 	resolve_handles :: proc "system" (_: vk.Instance, _: cstring) -> vk.ProcVoidFunction { return auto_cast memory_props }
@@ -448,6 +452,7 @@ render_shutdown_suboptimal_and_images :: proc(t: ^testing.T) {
 
 @(test)
 mailbox_init_failure_cleans_partial_slots :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	m: Mailbox
 	testing.expect(t, !mailbox_init(&m, 8, runtime.nil_allocator()))
 	for slot in m.slots do testing.expect(t, slot.storage == nil)

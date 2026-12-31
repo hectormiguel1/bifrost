@@ -2,6 +2,7 @@
 package view
 
 import "base:runtime"
+import "core:log"
 import "core:mem"
 import "core:testing"
 
@@ -35,6 +36,7 @@ import "core:testing"
 
 @(test)
 enablers_frame_keep_and_sub :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	Frame_Data :: struct { n, seen: int, name: string, values: []u32 }
 	read :: proc(u: rawptr, _: u64) {
 		d := cast(^Frame_Data)u

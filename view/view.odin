@@ -3,6 +3,7 @@
 package view
 
 import "base:runtime"
+import "core:log"
 import "core:sync"
 import "core:time"
 import "core:unicode/utf8"
@@ -131,10 +132,15 @@ UI :: struct {
 }
 
 init :: proc(ui: ^UI, allocator := context.allocator, font_data: []u8 = text.DEFAULT_FONT) -> bool {
-	if ui == nil || ui.font.ready || !text.init(&ui.font, font_data, allocator) {
+	if ui == nil || ui.font.ready {
+		log.warn("view init rejected: nil UI or already initialized")
+		return false
+	}
+	if !text.init(&ui.font, font_data, allocator) {
 		return false
 	}
 	if runtime.arena_init(&ui.frame, FRAME_BLOCK, allocator) != nil {
+		log.error("view init failed: frame arena initialization failed")
 		text.destroy(&ui.font)
 		return false
 	}
@@ -149,6 +155,7 @@ init :: proc(ui: ^UI, allocator := context.allocator, font_data: []u8 = text.DEF
 	ui.order = make([dynamic]int, allocator)
 	ui.indices = make(map[u64]int, allocator)
 	ui.dirty = true
+	log.debugf("view initialized: atlas=%dx%d", ui.font.width, ui.font.height)
 	return true
 }
 
@@ -176,6 +183,7 @@ destroy :: proc(ui: ^UI) {
 	assert(ui.phase == .Idle || (ui.phase == .Build && ui.building && ui.recording == nil), "destroy during a UI callback")
 	ui.phase = .Destroy
 	ui.building = false
+	log.debugf("view destroying: states=%d components=%d", len(ui.states), len(ui.components))
 	drain_updates(ui, discard = true)
 	sweep(ui, all = true)
 	delete(ui.states)
@@ -205,6 +213,7 @@ notify :: proc(ui: ^UI) {
 // invalidates, so it needs the same handling.
 invalidate :: proc(ui: ^UI) {
 	if ui == nil || !ui.font.ready do return
+	log.debugf("view invalidated: gen=%d prev_focused=%d", ui.frame_gen, ui.state.focused)
 	ui.stale, ui.dirty = true, true
 	ui.state.pressed, ui.state.hovered, ui.state.aux = 0, 0, 0
 }
@@ -217,7 +226,10 @@ begin :: proc(ui: ^UI, width, height: f32, style := Style{}, pixel_ratio: f32 = 
 	// Apply nested owner updates immediately until tree construction starts.
 	drain_updates(ui)
 	ui.invalidated = ui.stale
-	if ui.stale do sweep_components(ui, all = true)
+	if ui.stale {
+		log.debugf("view begin after invalidation: gen=%d sweeping %d component(s)", ui.frame_gen + 1, len(ui.components))
+		sweep_components(ui, all = true)
+	}
 	runtime.arena_free_all(&ui.frame)
 	ui.frame_time = time.tick_now()
 	ui.frame_gen += 1

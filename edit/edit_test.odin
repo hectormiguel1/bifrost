@@ -2,6 +2,7 @@
 package edit
 
 import "base:runtime"
+import "core:log"
 import "core:mem"
 import "core:testing"
 
@@ -90,6 +91,7 @@ editing_scripts :: proc(t: ^testing.T) {
 
 @(test)
 invalid_init_oom_and_storage :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	for bad in ([?]string{"\r", "\x00"}) {
 		_, err := init(bad)
 		testing.expect_value(t, err, runtime.Allocator_Error.Invalid_Argument)

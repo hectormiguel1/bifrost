@@ -1,5 +1,6 @@
 package present
 
+import "core:log"
 import "core:mem"
 import "core:testing"
 import vk "vendor:vulkan"
@@ -244,6 +245,7 @@ present_done :: proc(t: ^testing.T, p: ^Presenter, tr: ^mem.Tracking_Allocator, 
 
 @(test)
 present_wait_and_formats :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	tr: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tr, context.allocator)
 	defer mem.tracking_allocator_destroy(&tr)
@@ -322,6 +324,7 @@ fail_allocator_proc :: proc(
 }
 @(test)
 lifecycle_init_and_destroy :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	h := fake_handles()
 	tr: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tr, context.allocator)

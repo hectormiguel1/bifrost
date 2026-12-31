@@ -2,6 +2,7 @@ package dxvk
 
 import "../gpu"
 import "../present"
+import "core:log"
 import vk "vendor:vulkan"
 
 HResult :: distinct i32
@@ -48,9 +49,15 @@ open_d3d9 :: proc(out: ^Device, d3d9_device: rawptr) -> HResult {
 
 @(private)
 borrow_device :: proc(out: ^Device, source: rawptr, d3d9: bool) -> HResult {
-	if out == nil || out.interop != nil do return E_INVALIDARG
+	if out == nil || out.interop != nil {
+		log.warnf("dxvk borrow_device rejected: d3d9=%v", d3d9)
+		return E_INVALIDARG
+	}
 	object, result := query(source, iid_device9 if d3d9 else iid_device)
-	if result < 0 do return result
+	if result < 0 {
+		log.errorf("dxvk interop device query failed: d3d9=%v hr=0x%x", d3d9, u32(result))
+		return result
+	}
 	interop := cast(^Interop_Device)object
 	device := Device{interop = interop, d3d9 = d3d9}
 	interop.vtable.get_handles(interop, &device.instance, &device.physical, &device.device)
@@ -60,15 +67,18 @@ borrow_device :: proc(out: ^Device, source: rawptr, d3d9: bool) -> HResult {
 		interop.vtable.get_queue(interop, &device.queue, &device.family)
 	}
 	if device.instance == nil || device.physical == nil || device.device == nil || device.queue == nil {
+		log.errorf("dxvk interop device returned nil Vulkan handle: d3d9=%v", d3d9)
 		release(interop)
 		return E_FAIL
 	}
 	out^ = device
+	log.debugf("dxvk device borrowed: d3d9=%v family=%d queue_index=%d", d3d9, device.family, device.queue_index)
 	return S_OK
 }
 
 close :: proc(device: ^Device) {
 	if device == nil || device.interop == nil do return
+	log.debugf("dxvk device released: d3d9=%v", device.d3d9)
 	release(device.interop)
 	device^ = {}
 }
@@ -131,9 +141,15 @@ unlock_queue :: proc(user: rawptr) {
 
 // Retains one interop reference to a texture from this Vulkan device.
 open_texture :: proc(out: ^Texture, device: ^Device, resource: rawptr) -> HResult {
-	if out == nil || out.interop != nil || device == nil || device.interop == nil do return E_INVALIDARG
+	if out == nil || out.interop != nil || device == nil || device.interop == nil {
+		log.warn("dxvk open_texture rejected: invalid arguments")
+		return E_INVALIDARG
+	}
 	object, result := query(resource, iid_texture9 if device.d3d9 else iid_surface)
-	if result < 0 do return result
+	if result < 0 {
+		log.errorf("dxvk texture interop query failed: d3d9=%v hr=0x%x", device.d3d9, u32(result))
+		return result
+	}
 	surface := cast(^Interop_Surface)object
 	owner: ^Interop_Device
 	if device.d3d9 {
@@ -144,6 +160,7 @@ open_texture :: proc(out: ^Texture, device: ^Device, resource: rawptr) -> HResul
 		result = surface.vtable.get_device(surface, &owner)
 	}
 	if result < 0 || owner == nil {
+		log.errorf("dxvk texture owner lookup failed: d3d9=%v hr=0x%x", device.d3d9, u32(result))
 		release(surface)
 		if result < 0 do return result
 		return E_FAIL
@@ -152,10 +169,12 @@ open_texture :: proc(out: ^Texture, device: ^Device, resource: rawptr) -> HResul
 	texture_device: vk.Device
 	owner.vtable.get_handles(owner, nil, nil, &texture_device)
 	if device.device != texture_device {
+		log.warn("dxvk open_texture rejected: resource belongs to another Vulkan device")
 		release(surface)
 		return E_INVALIDARG
 	}
 	out^ = {interop = surface, device = texture_device, d3d9 = device.d3d9}
+	log.debugf("dxvk texture borrowed: d3d9=%v", device.d3d9)
 	return S_OK
 }
 
@@ -163,6 +182,7 @@ open_texture :: proc(out: ^Texture, device: ^Device, resource: rawptr) -> HResul
 transition_image :: proc(device: ^Device, texture: ^Texture, subresources: vk.ImageSubresourceRange, old, next: vk.ImageLayout) -> HResult {
 	if device == nil || device.interop == nil || texture == nil || texture.interop == nil ||
 	   device.d3d9 != texture.d3d9 || device.device != texture.device || old == next || next == .UNDEFINED || next == .PREINITIALIZED {
+		log.warnf("dxvk transition_image rejected: old=%v next=%v", old, next)
 		return E_INVALIDARG
 	}
 	range := subresources
@@ -172,7 +192,10 @@ transition_image :: proc(device: ^Device, texture: ^Texture, subresources: vk.Im
 }
 
 image_info :: proc(texture: ^Texture) -> (Image_Info, HResult) {
-	if texture == nil || texture.interop == nil do return {}, E_INVALIDARG
+	if texture == nil || texture.interop == nil {
+		log.warn("dxvk image_info rejected: nil texture")
+		return {}, E_INVALIDARG
+	}
 	surface := texture.interop
 	info := Image_Info{create = {sType = .IMAGE_CREATE_INFO}}
 	result: HResult
@@ -182,13 +205,20 @@ image_info :: proc(texture: ^Texture) -> (Image_Info, HResult) {
 	} else {
 		result = surface.vtable.get_image_info(surface, &info.image, &info.layout, &info.create)
 	}
-	if result < 0 do return {}, result
-	if info.image == {} do return {}, E_FAIL
+	if result < 0 {
+		log.errorf("dxvk get_image_info failed: d3d9=%v hr=0x%x", texture.d3d9, u32(result))
+		return {}, result
+	}
+	if info.image == {} {
+		log.error("dxvk get_image_info returned empty VkImage")
+		return {}, E_FAIL
+	}
 	return info, S_OK
 }
 
 close_texture :: proc(texture: ^Texture) {
 	if texture == nil || texture.interop == nil do return
+	log.debugf("dxvk texture released: d3d9=%v", texture.d3d9)
 	release(texture.interop)
 	texture^ = {}
 }

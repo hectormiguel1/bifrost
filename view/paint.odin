@@ -1,5 +1,6 @@
 package view
 
+import "core:log"
 import "../edit"
 import "../input"
 import "../layout"
@@ -131,6 +132,7 @@ emit :: proc(ui: ^UI, quad: scene.Quad) {
 	if i == len(ui.output) {
 		was_owned := len(ui.storage) > 0
 		if non_zero_resize(&ui.storage, max(cap(ui.storage), 8, 2*i)) != nil {
+			log.errorf("quad storage allocation failed at count=%d", i)
 			ui.allocation_failed = true
 			return
 		}
@@ -233,6 +235,7 @@ finish_checked :: proc(ui: ^UI, output: []scene.Quad = nil) -> (quads: []scene.Q
 	sweep_components(ui)
 	if len(ui.storage) > 0 do non_zero_resize(&ui.storage, len(ui.quads))
 	if !ok || ui.allocation_failed {
+		log.warnf("finish_checked failed: arrange_ok=%v alloc_failed=%v; invalidating UI", ok, ui.allocation_failed)
 		invalidate(ui)
 		ui.quads = nil
 		clear(&ui.order)

@@ -1,6 +1,7 @@
 package view
 
 import "base:runtime"
+import "core:log"
 import "core:sync"
 
 // Copy this handle on the UI thread while mounted. Join senders before destroy.
@@ -86,11 +87,15 @@ target_model :: proc(t: Target($T)) -> ^T {
 commit :: proc(change: Change($T, $C, $F), discard := false) -> Update_Result {
 	OWNED :: F == (proc(^T, C, Update_Disposition))
 	if discard {
-		when OWNED do change.apply(nil, change.value, .Discard)
+		when OWNED {
+			log.debugf("owned update discarded: id=%d", change.target.id)
+			change.apply(nil, change.value, .Discard)
+		}
 		return .Stale
 	}
 	self := target_model(change.target)
 	if self == nil {
+		log.debugf("update dropped as stale: id=%d", change.target.id)
 		when OWNED do change.apply(nil, change.value, .Stale)
 		return .Stale
 	}
@@ -109,26 +114,34 @@ commit :: proc(change: Change($T, $C, $F), discard := false) -> Update_Result {
 enqueue :: proc(ui: ^UI, change: $P, run: proc(data: rawptr, discard: bool)) -> Update_Result {
 	q := &ui.updates
 	p, err := new(P, runtime.heap_allocator())
-	if err != nil do return .Failed
+	if err != nil {
+		log.errorf("update enqueue failed: allocation error %v", err)
+		return .Failed
+	}
 	p^ = change
 	sync.mutex_lock(&q.lock)
 	count := sync.atomic_load(&q.count)
 	if count == len(q.pending) {
 		sync.mutex_unlock(&q.lock)
 		free(p, runtime.heap_allocator())
+		log.warnf("update queue full (%d); update refused", len(q.pending))
 		return .Full
 	}
 	q.pending[count] = {p, run}
 	sync.atomic_store(&q.count, count + 1)
 	wake := q.wake
 	sync.mutex_unlock(&q.lock)
+	log.debugf("update queued: count=%d", count + 1)
 	if count == 0 && wake != nil do wake()
 	return .Queued
 }
 
 @(private)
 submit :: proc(target: Target($T), value: $C, apply: $F) -> Update_Result {
-	if target.ui == nil || !target.ui.font.ready || apply == nil do return .Failed
+	if target.ui == nil || !target.ui.font.ready || apply == nil {
+		log.warn("update rejected: uninitialized UI or nil callback")
+		return .Failed
+	}
 	Payload :: Change(T, C, F)
 	change := Payload{target, value, apply}
 	if sync.current_thread_id() == target.ui.updates.owner && !in_frame(target.ui) do return commit(change)
@@ -158,6 +171,7 @@ drain_updates :: proc(ui: ^UI, discard := false) {
 	copy(jobs[:count], q.pending[:count])
 	sync.atomic_store(&q.count, 0)
 	sync.mutex_unlock(&q.lock)
+	log.debugf("draining %d update(s) (discard=%v)", count, discard)
 	for job in jobs[:count] {
 		job.run(job.data, discard)
 		free(job.data, runtime.heap_allocator())

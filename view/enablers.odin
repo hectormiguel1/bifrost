@@ -5,6 +5,7 @@ package view
 import "base:intrinsics"
 import "base:runtime"
 import "core:hash"
+import "core:log"
 import "core:strings"
 
 @(private)
@@ -70,6 +71,7 @@ keep :: proc(ui: ^UI, id: u64, $T: typeid, drop: proc(rawptr) = nil) -> (state: 
 	ptr, err := new(T, ui.allocator)
 	assert(err == nil, "keep: out of memory")
 	ui.states[id] = {typeid_of(T), ptr, drop, ui.frame_gen, ui.allocator}
+	log.debugf("kept state created: id=%d type=%v", id, typeid_of(T))
 	return ptr, true
 }
 
@@ -94,6 +96,7 @@ keep_drop :: proc(ui: ^UI, id: u64) {
 	if !ok do return
 	// Remove first: drop may call keep_drop, even for this id.
 	delete_key(&ui.states, id)
+	log.debugf("kept state dropped: id=%d type=%v", id, e.type)
 	if e.drop != nil do e.drop(e.ptr)
 	free(e.ptr, e.allocator)
 }

@@ -1,6 +1,7 @@
 #+private
 package sdl
 
+import "core:log"
 import "core:strings"
 import s "vendor:sdl3"
 import bf "../.."
@@ -16,7 +17,15 @@ clipboard_get :: proc(user: rawptr) -> string {
 
 clipboard_set :: proc(user: rawptr, value: string) -> bool {
 	text, err := strings.clone_to_cstring(value, context.temp_allocator)
-	return err == nil && s.SetClipboardText(text)
+	if err != nil {
+		log.warnf("SDL clipboard set failed: allocation error %v", err)
+		return false
+	}
+	if !s.SetClipboardText(text) {
+		log.warn("SDL clipboard set failed")
+		return false
+	}
+	return true
 }
 
 modifiers :: proc(mod: s.Keymod) -> bf.Event {
@@ -147,6 +156,7 @@ dispatch :: proc(w: ^Window, ev: ^s.Event) {
 	e: bf.Event
 	#partial switch ev.type {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED:
+		log.debugf("SDL close requested: %v", ev.type)
 		ui.close_requested = true
 		return
 	case .WINDOW_MOVED:
@@ -171,6 +181,7 @@ dispatch :: proc(w: ^Window, ev: ^s.Event) {
 		return
 	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_RESTORED, .WINDOW_MAXIMIZED,
 	     .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN:
+		log.debugf("SDL window event: %v", ev.type)
 		w.title_press = {}
 		if ev.type == .WINDOW_ENTER_FULLSCREEN || ev.type == .WINDOW_LEAVE_FULLSCREEN {
 			w.hover, w.pressed = .None, .None
@@ -200,6 +211,7 @@ dispatch :: proc(w: ^Window, ev: ^s.Event) {
 			}
 			if ev.key.down && !ev.key.repeat && ev.key.mod - {.CAPS, .NUM, .SCROLL} == {} && w.fullscreen_shortcut {
 				w.keys[code] = .Unknown
+				log.debug("SDL fullscreen shortcut triggered")
 				_ = toggle_fullscreen(w)
 				return
 			}

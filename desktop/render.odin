@@ -2,6 +2,7 @@
 package desktop
 
 import "base:runtime"
+import "core:log"
 import "core:sync"
 import "core:thread"
 import "core:time"
@@ -36,7 +37,10 @@ graphics_stale :: proc(g: ^Graphics) -> bool {
 	capabilities := cast(vk.ProcGetPhysicalDeviceSurfaceCapabilitiesKHR)h.resolve(h.instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")
 	if capabilities == nil do return false
 	caps: vk.SurfaceCapabilitiesKHR
-	if capabilities(h.physical, h.surface, &caps) != .SUCCESS do return false
+	if capabilities(h.physical, h.surface, &caps) != .SUCCESS {
+		log.debug("surface capabilities query failed; treating swapchain as fresh")
+		return false
+	}
 	want := present.surface_extent(caps, g.requested.width, g.requested.height)
 	return want != g.presenter.extent
 }
@@ -44,8 +48,12 @@ graphics_stale :: proc(g: ^Graphics) -> bool {
 // Rebuild once per extent; a repeat is accepted only while the swapchain still matches the surface.
 @(private)
 graphics_suboptimal :: proc(g: ^Graphics, extent: vk.Extent2D) -> (rebuild: bool) {
-	if g.suboptimal == extent && !graphics_stale(g) do return false
+	if g.suboptimal == extent && !graphics_stale(g) {
+		log.debugf("swapchain suboptimal accepted at %dx%d", extent.width, extent.height)
+		return false
+	}
 	g.suboptimal = extent
+	log.debugf("swapchain suboptimal at %dx%d; rebuilding", extent.width, extent.height)
 	graphics_release(g)
 	return true
 }
@@ -59,6 +67,7 @@ graphics_target :: proc(g: ^Graphics, extent: vk.Extent2D) -> (result: vk.Result
 	defer if result != .SUCCESS do graphics_release(g)
 	// Resizing alone keeps the render pass compatible, so the renderer survives a rebuild.
 	if g.render_format != p.format {
+		log.debugf("graphics target format changed: %v -> %v", g.render_format, p.format)
 		gpu.destroy(&g.renderer)
 		g.render_format = .UNDEFINED
 		srgb := p.format == .B8G8R8A8_SRGB || p.format == .R8G8B8A8_SRGB
@@ -108,6 +117,7 @@ render_wait :: proc(g: ^Graphics) -> vk.Result {
 @(private)
 graphics_set_image :: proc(g: ^Graphics, index: u32, image: vk.DescriptorImageInfo) -> vk.Result {
 	if index == 0 || index > u32(len(g.images)) || !gpu.valid_image(image) {
+		log.warnf("graphics_set_image rejected: index=%d images=%d", index, len(g.images))
 		return .ERROR_INITIALIZATION_FAILED
 	}
 	render_wait(g) or_return
@@ -142,17 +152,24 @@ Render :: struct {
 render_start :: proc(r: ^Render) -> bool {
 	if r.draw == nil do r.draw = draw_packet
 	r.thread = thread.create_and_start_with_data(r, render_main, init_context = context)
-	return r.thread != nil
+	if r.thread == nil {
+		log.error("render thread creation failed")
+		return false
+	}
+	log.info("render thread started")
+	return true
 }
 
 @(private)
 render_stop :: proc(r: ^Render) {
 	if r.thread == nil do return
+	log.debug("stopping render thread")
 	sync.atomic_store(&r.stop, true)
 	render_wake(r)
 	thread.join(r.thread)
 	thread.destroy(r.thread)
 	r.thread = nil
+	log.debug("render thread stopped")
 }
 
 render_wake :: proc(r: ^Render) {
@@ -233,12 +250,15 @@ render_step :: proc(r: ^Render) -> time.Duration {
 		}
 		return render_retry(r)
 	case .ERROR_OUT_OF_DATE_KHR:
+		log.debug("render step out of date; releasing target and retrying")
 		graphics_release(&r.graphics)
 		render_notify(r)
 		return render_retry(r)
 	case .TIMEOUT, .NOT_READY:
+		log.debugf("render step retryable: %v", result)
 		return render_retry(r)
 	case:
+		log.errorf("render thread failed: %v", result)
 		sync.atomic_store(&r.failure, i32(result))
 		render_notify(r)
 		return 0
@@ -248,6 +268,7 @@ render_step :: proc(r: ^Render) -> time.Duration {
 @(private)
 render_main :: proc(data: rawptr) {
 	r := cast(^Render)data
+	log.debug("render thread loop entered")
 	// The first poll runs even if stop is already set, so hooks see the pass before close.
 	for first := true; first || !sync.atomic_load(&r.stop); first = false {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -277,6 +298,7 @@ render_main :: proc(data: rawptr) {
 	gpu.destroy(&r.renderer)
 	sync.atomic_store(&r.done, true)
 	wake_host(r)
+	log.debug("render thread exiting")
 	// core:thread leaves this to us when given an init_context.
 	if context.temp_allocator.procedure == runtime.default_temp_allocator_proc {
 		runtime.default_temp_allocator_destroy(&runtime.global_default_temp_allocator_data)

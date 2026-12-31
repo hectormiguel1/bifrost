@@ -1,5 +1,6 @@
 package dxvk
 
+import "core:log"
 import "core:testing"
 import vk "vendor:vulkan"
 
@@ -149,6 +150,7 @@ expect_info_and_close :: proc(t: ^testing.T, tex: ^Texture, mock: ^Fake_COM, sav
 
 @(test)
 com_interop :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	device_iid := Guid{0xe2ef5fa5, 0xdc21, 0x4af7, {0x90, 0xc4, 0xf6, 0x7e, 0xf6, 0xa0, 0x93, 0x23}}
 	texture_iid := Guid{0x5546cf8c, 0x77e7, 0x4341, {0xb0, 0x5d, 0x8d, 0x4d, 0x50, 0x00, 0xe7, 0x7d}}
 	dev_h := vk.Device(rawptr(uintptr(4)))
@@ -216,6 +218,7 @@ com_interop :: proc(t: ^testing.T) {
 
 @(test)
 d3d9_interop :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	dev_h, other_h := vk.Device(rawptr(uintptr(4))), vk.Device(rawptr(uintptr(9)))
 	dev_mock, other_mock := fake_dev9(dev_h, 5, 7), fake_dev9(other_h, 2, 8)
 	no_handle := Fake_COM{vtable = &fake_d3d9_device_vtable, queue_index = 5, queue_family = 7}
@@ -359,6 +362,7 @@ d3d9_sample_alpha_follows_format :: proc(t: ^testing.T) {
 
 @(test)
 sample_lifecycle_and_rollback :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	r: Sample_Rig
 	init_sample_rig(t, &r)
 	defer close(&r.device)
@@ -425,6 +429,7 @@ sample_lifecycle_and_rollback :: proc(t: ^testing.T) {
 
 @(test)
 sample_rejects_unsupported_images :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	r: Sample_Rig
 	init_sample_rig(t, &r)
 	defer close(&r.device)

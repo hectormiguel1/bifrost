@@ -1,6 +1,7 @@
 package gpu
 
 import "../scene"
+import "core:log"
 import "core:math"
 import "core:mem"
 import "core:slice"
@@ -62,6 +63,7 @@ guard_check_tracker :: proc(t: ^testing.T, tracker: ^mem.Tracking_Allocator, loc
 
 @(test)
 pipeline_guards :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	destroy(nil)
 	z: Renderer
 	destroy(&z)
@@ -153,6 +155,7 @@ pipeline_guards :: proc(t: ^testing.T) {
 
 @(test)
 pipeline_mock_lifecycle :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	sync.mutex_guard(&mock_mu)
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
@@ -222,6 +225,7 @@ pipeline_mock_lifecycle :: proc(t: ^testing.T) {
 
 @(test)
 pipeline_mock_memory_atlas_rollback :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	sync.mutex_guard(&mock_mu)
 	pixels := [4]u8{1, 2, 3, 4}
 	types2 := [2]vk.MemoryPropertyFlags{HOST, HOST + {.DEVICE_LOCAL}}

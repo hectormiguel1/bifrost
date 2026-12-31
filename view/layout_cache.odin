@@ -1,6 +1,7 @@
 package view
 
 import "base:runtime"
+import "core:log"
 import "../layout"
 
 @(private)
@@ -27,6 +28,7 @@ layout_cache_compute :: proc(cache: ^Layout_Cache, nodes: []layout.Node, viewpor
 	layout.compute(nodes, viewport)
 	cache.nodes.allocator = allocator
 	if non_zero_resize(&cache.nodes, len(nodes)) != nil {
+		log.warnf("layout cache resize failed: nodes=%d", len(nodes))
 		clear(&cache.nodes)
 		return
 	}
