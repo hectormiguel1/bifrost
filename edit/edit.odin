@@ -1,6 +1,7 @@
 package edit
 
 import "base:runtime"
+import "core:log"
 import "core:unicode/utf8"
 
 // Edit owns its UTF-8 buffer. Cursor and anchor are byte offsets at rune boundaries.
@@ -17,7 +18,10 @@ init :: proc(
 	e: Edit,
 	err: runtime.Allocator_Error,
 ) {
-	if !valid_input(value) do return {}, .Invalid_Argument
+	if !valid_input(value) {
+		log.debug("edit init rejected: invalid UTF-8 or control char")
+		return {}, .Invalid_Argument
+	}
 	e.bytes = non_zero_make([dynamic]u8, len(value), allocator) or_return
 	copy(e.bytes[:], transmute([]u8)value)
 	e.cursor = len(value)
@@ -47,7 +51,10 @@ selected_text :: proc(e: ^Edit) -> string {
 
 insert :: proc(e: ^Edit, text: string) -> bool {
 	normalize(e)
-	if !valid_input(text) {return false}
+	if !valid_input(text) {
+		log.debug("edit insert rejected: invalid UTF-8 or control char")
+		return false
+	}
 	lo, hi := selection(e)
 	if len(text) == 0 {
 		remove(e, lo, hi)
@@ -55,7 +62,10 @@ insert :: proc(e: ^Edit, text: string) -> bool {
 	}
 	old := e.bytes[:]
 	kept := len(old) - (hi - lo)
-	if len(text) > max(int) - kept do return false
+	if len(text) > max(int) - kept {
+		log.error("edit insert rejected: length overflow")
+		return false
+	}
 	length := kept + len(text)
 	start, source := uintptr(raw_data(old)), uintptr(raw_data(text))
 	aliases := source >= start && source - start < uintptr(len(old))
@@ -66,7 +76,10 @@ insert :: proc(e: ^Edit, text: string) -> bool {
 		allocator := e.bytes.allocator
 		if allocator.procedure == nil do allocator = context.allocator
 		next, err := non_zero_make([dynamic]u8, length, capacity, allocator)
-		if err != nil do return false
+		if err != nil {
+			log.errorf("edit insert allocation failed: capacity=%d err=%v", capacity, err)
+			return false
+		}
 		copy(next[:lo], old[:lo])
 		copy(next[lo:], transmute([]u8)text)
 		copy(next[lo + len(text):], old[hi:])

@@ -2,6 +2,7 @@ package desktop
 
 @(require) import "base:runtime"
 import "core:c"
+@(require) import "core:log"
 @(require) import "core:mem"
 import "core:sync"
 import "core:testing"
@@ -236,6 +237,7 @@ when #config(BIFROST_WSI, false) {
 when !#config(BIFROST_WSI, false) {
 	@(test)
 	headless_publish_oom_and_cleanup :: proc(t: ^testing.T) {
+		prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 		app, r := App{}, Render{}
 		if !testing.expect(t, mailbox_init(&r.mail, 1)) do return
 		defer mailbox_destroy(&r.mail)

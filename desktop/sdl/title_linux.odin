@@ -3,6 +3,7 @@ package sdl
 
 import "base:runtime"
 import "core:dynlib"
+import "core:log"
 import s "vendor:sdl3"
 
 // SDL handles a Wayland drag before sending the application a button event.
@@ -48,30 +49,40 @@ observe_title :: proc(w: ^Window) {
 	display := s.GetPointerProperty(props, s.PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nil)
 	t := &w.title_input
 	t.surface = s.GetPointerProperty(props, s.PROP_WINDOW_WAYLAND_SURFACE_POINTER, nil)
-	if display == nil || t.surface == nil do return
+	if display == nil || t.surface == nil {
+		log.debug("Wayland title observer skipped: missing display or surface")
+		return
+	}
 	r := &titles
 	if r.registry == nil {
 		n, ok := dynlib.initialize_symbols(&r.api, "libwayland-client.so.0", "wl_", "handle")
 		if !ok || n != 6 {
+			log.warnf("Wayland title observer unavailable: loaded %d/6 libwayland-client.so.0 symbols", n)
 			release_registry()
 			return
 		}
 		id: uintptr
 		r.registry = r.proxy_marshal_array_flags(display, 1, r.registry_interface, 1, 0, &id)
 		if r.registry == nil || r.proxy_add_listener(r.registry, &registry_events, r) != 0 {
+			log.warn("Wayland title observer failed: could not bind registry")
 			release_registry()
 			return
 		}
+		log.debug("Wayland title registry attached")
 	}
 	// Display properties are cleared before SDL disconnects Wayland, even
 	// when another SDL client keeps VIDEO initialized after our last window.
 	if !r.attached {
 		output := s.GetDisplayProperties(s.GetPrimaryDisplay())
 		if output == 0 {
+			log.debug("Wayland title observer skipped: primary display properties unavailable")
 			if r.windows == nil do release_registry()
 			return
 		}
-		if !s.SetPointerPropertyWithCleanup(output, "bifrost.title.registry", r, detach_registry, nil) do return
+		if !s.SetPointerPropertyWithCleanup(output, "bifrost.title.registry", r, detach_registry, nil) {
+			log.warn("Wayland title observer failed: could not register cleanup property")
+			return
+		}
 		r.attached = true
 	}
 	t.next, r.windows = r.windows, w
@@ -87,7 +98,10 @@ detach_registry :: proc "c" (_: rawptr, _: rawptr) {
 
 release_registry :: proc() {
 	if titles.registry != nil do titles.proxy_destroy(titles.registry)
-	if titles.handle != nil do dynlib.unload_library(titles.handle)
+	if titles.handle != nil {
+		dynlib.unload_library(titles.handle)
+		log.debug("Wayland title registry released")
+	}
 	titles = {}
 }
 

@@ -4,6 +4,7 @@ package desktop
 
 import "base:runtime"
 import "core:c"
+import "core:log"
 import "vendor:glfw"
 import vk "vendor:vulkan"
 import bifrost ".."
@@ -100,11 +101,18 @@ drain :: proc(app: ^App) {
 
 // Keep app at a stable address. Call GLFW-facing procedures on the main thread.
 open :: proc(app: ^App, options: Options) -> (result: vk.Result) {
-	if app == nil || attached(app) do return .ERROR_INITIALIZATION_FAILED
+	if app == nil || attached(app) {
+		log.warn("desktop open rejected: app is nil or already attached")
+		return .ERROR_INITIALIZATION_FAILED
+	}
+	log.debugf("desktop open: %dx%d hidden=%v", options.width, options.height, options.hidden)
 	host.open(&app.host, options.title, options.width, options.height, !options.hidden) or_return
 	h := &app.host
 	result = attach(app, h.window, host.present_handles(h), options.root)
-	if result != .SUCCESS do host.close(h)
+	if result != .SUCCESS {
+		log.errorf("desktop attach failed: %v", result)
+		host.close(h)
+	}
 	return
 }
 
@@ -116,7 +124,10 @@ attach :: proc(
 	app: ^App, window: glfw.WindowHandle, destination: present.Handles,
 	root := bifrost.Style{}, images: []vk.DescriptorImageInfo = nil,
 ) -> vk.Result {
-	if app == nil || window == nil do return .ERROR_INITIALIZATION_FAILED
+	if app == nil || window == nil {
+		log.warn("desktop attach rejected: nil app or window")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	return attach_host(app, window, glfw_driver(app), destination, root, images)
 }
 
@@ -130,9 +141,13 @@ attach_host :: proc(
 	   h.physical == nil || h.device == nil || h.queue == nil || h.surface == {} ||
 	   h.api == nil || (h.lock == nil) != (h.unlock == nil) ||
 	   h.resolve == nil || (window != nil && glfw.GetWindowUserPointer(window) != nil) {
+		log.warn("desktop attach_host rejected: invalid handles, app attached, or window user pointer busy")
 		return .ERROR_INITIALIZATION_FAILED
 	}
-	if !bifrost.init(&app.ui) do return .ERROR_INITIALIZATION_FAILED
+	if !bifrost.init(&app.ui) {
+		log.error("desktop attach_host failed: bifrost.init failed")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	app.window, app.driver = window, driver
 	app.destination, app.images = destination, images
 	app.font_pixels, app.font_width, app.font_height = app.ui.font.pixels, app.ui.font.width, app.ui.font.height
@@ -141,6 +156,7 @@ attach_host :: proc(
 	app.callback_ctx = context
 	app.ui.updates.wake = driver.wake
 	if window != nil do connect(app)
+	log.debugf("desktop attached: custom_driver=%v images=%d", window == nil, len(images))
 	return .SUCCESS
 }
 
@@ -153,6 +169,7 @@ release_target :: proc(app: ^App) {
 
 close :: proc(app: ^App) {
 	if !attached(app) do return
+	log.debug("desktop closing")
 	if app.window != nil do disconnect(app.window)
 	if app.render != nil do close_threaded(app)
 	release_target(app)
@@ -179,7 +196,10 @@ target :: proc(app: ^App, extent: vk.Extent2D) -> vk.Result {
 // Updates the descriptor slice borrowed at attach. On success the previous
 // view is no longer used by this app. Other users retire their own work.
 set_image :: proc(app: ^App, index: u32, image: vk.DescriptorImageInfo) -> vk.Result {
-	if !attached(app) do return .ERROR_INITIALIZATION_FAILED
+	if !attached(app) {
+		log.warn("desktop set_image rejected: app not attached")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	graphics_set_image(&app.graphics, index, image) or_return
 	bifrost.notify(&app.ui)
 	return .SUCCESS
@@ -191,12 +211,16 @@ set_image :: proc(app: ^App, index: u32, image: vk.DescriptorImageInfo) -> vk.Re
 // invalidate and the callback returns, its borrowed state may be freed, otherwise keep it
 // alive until the rebuild. The caller controls event pumping.
 frame :: proc(app: ^App, view: View, model: rawptr = nil) -> (result: vk.Result) {
-	if !attached(app) || view == nil do return .ERROR_INITIALIZATION_FAILED
+	if !attached(app) || view == nil {
+		log.warn("desktop frame rejected: app not attached or nil view")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	if app.render != nil do return publish(app, view, model)
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	drain(app)
 	w, h, extent, ok := app.driver.size(app.driver.user)
 	if !ok {
+		log.debug("desktop frame skipped: window has zero area")
 		app.ui.dirty = false
 		return .NOT_READY
 	}
@@ -206,9 +230,16 @@ frame :: proc(app: ^App, view: View, model: rawptr = nil) -> (result: vk.Result)
 // Draw a synchronous frame for a host that owns event dispatch and the
 // window. Width and height are logical units, extent is the drawable in pixels.
 draw :: proc(app: ^App, w, h: c.int, extent: vk.Extent2D, view: View, model: rawptr) -> (result: vk.Result) {
-	if app == nil || app.render != nil || view == nil || !app.ui.font.ready do return .ERROR_INITIALIZATION_FAILED
-	if w <= 0 || h <= 0 || extent.width == 0 || extent.height == 0 do return .NOT_READY
+	if app == nil || app.render != nil || view == nil || !app.ui.font.ready {
+		log.warn("desktop draw rejected: invalid app state or nil view")
+		return .ERROR_INITIALIZATION_FAILED
+	}
+	if w <= 0 || h <= 0 || extent.width == 0 || extent.height == 0 {
+		log.debugf("desktop draw skipped: zero size (%dx%d extent=%dx%d)", w, h, extent.width, extent.height)
+		return .NOT_READY
+	}
 	defer if result == .ERROR_OUT_OF_DATE_KHR {
+		log.debug("desktop draw out of date; releasing target")
 		release_target(app)
 		bifrost.notify(&app.ui)
 	}
@@ -220,11 +251,13 @@ draw :: proc(app: ^App, w, h: c.int, extent: vk.Extent2D, view: View, model: raw
 	// present.begin waited for the preceding submission to retire.
 	output, mapped := gpu.map_stream(&app.renderer, 256)
 	if mapped != .SUCCESS {
+		log.warnf("gpu.map_stream failed (%v); falling back to CPU quad buffer", mapped)
 		// A smaller frame may still fit an existing or smaller stream.
 		output = nil
 	}
 	quads, finished := bifrost.finish_checked(&app.ui, output)
 	if !finished {
+		log.error("desktop draw failed: UI finish_checked failed")
 		result = .ERROR_OUT_OF_HOST_MEMORY
 		release_target(app)
 		return
@@ -233,6 +266,7 @@ draw :: proc(app: ^App, w, h: c.int, extent: vk.Extent2D, view: View, model: raw
 	recorded: bool
 	result, recorded = graphics_present(&app.graphics, cmd, f32(w), f32(h), quads, app.ui.font.atlas_gen)
 	if !recorded {
+		log.errorf("desktop draw failed before present: %v", result)
 		app.ui.quads = nil
 		return
 	}
@@ -269,8 +303,10 @@ run :: proc(options: Options, view: View, model: rawptr = nil) -> vk.Result {
 		case .TIMEOUT, .NOT_READY:
 			app.driver.wait(app.driver.user, 0.016)
 		case:
+			log.errorf("desktop run loop exiting on error: %v", result)
 			return result
 		}
 	}
+	log.debug("desktop run loop exited")
 	return .SUCCESS
 }

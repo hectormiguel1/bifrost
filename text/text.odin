@@ -5,6 +5,7 @@
 package text
 
 import "core:encoding/endian"
+import "core:log"
 import "core:math"
 import "core:mem"
 import stbrp "vendor:stb/rect_pack"
@@ -127,7 +128,10 @@ valid_sfnt :: proc(data: []u8, off: int) -> bool {
 @(private)
 pack :: proc(font: ^Font, info: ^stbtt.fontinfo, bold: ^stbtt.fontinfo, allocator: mem.Allocator, limit := MAX_ATLAS_HEIGHT - CJK_BAND, mono: ^stbtt.fontinfo = nil) -> bool {
 	ctx: stbtt.pack_context
-	if !stbtt.PackBegin(&ctx, nil, ATLAS_WIDTH - 1, i32(limit - 1), ATLAS_WIDTH, 1, nil) do return false
+	if !stbtt.PackBegin(&ctx, nil, ATLAS_WIDTH - 1, i32(limit - 1), ATLAS_WIDTH, 1, nil) {
+		log.error("font atlas PackBegin failed")
+		return false
+	}
 	defer stbtt.PackEnd(&ctx)
 
 	sizes, bold_sizes := STRIKES, BOLD_STRIKES
@@ -152,23 +156,33 @@ pack :: proc(font: ^Font, info: ^stbtt.fontinfo, bold: ^stbtt.fontinfo, allocato
 			stbtt.PackSetOversampling(&ctx, n.x, n.y)
 			ranges[total] = {font_size = size, num_chars = NUM_GLYPHS, chardata_for_range = &face.out[j][0]}
 			count := stbtt.PackFontRangesGatherRects(&ctx, face.info, &ranges[total], 1, &rects[total * NUM_GLYPHS])
-			if count != NUM_GLYPHS do return false
+			if count != NUM_GLYPHS {
+				log.errorf("font atlas GatherRects returned %d (expected %d)", count, NUM_GLYPHS)
+				return false
+			}
 			total += 1
 		}
 	}
 	stbtt.PackFontRangesPackRects(&ctx, &rects[0], i32(total * NUM_GLYPHS))
 	height := 0
 	for r in rects[:total * NUM_GLYPHS] {
-		if !r.was_packed do return false
+		if !r.was_packed {
+			log.errorf("font atlas overflow: glyph could not pack within %dx%d", ATLAS_WIDTH, limit)
+			return false
+		}
 		height = max(height, int(r.y) + int(r.h) + 1)
 	}
 	pixels, err := mem.make([]u8, ATLAS_WIDTH * (height + CJK_BAND), allocator)
-	if err != nil do return false
+	if err != nil {
+		log.errorf("font atlas allocation failed: %dx%d err=%v", ATLAS_WIDTH, height + CJK_BAND, err)
+		return false
+	}
 	ctx.pixels = raw_data(pixels)
 	first := 0
 	for face in faces {
 		if face.info == nil do continue
 		if !stbtt.PackFontRangesRenderIntoRects(&ctx, face.info, &ranges[first], i32(len(face.sizes)), &rects[first * NUM_GLYPHS]) {
+			log.error("font atlas PackFontRangesRenderIntoRects failed")
 			delete(pixels, allocator)
 			return false
 		}
@@ -177,6 +191,7 @@ pack :: proc(font: ^Font, info: ^stbtt.fontinfo, bold: ^stbtt.fontinfo, allocato
 	font.pixels, font.width, font.height = pixels, ATLAS_WIDTH, height + CJK_BAND
 	font.cjk.base = height
 	font.allocator = allocator
+	log.debugf("font atlas packed: %dx%d strikes_height=%d cjk_band=%d", font.width, font.height, height, CJK_BAND)
 	return true
 }
 
@@ -184,13 +199,18 @@ pack :: proc(font: ^Font, info: ^stbtt.fontinfo, bold: ^stbtt.fontinfo, allocato
 // initializes info. Data must be trusted: stb_truetype reads pointers only.
 @(private)
 load_face :: proc(data: []u8, info: ^stbtt.fontinfo) -> bool {
-	if !valid_sfnt(data, 0) do return false
+	if !valid_sfnt(data, 0) {
+		log.debugf("invalid sfnt font data: bytes=%d", len(data))
+		return false
+	}
 	validated_offset := 0
 	if be_u32(data, 0) == 0x74746366 {
 		validated_offset = int(be_u32(data, 12))
 	}
 	offset := stbtt.GetFontOffsetForIndex(&data[0], 0)
-	return offset >= 0 && int(offset) == validated_offset && valid_sfnt(data, int(offset)) && bool(stbtt.InitFont(info, &data[0], offset))
+	ok := offset >= 0 && int(offset) == validated_offset && valid_sfnt(data, int(offset)) && bool(stbtt.InitFont(info, &data[0], offset))
+	if !ok do log.debugf("stbtt.InitFont failed: bytes=%d offset=%d", len(data), offset)
+	return ok
 }
 
 // bake_metrics sets advances from one strike and blanks the strikes of
@@ -213,14 +233,21 @@ bake_metrics :: proc(info: ^stbtt.fontinfo, advances: ^[NUM_GLYPHS]f32, strikes:
 // Re-initializing a live Font destroys its previous atlas first.
 // Returns false on empty/invalid data; font is left zeroed.
 init :: proc(font: ^Font, data: []u8 = DEFAULT_FONT, allocator := context.allocator) -> bool {
-	if font == nil do return false
+	if font == nil {
+		log.warn("text.init rejected: nil font")
+		return false
+	}
 	destroy(font)
 	info, bold_info, mono_info: stbtt.fontinfo
-	if !load_face(data, &info) do return false
+	if !load_face(data, &info) {
+		log.errorf("text.init failed: could not load font face (%d bytes)", len(data))
+		return false
+	}
 	bold, mono: ^stbtt.fontinfo
 	if raw_data(data) == raw_data(DEFAULT_FONT) && len(data) == len(DEFAULT_FONT) ||
 		string(data) == string(DEFAULT_FONT) {
 		if !load_face(DEFAULT_BOLD_FONT, &bold_info) || !load_face(DEFAULT_MONO_FONT, &mono_info) {
+			log.error("text.init failed: could not load embedded bold or mono face")
 			return false
 		}
 		bold, mono = &bold_info, &mono_info
@@ -246,16 +273,19 @@ init :: proc(font: ^Font, data: []u8 = DEFAULT_FONT, allocator := context.alloca
 	font.descent = f32(descent) * scale
 	font.line_gap = f32(line_gap) * scale
 	font.ready = true
+	log.debugf("font initialized: atlas=%dx%d bold=%v mono=%v", font.width, font.height, font.has_bold, font.has_mono)
 	return true
 }
 
 destroy :: proc(font: ^Font) {
 	if font == nil do return
+	had_pixels := font.pixels != nil
 	cjk_destroy(font)
 	if font.pixels != nil {
 		delete(font.pixels, font.allocator)
 	}
 	font^ = {}
+	if had_pixels do log.debug("font destroyed")
 }
 
 @(private)

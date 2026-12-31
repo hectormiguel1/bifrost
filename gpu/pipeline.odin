@@ -1,5 +1,6 @@
 package gpu
 
+import "core:log"
 import vk "vendor:vulkan"
 import "../scene"
 
@@ -8,7 +9,9 @@ shader :: proc(h: Handles, code: []u32, module: ^vk.ShaderModule) -> vk.Result {
 	info := vk.ShaderModuleCreateInfo{
 		sType = .SHADER_MODULE_CREATE_INFO, pCode = raw_data(code), codeSize = len(code) * size_of(u32),
 	}
-	return h.api.CreateShaderModule(h.device, &info, nil, module)
+	res := h.api.CreateShaderModule(h.device, &info, nil, module)
+	if res != .SUCCESS do log.errorf("vkCreateShaderModule failed: %v (bytes=%d)", res, info.codeSize)
+	return res
 }
 
 @(private)
@@ -26,7 +29,10 @@ create_pipeline :: proc(r: ^Renderer, pass: vk.RenderPass, sampled := false) -> 
 		setLayoutCount = 1, pSetLayouts = set_layout,
 		pushConstantRangeCount = 1, pPushConstantRanges = &constants,
 	}
-	a.CreatePipelineLayout(d, &layout, nil, pipeline_layout) or_return
+	if r := a.CreatePipelineLayout(d, &layout, nil, pipeline_layout); r != .SUCCESS {
+		log.errorf("vkCreatePipelineLayout failed: %v (sampled=%v)", r, sampled)
+		return r
+	}
 	vert, frag: vk.ShaderModule
 	shader(r.handles, #load("shaders/quad.vert.spv", []u32), &vert) or_return
 	defer a.DestroyShaderModule(d, vert, nil)
@@ -86,5 +92,11 @@ create_pipeline :: proc(r: ^Renderer, pass: vk.RenderPass, sampled := false) -> 
 		pColorBlendState = &blend, pDynamicState = &dynamic_state,
 		layout = pipeline_layout^, renderPass = pass,
 	}
-	return a.CreateGraphicsPipelines(d, 0, 1, &pipeline, nil, pipeline_out)
+	res := a.CreateGraphicsPipelines(d, 0, 1, &pipeline, nil, pipeline_out)
+	if res != .SUCCESS {
+		log.errorf("vkCreateGraphicsPipelines failed: %v (sampled=%v)", res, sampled)
+	} else {
+		log.debugf("graphics pipeline created: sampled=%v", sampled)
+	}
+	return res
 }

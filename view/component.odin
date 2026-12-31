@@ -1,6 +1,7 @@
 package view
 
 import "base:runtime"
+import "core:log"
 import "../layout"
 
 // Reason a component builder ran instead of replaying its cache.
@@ -31,6 +32,7 @@ component :: proc(parent: Element, id: u64, $build: proc(Element, ^$T), model: ^
 		c, err = new(Component_Cache, ui.allocator)
 		if err == nil do _, err = map_insert(&ui.components, id, c)
 		if err != nil {
+			log.warnf("component cache allocation failed for id=%d; rebuilding dynamically", id)
 			if c != nil do free(c, ui.allocator)
 			component_dynamic(ui)
 			if ui.on_component_rebuild != nil do ui.on_component_rebuild(ui.on_component_rebuild_user, id, .Non_Cacheable)
@@ -47,7 +49,10 @@ component :: proc(parent: Element, id: u64, $build: proc(Element, ^$T), model: ^
 	visit_component(parent, c, call)
 	if outer != nil && outer.valid {
 		_, err := append(&outer.children, Component_Child{start, len(ui.nodes), parent.index, c})
-		if err != nil do outer.valid = false
+		if err != nil {
+			log.warnf("component child list append failed for id=%d; marking outer dynamic", outer.id)
+			outer.valid = false
+		}
 	}
 }
 
@@ -196,9 +201,15 @@ save_component :: proc(parent: Element, c: ^Component_Cache, start: int) -> bool
 		}
 		n, item := &ui.nodes[i], &ui.items[i]
 		s := &item.style
-		if item.editor != nil || s.scroll != nil || (s.user != nil && s.user != c.call.model) do return false
+		if item.editor != nil || s.scroll != nil || (s.user != nil && s.user != c.call.model) {
+			log.debugf("component id=%d not cacheable: editor=%v scroll=%v external_user=%v", c.id, item.editor != nil, s.scroll != nil, s.user != nil && s.user != c.call.model)
+			return false
+		}
 		p := local_parent(n.parent, parent.index, start, local)
-		if p < -1 do return false
+		if p < -1 {
+			log.debugf("component id=%d not cacheable: node parent outside component", c.id)
+			return false
+		}
 		offset := len(c.text)
 		if _, err := non_zero_append(&c.text, item.value); err != nil do return false
 		if _, err := non_zero_append(&c.nodes, Component_Node{s^, n.intrinsic, item.image, item.keep_focus, p, offset, len(c.text), 0}); err != nil do return false
@@ -240,6 +251,7 @@ replay_component :: proc(parent: Element, c: ^Component_Cache) {
 
 @(private)
 sweep_components :: proc(ui: ^UI, all := false) {
+	swept := 0
 	for id, c in ui.components {
 		if !all && c.gen == ui.frame_gen do continue
 		delete(c.children)
@@ -247,6 +259,8 @@ sweep_components :: proc(ui: ^UI, all := false) {
 		delete(c.text)
 		free(c, ui.allocator)
 		delete_key(&ui.components, id)
+		swept += 1
 	}
+	if swept > 0 do log.debugf("swept %d component cache(s) (all=%v)", swept, all)
 	if len(ui.components) == 0 && cap(ui.layout_cache.nodes) > 0 do destroy_layout_cache(&ui.layout_cache)
 }

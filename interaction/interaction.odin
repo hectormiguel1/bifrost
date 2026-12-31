@@ -1,5 +1,6 @@
 package interaction
 
+import "core:log"
 import "../input"
 import "../view"
 
@@ -18,6 +19,7 @@ drag_start :: proc(drag: ^Drag($T), ui: ^view.UI, source: u64, payload: T) -> bo
 	if drag == nil || ui == nil || source == 0 || !view.captured(ui, source) do return false
 	drag.source, drag.target, drag.payload = source, 0, payload
 	drag.active, drag.dropped = true, false
+	log.debugf("drag started: source=%d", source)
 	return true
 }
 
@@ -28,10 +30,12 @@ drag_finish :: proc(drag: ^Drag($T), ui: ^view.UI) -> bool {
 	defer drag.active = false
 	if view.released_from(ui) != drag.source {
 		drag.target, drag.dropped = 0, false
+		log.debugf("drag cancelled: source=%d released_from=%d", drag.source, view.released_from(ui))
 		return false
 	}
 	drag.target = hit_test(ui, ui.state.x, ui.state.y)
 	drag.dropped = drag.target != 0
+	log.debugf("drag finished: source=%d target=%d dropped=%v", drag.source, drag.target, drag.dropped)
 	return drag.dropped
 }
 
@@ -75,7 +79,10 @@ focus_next :: proc(ui: ^view.UI, scope_id: u64, backwards := false) -> u64 {
 	case backwards: target = prev if prev != 0 else last
 	case: target = next if next != 0 else first
 	}
-	if target != 0 do view.focus(ui, target)
+	if target != 0 {
+		log.debugf("focus_next moved: target=%d backwards=%v", target, backwards)
+		view.focus(ui, target)
+	}
 	return target
 }
 
@@ -115,7 +122,10 @@ focus_direction :: proc(ui: ^view.UI, scope_id: u64, direction: input.Key) -> u6
 		score := primary + secondary * 2
 		if score < best_score { best, best_score = t.id, score }
 	}
-	if best != 0 do view.focus(ui, best)
+	if best != 0 {
+		log.debugf("focus_direction moved: target=%d dir=%v", best, direction)
+		view.focus(ui, best)
+	}
 	return best
 }
 

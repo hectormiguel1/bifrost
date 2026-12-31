@@ -1,6 +1,7 @@
 #+private file
 package host
 
+import "core:log"
 import "core:mem"
 import "core:sync"
 import "core:testing"
@@ -289,6 +290,7 @@ restore_glfw_platform :: proc() {
 
 @(test)
 args_live_close_glfw :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	sync.mutex_guard(&vk_test_mu)
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
@@ -387,6 +389,7 @@ args_live_close_glfw :: proc(t: ^testing.T) {
 
 @(test)
 mocked_host_paths :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	with_mock_vk(t, proc(t: ^testing.T) {
 		defer mk.inst_exts, mk.devices = nil, nil
 		fams := []vk.QueueFamilyProperties{{queueFlags = {.GRAPHICS}, queueCount = 1}}

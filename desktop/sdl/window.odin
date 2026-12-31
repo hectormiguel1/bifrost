@@ -4,6 +4,7 @@ package sdl
 
 import "base:runtime"
 import "core:c"
+import "core:log"
 import "core:math"
 import "core:sync"
 import s "vendor:sdl3"
@@ -61,9 +62,13 @@ surface :: proc(window: rawptr, instance: vk.Instance, out: ^vk.SurfaceKHR) -> b
 // may use handle to set up a shared Vulkan surface before calling attach.
 create :: proc(w: ^Window, options: Options) -> (result: vk.Result) {
 	if w == nil || w.handle != nil || min(options.width, options.height) <= 0 || max(options.width, options.height) > int(max(c.int)) {
+		log.warnf("SDL create rejected: size=%dx%d", options.width, options.height)
 		return .ERROR_INITIALIZATION_FAILED
 	}
-	if !s.InitSubSystem({.VIDEO}) do return .ERROR_INITIALIZATION_FAILED
+	if !s.InitSubSystem({.VIDEO}) {
+		log.error("SDL InitSubSystem(VIDEO) failed")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	title := options.title if options.title != nil else ""
 	flags := s.WindowFlags{.VULKAN, .RESIZABLE, .HIGH_PIXEL_DENSITY}
 	if options.decorations == .Client do flags += {.BORDERLESS}
@@ -71,6 +76,7 @@ create :: proc(w: ^Window, options: Options) -> (result: vk.Result) {
 	if options.fullscreen do flags += {.FULLSCREEN}
 	win := s.CreateWindow(title, c.int(options.width), c.int(options.height), flags)
 	if win == nil {
+		log.errorf("SDL CreateWindow failed: %dx%d", options.width, options.height)
 		s.QuitSubSystem({.VIDEO})
 		return .ERROR_INITIALIZATION_FAILED
 	}
@@ -81,13 +87,26 @@ create :: proc(w: ^Window, options: Options) -> (result: vk.Result) {
 	defer if result != .SUCCESS do destroy(w)
 	if options.decorations == .Client {
 		w.client = s.SetWindowHitTest(win, hit_test, w)
-		if !w.client && !s.SetWindowBordered(win, true) do return .ERROR_INITIALIZATION_FAILED
-		if w.client && !sync_minimum(w) do return .ERROR_INITIALIZATION_FAILED
+		if !w.client {
+			log.warn("SDL hit test unavailable; falling back to system border")
+			if !s.SetWindowBordered(win, true) {
+				log.error("SDL SetWindowBordered failed")
+				return .ERROR_INITIALIZATION_FAILED
+			}
+		}
+		if w.client && !sync_minimum(w) {
+			log.error("SDL SetWindowMinimumSize failed")
+			return .ERROR_INITIALIZATION_FAILED
+		}
 	}
 	when ODIN_OS == .Linux {
 		if w.client && string(s.GetCurrentVideoDriver()) == "wayland" do observe_title(w)
 	}
-	if !s.StartTextInput(win) do return .ERROR_INITIALIZATION_FAILED
+	if !s.StartTextInput(win) {
+		log.error("SDL StartTextInput failed")
+		return .ERROR_INITIALIZATION_FAILED
+	}
+	log.infof("SDL window created: %dx%d decorations=%v hidden=%v fullscreen=%v", options.width, options.height, options.decorations, options.hidden, options.fullscreen)
 	return .SUCCESS
 }
 
@@ -104,13 +123,17 @@ destroy :: proc(w: ^Window) {
 	s.DestroyWindow(w.handle)
 	s.QuitSubSystem({.VIDEO})
 	w^ = {}
+	log.debug("SDL window destroyed")
 }
 
 @(private)
 open_host :: proc(w: ^Window) -> vk.Result {
 	count: u32
 	ext := s.Vulkan_GetInstanceExtensions(&count)
-	if ext == nil do return .ERROR_EXTENSION_NOT_PRESENT
+	if ext == nil {
+		log.error("SDL Vulkan instance extensions unavailable")
+		return .ERROR_EXTENSION_NOT_PRESENT
+	}
 	loader := rawptr(s.Vulkan_GetVkGetInstanceProcAddr())
 	return host.open_vulkan(&w.host, s.GetWindowTitle(w.handle), loader, ext[:count], w.handle, surface)
 }
@@ -118,7 +141,10 @@ open_host :: proc(w: ^Window) -> vk.Result {
 // Start threaded presentation. An empty destination creates a Vulkan host
 // owned by the window. All supplied handles remain owned by the caller.
 attach :: proc(w: ^Window, app: ^desktop.App, destination: present.Handles, hooks: desktop.Render_Hooks) -> (result: vk.Result) {
-	if w == nil || w.handle == nil || w.app != nil || app == nil do return .ERROR_INITIALIZATION_FAILED
+	if w == nil || w.handle == nil || w.app != nil || app == nil {
+		log.warn("SDL attach rejected: invalid window or app")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	target := destination
 	if target == {} {
 		open_host(w) or_return
@@ -174,7 +200,9 @@ is_fullscreen :: proc(w: ^Window) -> bool {
 
 // Request native desktop fullscreen asynchronously on the main thread.
 set_fullscreen :: proc(w: ^Window, enabled: bool) -> bool {
-	return w != nil && w.handle != nil && s.SetWindowFullscreen(w.handle, enabled)
+	ok := w != nil && w.handle != nil && s.SetWindowFullscreen(w.handle, enabled)
+	log.debugf("SDL fullscreen request: enabled=%v ok=%v", enabled, ok)
+	return ok
 }
 
 // Flip the fullscreen state reported by SDL; call on the main thread.
@@ -187,6 +215,7 @@ window_size :: proc(user: rawptr) -> (width, height: c.int, extent: vk.Extent2D,
 	w := cast(^Window)user
 	pw, ph: c.int
 	if !s.GetWindowSize(w.handle, &width, &height) || !s.GetWindowSizeInPixels(w.handle, &pw, &ph) {
+		log.error("SDL window size query failed")
 		w.native_failed = true
 		return
 	}
@@ -201,7 +230,10 @@ sync_minimum :: proc(w: ^Window) -> bool {
 	scale := window_scale(w)
 	if !w.client || w.handle == nil || scale == w.min_scale do return true
 	width, height := minimum_size(scale)
-	if !s.SetWindowMinimumSize(w.handle, width, height) do return false
+	if !s.SetWindowMinimumSize(w.handle, width, height) {
+		log.errorf("SDL SetWindowMinimumSize(%d, %d) failed for scale=%g", width, height, scale)
+		return false
+	}
 	w.min_scale = scale
 	return true
 }
@@ -223,6 +255,7 @@ wait :: proc(user: rawptr, timeout: f64) {
 	}
 	if timeout < 0 {
 		if !s.WaitEvent(&ev) {
+			log.error("SDL WaitEvent failed")
 			w.native_failed = true
 			return
 		}
@@ -238,23 +271,35 @@ wait :: proc(user: rawptr, timeout: f64) {
 // A negative timeout waits indefinitely and zero only polls.
 // With manual_bar the view gets the window root and calls title_bar itself.
 pump :: proc(w: ^Window, view: desktop.View, model: rawptr = nil, timeout: f64 = -1, manual_bar := false) -> vk.Result {
-	if w == nil || w.app == nil || view == nil do return .ERROR_INITIALIZATION_FAILED
+	if w == nil || w.app == nil || view == nil {
+		log.warn("SDL pump rejected: invalid window, app, or view")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	w.view, w.model, w.native_failed = view, model, false
 	wrap := w.client && !manual_bar
 	result := desktop.pump(w.app, build if wrap else view, w if wrap else model, timeout)
-	if w.native_failed do return .ERROR_INITIALIZATION_FAILED
+	if w.native_failed {
+		log.error("SDL pump failed: native window error")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	return result
 }
 
 // Call on the main thread. This loop consumes the SDL event queue.
 run :: proc(options: Options, view: desktop.View, model: rawptr = nil) -> vk.Result {
-	if view == nil do return .ERROR_INITIALIZATION_FAILED
+	if view == nil {
+		log.warn("SDL run rejected: nil view")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	w: Window
 	create(&w, options) or_return
 	defer destroy(&w)
 	open_host(&w) or_return
 	app: desktop.App
-	if !bf.init(&app.ui) do return .ERROR_OUT_OF_HOST_MEMORY
+	if !bf.init(&app.ui) {
+		log.error("SDL run failed: bifrost.init failed")
+		return .ERROR_OUT_OF_HOST_MEMORY
+	}
 	app.driver = {user = &w, size = window_size, wait = wait, wake = wake}
 	app.destination = host.present_handles(&w.host)
 	app.font_pixels, app.font_width, app.font_height = app.ui.font.pixels, app.ui.font.width, app.ui.font.height
@@ -288,8 +333,10 @@ run :: proc(options: Options, view: desktop.View, model: rawptr = nil) -> vk.Res
 		case .TIMEOUT, .SUBOPTIMAL_KHR, .ERROR_OUT_OF_DATE_KHR:
 			retry = true
 		case:
+			log.errorf("SDL run loop exiting on error: %v", result)
 			return result
 		}
 	}
+	log.debug("SDL run loop exited")
 	return .SUCCESS
 }

@@ -6,6 +6,7 @@
 // thread-safe: measure and walk may rasterize into it.
 package text
 
+import "core:log"
 import "core:unicode/utf8"
 import stbtt "vendor:stb/truetype"
 
@@ -50,10 +51,14 @@ CJK :: struct {
 // glyphs cannot be replaced, and on a font that is not initialized.
 cjk_load_data :: proc(font: ^Font, data: []u8) -> bool {
 	if font == nil || !font.ready || font.cjk.state == .Ready || len(data) == 0 || len(data) > CJK_MAX_FILE {
+		log.debugf("CJK font data rejected: bytes=%d max=%d", len(data), CJK_MAX_FILE)
 		return false
 	}
 	copied, err := make([]u8, len(data), font.allocator)
-	if err != nil do return false
+	if err != nil {
+		log.errorf("CJK font copy allocation failed: bytes=%d err=%v", len(data), err)
+		return false
+	}
 	copy(copied, data)
 	return cjk_adopt(font, copied)
 }
@@ -67,8 +72,12 @@ cjk_adopt :: proc(font: ^Font, data: []u8) -> bool {
 		if err == nil {
 			c.data, c.glyphs, c.state = data, glyphs, .Ready
 			c.scale = stbtt.ScaleForMappingEmToPixels(&c.info, CJK_EM)
+			log.infof("CJK fallback font loaded: bytes=%d cap=%d", len(data), CJK_CAP)
 			return true
 		}
+		log.errorf("CJK glyph map allocation failed: err=%v", err)
+	} else {
+		log.warnf("CJK fallback font rejected: bytes=%d", len(data))
 	}
 	delete(data, font.allocator)
 	c.info = {}
@@ -92,7 +101,10 @@ extended_slow :: proc(font: ^Font, r: rune) -> (glyph: CJK_Glyph, ok: bool) {
 	if c.state != .Ready do return
 	if found, cached := c.glyphs[r]; cached do return found, true
 	slot := len(c.glyphs)
-	if slot >= CJK_CAP do return
+	if slot >= CJK_CAP {
+		log.debugf("CJK glyph cache full (%d); using fallback for rune U+%04X", CJK_CAP, r)
+		return
+	}
 	index := stbtt.FindGlyphIndex(&c.info, r)
 	if index == 0 do return
 
@@ -108,7 +120,10 @@ extended_slow :: proc(font: ^Font, r: rune) -> (glyph: CJK_Glyph, ok: bool) {
 		slot = slot,
 	}
 	c.glyphs[r] = glyph
-	if len(c.glyphs) == slot do return {}, false // the map could not grow
+	if len(c.glyphs) == slot {
+		log.errorf("CJK glyph map failed to insert rune U+%04X", r)
+		return {}, false // the map could not grow
+	}
 	if w == 0 || h == 0 || stbtt.IsGlyphEmpty(&c.info, index) {
 		glyph.x1, glyph.y1 = glyph.x0, glyph.y0
 		c.glyphs[r] = glyph

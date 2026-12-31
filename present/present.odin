@@ -1,5 +1,6 @@
 package present
 
+import "core:log"
 import "core:mem"
 import "../gpu"
 import vk "vendor:vulkan"
@@ -26,9 +27,15 @@ Handles :: struct {
 // Build renderer handles using the caller's instance dispatch. A zero result
 // means the supplied handles cannot be used for rendering.
 gpu_handles :: proc(h: Handles) -> gpu.Handles {
-	if h.resolve == nil || h.instance == nil || h.physical == nil || h.device == nil || h.api == nil do return {}
+	if h.resolve == nil || h.instance == nil || h.physical == nil || h.device == nil || h.api == nil {
+		log.debug("present.gpu_handles: incomplete handles")
+		return {}
+	}
 	get := cast(vk.ProcGetPhysicalDeviceMemoryProperties)h.resolve(h.instance, "vkGetPhysicalDeviceMemoryProperties")
-	if get == nil do return {}
+	if get == nil {
+		log.debug("present.gpu_handles: vkGetPhysicalDeviceMemoryProperties unavailable")
+		return {}
+	}
 	result := gpu.Handles{
 		instance = h.instance, physical = h.physical, device = h.device,
 		queue = h.queue, family = h.family, surface = h.surface, api = h.api,
@@ -77,9 +84,13 @@ surface_extent :: proc(caps: vk.SurfaceCapabilitiesKHR, width, height: u32) -> v
 init :: proc(p: ^Presenter, h: Handles, width, height: u32) -> (result: vk.Result) {
 	if p == nil || p.h.api != nil || h.instance == nil || h.resolve == nil || h.physical == nil || h.device == nil ||
 	   h.queue == nil || h.surface == {} || h.api == nil || (h.lock == nil) != (h.unlock == nil) {
+		log.warn("present.init rejected: invalid handles or presenter already initialized")
 		return .ERROR_INITIALIZATION_FAILED
 	}
-	if width == 0 || height == 0 do return .ERROR_OUT_OF_DATE_KHR
+	if width == 0 || height == 0 {
+		log.debugf("present.init deferred: zero extent %dx%d", width, height)
+		return .ERROR_OUT_OF_DATE_KHR
+	}
 	api := h.api
 	support := cast(vk.ProcGetPhysicalDeviceSurfaceSupportKHR)h.resolve(h.instance, "vkGetPhysicalDeviceSurfaceSupportKHR")
 	capabilities := cast(vk.ProcGetPhysicalDeviceSurfaceCapabilitiesKHR)h.resolve(h.instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")
@@ -87,18 +98,34 @@ init :: proc(p: ^Presenter, h: Handles, width, height: u32) -> (result: vk.Resul
 	if support == nil || capabilities == nil || get_formats == nil || api.CreateSwapchainKHR == nil ||
 	   api.DestroySwapchainKHR == nil || api.GetSwapchainImagesKHR == nil ||
 	   api.AcquireNextImageKHR == nil || api.QueuePresentKHR == nil {
+		log.error("present.init failed: required swapchain procedures missing")
 		return .ERROR_EXTENSION_NOT_PRESENT
 	}
 
 	supported: b32
-	support(h.physical, h.family, h.surface, &supported) or_return
-	if !supported do return .ERROR_INITIALIZATION_FAILED
+	if r := support(h.physical, h.family, h.surface, &supported); r != .SUCCESS {
+		log.errorf("vkGetPhysicalDeviceSurfaceSupportKHR failed: %v", r)
+		return r
+	}
+	if !supported {
+		log.errorf("surface unsupported for queue family %d", h.family)
+		return .ERROR_INITIALIZATION_FAILED
+	}
 
 	caps: vk.SurfaceCapabilitiesKHR
-	capabilities(h.physical, h.surface, &caps) or_return
-	if .COLOR_ATTACHMENT not_in caps.supportedUsageFlags do return .ERROR_FORMAT_NOT_SUPPORTED
+	if r := capabilities(h.physical, h.surface, &caps); r != .SUCCESS {
+		log.errorf("vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed: %v", r)
+		return r
+	}
+	if .COLOR_ATTACHMENT not_in caps.supportedUsageFlags {
+		log.error("surface does not support COLOR_ATTACHMENT usage")
+		return .ERROR_FORMAT_NOT_SUPPORTED
+	}
 	extent := surface_extent(caps, width, height)
-	if extent.width == 0 || extent.height == 0 do return .ERROR_OUT_OF_DATE_KHR
+	if extent.width == 0 || extent.height == 0 {
+		log.debugf("present.init deferred: clamped extent is zero (%dx%d)", extent.width, extent.height)
+		return .ERROR_OUT_OF_DATE_KHR
+	}
 
 	surface_format: vk.SurfaceFormatKHR
 	{
@@ -114,7 +141,10 @@ init :: proc(p: ^Presenter, h: Handles, width, height: u32) -> (result: vk.Resul
 			break
 		}
 	}
-	if alpha == {} do return .ERROR_INITIALIZATION_FAILED
+	if alpha == {} {
+		log.error("surface exposes no supported composite alpha mode")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 
 	image_count := caps.minImageCount
 	if image_count < max(u32) && (caps.maxImageCount == 0 || image_count < caps.maxImageCount) {
@@ -140,7 +170,10 @@ init :: proc(p: ^Presenter, h: Handles, width, height: u32) -> (result: vk.Resul
 		presentMode = .FIFO,
 		clipped = true,
 	}
-	api.CreateSwapchainKHR(h.device, &swap_info, nil, &p.swapchain) or_return
+	if r := api.CreateSwapchainKHR(h.device, &swap_info, nil, &p.swapchain); r != .SUCCESS {
+		log.errorf("vkCreateSwapchainKHR failed: %v", r)
+		return r
+	}
 	create_pass(p) or_return
 	create_images(p) or_return
 
@@ -149,21 +182,38 @@ init :: proc(p: ^Presenter, h: Handles, width, height: u32) -> (result: vk.Resul
 		flags = {.TRANSIENT},
 		queueFamilyIndex = h.family,
 	}
-	api.CreateCommandPool(h.device, &pool_info, nil, &p.pool) or_return
+	if r := api.CreateCommandPool(h.device, &pool_info, nil, &p.pool); r != .SUCCESS {
+		log.errorf("vkCreateCommandPool failed: %v", r)
+		return r
+	}
 	cmd_info := vk.CommandBufferAllocateInfo{
 		sType = .COMMAND_BUFFER_ALLOCATE_INFO,
 		commandPool = p.pool,
 		level = .PRIMARY,
 		commandBufferCount = 1,
 	}
-	api.AllocateCommandBuffers(h.device, &cmd_info, &p.cmd) or_return
+	if r := api.AllocateCommandBuffers(h.device, &cmd_info, &p.cmd); r != .SUCCESS {
+		log.errorf("vkAllocateCommandBuffers failed: %v", r)
+		return r
+	}
 
 	sem_info := vk.SemaphoreCreateInfo{sType = .SEMAPHORE_CREATE_INFO}
-	api.CreateSemaphore(h.device, &sem_info, nil, &p.available) or_return
+	if r := api.CreateSemaphore(h.device, &sem_info, nil, &p.available); r != .SUCCESS {
+		log.errorf("vkCreateSemaphore failed: %v", r)
+		return r
+	}
 	fence_info := vk.FenceCreateInfo{sType = .FENCE_CREATE_INFO}
-	api.CreateFence(h.device, &fence_info, nil, &p.acquired) or_return
+	if r := api.CreateFence(h.device, &fence_info, nil, &p.acquired); r != .SUCCESS {
+		log.errorf("vkCreateFence(acquired) failed: %v", r)
+		return r
+	}
 	fence_info.flags = {.SIGNALED}
-	return api.CreateFence(h.device, &fence_info, nil, &p.submitted)
+	if r := api.CreateFence(h.device, &fence_info, nil, &p.submitted); r != .SUCCESS {
+		log.errorf("vkCreateFence(submitted) failed: %v", r)
+		return r
+	}
+	log.infof("swapchain initialized: %dx%d format=%v colorspace=%v images=%d present_wait=%v", extent.width, extent.height, p.format, surface_format.colorSpace, len(p.images), p.h.present_wait)
+	return .SUCCESS
 }
 
 @(private)
@@ -213,7 +263,9 @@ create_pass :: proc(p: ^Presenter) -> vk.Result {
 		dependencyCount = 1,
 		pDependencies = &dependency,
 	}
-	return p.h.api.CreateRenderPass(p.h.device, &info, nil, &p.pass)
+	res := p.h.api.CreateRenderPass(p.h.device, &info, nil, &p.pass)
+	if res != .SUCCESS do log.errorf("vkCreateRenderPass failed: %v", res)
+	return res
 }
 
 // Queries a variable-length Vulkan array, retrying on INCOMPLETE. Caller frees items.
@@ -248,7 +300,10 @@ create_images :: proc(p: ^Presenter) -> vk.Result {
 
 	err: mem.Allocator_Error
 	p.images, err = make([]Swapchain_Image, count, p.allocator)
-	if err != nil do return .ERROR_OUT_OF_HOST_MEMORY
+	if err != nil {
+		log.errorf("swapchain image slice allocation failed: count=%d", count)
+		return .ERROR_OUT_OF_HOST_MEMORY
+	}
 	sem_info := vk.SemaphoreCreateInfo{sType = .SEMAPHORE_CREATE_INFO}
 	for &image, i in p.images {
 		view_info := vk.ImageViewCreateInfo{
@@ -258,7 +313,10 @@ create_images :: proc(p: ^Presenter) -> vk.Result {
 			format = p.format,
 			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
 		}
-		api.CreateImageView(device, &view_info, nil, &image.view) or_return
+		if r := api.CreateImageView(device, &view_info, nil, &image.view); r != .SUCCESS {
+			log.errorf("vkCreateImageView failed: %v (index=%d)", r, i)
+			return r
+		}
 		framebuffer_info := vk.FramebufferCreateInfo{
 			sType = .FRAMEBUFFER_CREATE_INFO,
 			renderPass = p.pass,
@@ -268,9 +326,16 @@ create_images :: proc(p: ^Presenter) -> vk.Result {
 			height = p.extent.height,
 			layers = 1,
 		}
-		api.CreateFramebuffer(device, &framebuffer_info, nil, &image.framebuffer) or_return
-		api.CreateSemaphore(device, &sem_info, nil, &image.finished) or_return
+		if r := api.CreateFramebuffer(device, &framebuffer_info, nil, &image.framebuffer); r != .SUCCESS {
+			log.errorf("vkCreateFramebuffer failed: %v (index=%d)", r, i)
+			return r
+		}
+		if r := api.CreateSemaphore(device, &sem_info, nil, &image.finished); r != .SUCCESS {
+			log.errorf("vkCreateSemaphore(finished) failed: %v (index=%d)", r, i)
+			return r
+		}
 	}
+	log.debugf("swapchain images created: count=%d", count)
 	return .SUCCESS
 }
 
@@ -286,8 +351,13 @@ PRESENT_BUDGET_NS :: 16_000_000
 
 // Retire this presenter's graphics submission without draining the shared queue.
 wait_frame :: proc(p: ^Presenter) -> vk.Result {
-	if p == nil || p.h.api == nil || p.active || p.unusable do return .ERROR_INITIALIZATION_FAILED
-	return p.h.api.WaitForFences(p.h.device, 1, &p.submitted, true, max(u64))
+	if p == nil || p.h.api == nil || p.active || p.unusable {
+		log.debug("present.wait_frame rejected: presenter not ready")
+		return .ERROR_INITIALIZATION_FAILED
+	}
+	res := p.h.api.WaitForFences(p.h.device, 1, &p.submitted, true, max(u64))
+	if res != .SUCCESS do log.errorf("vkWaitForFences(submitted) failed: %v", res)
+	return res
 }
 
 // On success, record inline graphics commands and call end to submit.
@@ -298,29 +368,52 @@ begin :: proc(p: ^Presenter) -> (cmd: vk.CommandBuffer, result: vk.Result) {
 	// retires command and stream storage independently of display progress.
 	if p.present_id >= 2 {
 		status := api.WaitForPresentKHR(device, p.swapchain, p.present_id - 1, PRESENT_BUDGET_NS)
-		if status != .SUCCESS && status != .TIMEOUT {
+		if status == .TIMEOUT {
+			log.debugf("vkWaitForPresentKHR timed out: id=%d", p.present_id - 1)
+		} else if status != .SUCCESS {
+			log.errorf("vkWaitForPresentKHR failed: %v (id=%d)", status, p.present_id - 1)
 			p.unusable = true
 			return nil, status
 		}
 	}
-	api.ResetCommandPool(device, p.pool, {}) or_return
+	if r := api.ResetCommandPool(device, p.pool, {}); r != .SUCCESS {
+		log.errorf("vkResetCommandPool failed: %v", r)
+		return nil, r
+	}
 	if p.acquisition_pending {
-		api.WaitForFences(device, 1, &p.acquired, true, max(u64)) or_return
+		if r := api.WaitForFences(device, 1, &p.acquired, true, max(u64)); r != .SUCCESS {
+			log.errorf("vkWaitForFences(acquired) failed: %v", r)
+			return nil, r
+		}
 		p.acquisition_pending = false
 	}
-	api.ResetFences(device, 1, &p.acquired) or_return
+	if r := api.ResetFences(device, 1, &p.acquired); r != .SUCCESS {
+		log.errorf("vkResetFences(acquired) failed: %v", r)
+		return nil, r
+	}
 	// A finite timeout also supports surfaces that cannot guarantee forward progress.
 	result = api.AcquireNextImageKHR(device, p.swapchain, ACQUIRE_TIMEOUT, p.available, p.acquired, &p.image_index)
 	if result != .SUCCESS && result != .SUBOPTIMAL_KHR {
 		p.unusable = result != .TIMEOUT && result != .NOT_READY
+		if p.unusable {
+			log.errorf("vkAcquireNextImageKHR failed: %v", result)
+		} else {
+			log.debugf("vkAcquireNextImageKHR retryable: %v", result)
+		}
 		return
+	}
+	if result == .SUBOPTIMAL_KHR {
+		log.debugf("vkAcquireNextImageKHR suboptimal: index=%d", p.image_index)
 	}
 	p.suboptimal = result == .SUBOPTIMAL_KHR
 	p.acquisition_pending = true
 
 	p.unusable = true
 	begin_info := vk.CommandBufferBeginInfo{sType = .COMMAND_BUFFER_BEGIN_INFO, flags = {.ONE_TIME_SUBMIT}}
-	api.BeginCommandBuffer(p.cmd, &begin_info) or_return
+	if r := api.BeginCommandBuffer(p.cmd, &begin_info); r != .SUCCESS {
+		log.errorf("vkBeginCommandBuffer failed: %v", r)
+		return nil, r
+	}
 	clear := vk.ClearValue{color = {float32 = {0, 0, 0, 1}}}
 	pass_info := vk.RenderPassBeginInfo{
 		sType = .RENDER_PASS_BEGIN_INFO,
@@ -338,13 +431,22 @@ begin :: proc(p: ^Presenter) -> (cmd: vk.CommandBuffer, result: vk.Result) {
 
 // SUBOPTIMAL_KHR and ERROR_OUT_OF_DATE_KHR call for a swapchain rebuild.
 end :: proc(p: ^Presenter) -> (result: vk.Result) {
-	if p == nil || !p.active do return .ERROR_INITIALIZATION_FAILED
+	if p == nil || !p.active {
+		log.warn("present.end called without active frame")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	p.active = false
 	p.unusable = true
 	api, device, queue := p.h.api, p.h.device, p.h.queue
 	api.CmdEndRenderPass(p.cmd)
-	api.EndCommandBuffer(p.cmd) or_return
-	api.ResetFences(device, 1, &p.submitted) or_return
+	if r := api.EndCommandBuffer(p.cmd); r != .SUCCESS {
+		log.errorf("vkEndCommandBuffer failed: %v", r)
+		return r
+	}
+	if r := api.ResetFences(device, 1, &p.submitted); r != .SUCCESS {
+		log.errorf("vkResetFences(submitted) failed: %v", r)
+		return r
+	}
 
 	// Reacquisition guarantees that presentation has consumed this image's semaphore.
 	finished := &p.images[p.image_index].finished
@@ -372,10 +474,18 @@ end :: proc(p: ^Presenter) -> (result: vk.Result) {
 	if p.h.present_wait do present_info.pNext = &id_info
 	if p.h.lock != nil do p.h.lock(p.h.queue_user)
 	defer if p.h.unlock != nil do p.h.unlock(p.h.queue_user)
-	api.QueueSubmit(queue, 1, &submit_info, p.submitted) or_return
+	if r := api.QueueSubmit(queue, 1, &submit_info, p.submitted); r != .SUCCESS {
+		log.errorf("vkQueueSubmit failed: %v", r)
+		return r
+	}
 	p.queue_used = true
 	result = api.QueuePresentKHR(queue, &present_info)
 	p.unusable = result != .SUCCESS && result != .SUBOPTIMAL_KHR
+	if result == .SUBOPTIMAL_KHR {
+		log.debugf("vkQueuePresentKHR suboptimal: id=%d", next_id)
+	} else if p.unusable {
+		log.errorf("vkQueuePresentKHR failed: %v", result)
+	}
 	if p.h.present_wait && !p.unusable do p.present_id = next_id
 	if result == .SUCCESS && p.suboptimal do return .SUBOPTIMAL_KHR
 	return
@@ -384,6 +494,7 @@ end :: proc(p: ^Presenter) -> (result: vk.Result) {
 // Drain the presentation queue before releasing swapchain resources.
 destroy :: proc(p: ^Presenter) {
 	if p == nil || p.h.api == nil do return
+	log.debugf("destroying swapchain: %dx%d images=%d queue_used=%v", p.extent.width, p.extent.height, len(p.images), p.queue_used)
 	api, device := p.h.api, p.h.device
 	if p.queue_used {
 		if p.h.lock != nil do p.h.lock(p.h.queue_user)

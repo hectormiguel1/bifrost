@@ -3,6 +3,7 @@ package d3d9
 
 import "base:runtime"
 import "core:dynlib"
+import "core:log"
 @(require) import "core:os"
 import "core:strings"
 import "vendor:glfw"
@@ -170,18 +171,24 @@ open_sdl :: proc(d: ^Device) -> bool {
 
 @(private)
 open_device :: proc(d: ^Device, use_sdl: bool) -> (ok: bool) {
-	if d == nil do return false
+	if d == nil {
+		log.warn("d3d9 open rejected: nil device")
+		return false
+	}
 	if d.library != nil {
 		d.error = "d3d9: driver busy"
+		log.warn("d3d9 open refused: driver busy")
 		return false
 	}
 	if use_sdl && !SDL3_WSI {
 		d.error = "d3d9: SDL3 WSI unavailable"
+		log.warn("d3d9 open refused: SDL3 WSI unavailable")
 		return false
 	}
 	d.error = ""
 	failure: string
 	defer if !ok {
+		log.errorf("%s", failure)
 		close(d)
 		d.error = failure
 	}
@@ -205,6 +212,7 @@ open_device :: proc(d: ^Device, use_sdl: bool) -> (ok: bool) {
 				return
 			}
 			set_driver = true
+			log.debugf("d3d9 set DXVK_WSI_DRIVER=%s", want)
 		} else if driver != want {
 			failure = "d3d9: DXVK_WSI_DRIVER must be SDL3" if use_sdl else "d3d9: DXVK_WSI_DRIVER must be GLFW"
 			return
@@ -248,6 +256,7 @@ open_device :: proc(d: ^Device, use_sdl: bool) -> (ok: bool) {
 		failure = "d3d9: DXVK_CONFIG unset"
 		return
 	}
+	if config != "" do log.debug("d3d9 disabled dxvk.enableMemoryDefrag in DXVK_CONFIG")
 	d.d3d = create(D3D_SDK_VERSION)
 	if d.d3d == nil {
 		failure = "d3d9: Direct3DCreate9 failed"
@@ -278,6 +287,7 @@ open_device :: proc(d: ^Device, use_sdl: bool) -> (ok: bool) {
 		failure = "d3d9: render state failed"
 		return
 	}
+	log.infof("d3d9 device opened: backend=%s", "SDL3" if use_sdl else "GLFW")
 	return true
 }
 
@@ -287,8 +297,10 @@ close :: proc(d: ^Device) -> bool {
 	if d == nil do return false
 	if d.targets != 0 {
 		d.error = "d3d9: targets live"
+		log.warnf("d3d9 close refused: %d live target(s)", d.targets)
 		return false
 	}
+	had_state := d.device != nil || d.d3d != nil || d.window != nil || d.sdl_window != nil || d.library != nil
 	if d.bound != nil {
 		d.bound.bound = false
 		d.bound.active = false
@@ -303,6 +315,7 @@ close :: proc(d: ^Device) -> bool {
 	}
 	// Linux: keep process-lifetime cached dxvk_library mapped (see open).
 	d^ = {}
+	if had_state do log.debug("d3d9 device closed")
 	return true
 }
 
@@ -311,23 +324,29 @@ target_init :: proc(t: ^Target, d: ^Device, width, height: u32) -> (ok: bool) {
 	if t == nil do return false
 	if t.device != nil {
 		t.error = "d3d9: target live"
+		log.warn("d3d9 target_init refused: target already live")
 		return false
 	}
 	failure: string
+	log_level: log.Level = .Error
 	defer if !ok {
+		log.logf(log_level, "%s", failure)
 		target_destroy(t)
 		t.error = failure
 	}
 
 	if d == nil {
+		log_level = .Warning
 		failure = "d3d9: nil device"
 		return
 	}
 	if d.device == nil {
+		log_level = .Warning
 		failure = "d3d9: device closed"
 		return
 	}
 	if width == 0 || height == 0 {
+		log_level = .Warning
 		failure = "d3d9: bad extent"
 		return
 	}
@@ -354,6 +373,7 @@ target_init :: proc(t: ^Target, d: ^Device, width, height: u32) -> (ok: bool) {
 		return
 	}
 	t.error = ""
+	log.debugf("d3d9 target created: %dx%d depth_format=%d", width, height, depth_format)
 	return true
 }
 
@@ -366,6 +386,7 @@ pick_depth_format :: proc(d: ^Device) -> (format: u32, err: string) {
 		return D3DFMT_D24S8, ""
 	}
 	if check(d.d3d, 0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, D3DFMT_D16) >= 0 {
+		log.warn("d3d9 D24S8 unsupported; falling back to D16")
 		return D3DFMT_D16, ""
 	}
 	return 0, "d3d9: no supported depth format (D24S8/D16)"
@@ -385,6 +406,7 @@ target_destroy :: proc(t: ^Target) {
 			_ = release(t.texture)
 		}
 		if d.targets > 0 do d.targets -= 1
+		log.debugf("d3d9 target destroyed: remaining=%d", d.targets)
 	}
 	t^ = {}
 }
@@ -395,29 +417,35 @@ begin :: proc(t: ^Target) -> (ok: bool) {
 	d := t.device
 	if d == nil {
 		t.error = "d3d9: nil target"
+		log.warn("d3d9 begin refused: nil target")
 		return false
 	}
 	if d.device == nil {
 		t.error = "d3d9: device closed"
+		log.warn("d3d9 begin refused: device closed")
 		return false
 	}
 	if t.active {
 		t.error = "d3d9: scene active"
+		log.warn("d3d9 begin refused: scene already active")
 		return false
 	}
 	if !t.bound {
 		if d.bound != nil {
 			t.error = "d3d9: target busy"
+			log.warn("d3d9 begin refused: another target bound")
 			return false
 		}
 		if !bind(t) {
 			t.error = "d3d9: surface unavailable"
+			log.error("d3d9 begin failed: could not bind target surface")
 			return false
 		}
 	}
 	if slot(d.device, 41, proc "system" (rawptr) -> i32)(d.device) < 0 {
 		unbind(t)
 		t.error = "d3d9: begin scene failed"
+		log.error("d3d9 begin_scene failed")
 		return false
 	}
 	t.active = true
@@ -430,6 +458,7 @@ end :: proc(t: ^Target) -> bool {
 	if t == nil do return false
 	if !t.active {
 		t.error = "d3d9: no scene"
+		log.warn("d3d9 end refused: no active scene")
 		return false
 	}
 	result := slot(t.device.device, 42, proc "system" (rawptr) -> i32)(t.device.device)
@@ -437,6 +466,7 @@ end :: proc(t: ^Target) -> bool {
 	unbind(t)
 	if result < 0 {
 		t.error = "d3d9: end scene failed"
+		log.errorf("d3d9 end_scene failed: hr=0x%x", u32(result))
 		return false
 	}
 	t.error = ""

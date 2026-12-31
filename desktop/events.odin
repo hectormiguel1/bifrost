@@ -1,6 +1,7 @@
 package desktop
 
 import "core:c"
+import "core:log"
 import "core:strings"
 import "vendor:glfw"
 import ui ".."
@@ -21,6 +22,7 @@ connect :: proc(app: ^App) {
 	glfw.SetFramebufferSizeCallback(w, resize)
 	glfw.SetWindowRefreshCallback(w, refresh)
 	app.ui.clipboard = {rawptr(w), clipboard_get, clipboard_set}
+	log.debug("desktop GLFW callbacks connected")
 }
 
 @(private)
@@ -31,12 +33,19 @@ clipboard_get :: proc(user: rawptr) -> string {
 @(private)
 clipboard_set :: proc(user: rawptr, value: string) -> bool {
 	str, err := strings.clone_to_cstring(value)
-	if err != nil do return false
+	if err != nil {
+		log.warnf("clipboard set failed: allocation error %v", err)
+		return false
+	}
 	defer delete(str)
 	_, _ = glfw.GetError()
 	glfw.SetClipboardString(glfw.WindowHandle(user), str)
 	_, code := glfw.GetError()
-	return code == glfw.NO_ERROR
+	if code != glfw.NO_ERROR {
+		log.warnf("clipboard set failed: glfw_code=%d", code)
+		return false
+	}
+	return true
 }
 
 @(private)
@@ -220,4 +229,5 @@ disconnect :: proc(w: glfw.WindowHandle) {
 	glfw.SetFramebufferSizeCallback(w, nil)
 	glfw.SetWindowRefreshCallback(w, nil)
 	glfw.SetWindowUserPointer(w, nil)
+	log.debug("desktop GLFW callbacks disconnected")
 }

@@ -1,5 +1,6 @@
 package view
 
+import "core:log"
 import "core:unicode/utf8"
 import "../edit"
 import "../input"
@@ -25,10 +26,16 @@ focus :: proc(ui: ^UI, id: u64) -> bool {
 		i, ok := ui.indices[id]
 		if !ok || !ui.items[i].style.focusable || ui.items[i].style.disabled do return false
 	}
-	changed := ui.state.focused != id
+	prev := ui.state.focused
+	changed := prev != id
 	ui.state.focused = id
 	revealed := reveal_focus(ui) if id != 0 else false
-	if changed || revealed do notify(ui)
+	if changed {
+		log.debugf("focus changed: %d -> %d", prev, id)
+		notify(ui)
+	} else if revealed {
+		notify(ui)
+	}
 	return true
 }
 
@@ -56,6 +63,7 @@ reveal_focus :: proc(ui: ^UI) -> bool {
 	}
 	// Keep hit testing current for the rest of this event batch.
 	if changed && !arrange(ui) {
+		log.warn("reveal_focus arrange failed; invalidating UI")
 		invalidate(ui)
 		return false
 	}
@@ -72,6 +80,7 @@ dispatch :: proc(ui: ^UI, event: Event) -> Result {
 	ui.phase = .Dispatch
 	defer ui.phase = prev_phase
 	if ui.stale {
+		if event.kind != .Move do log.debugf("dispatch on stale tree: kind=%v", event.kind)
 		// Input bookkeeping only. Keep focus for overlays that treat clear focus as Escape.
 		focused := ui.state.focused
 		input.dispatch(&ui.state, nil, event)
@@ -139,7 +148,10 @@ dispatch :: proc(ui: ^UI, event: Event) -> Result {
 	}
 	lost_input(ui, before, event)
 	// With nothing focused, Escape has no handler. Invalidate so later clicks in this batch wait for the rebuild.
-	if event.kind == .Key_Down && event.key == .Escape && before.focused == 0 do invalidate(ui)
+	if event.kind == .Key_Down && event.key == .Escape && before.focused == 0 {
+		log.debug("unfocused Escape invalidated UI")
+		invalidate(ui)
+	}
 	return result
 }
 
@@ -208,6 +220,7 @@ capture_ancestor :: proc(ui: ^UI, event: Event) -> Result {
 		if !s.aux_buttons || !scene.contains(ui.nodes[i].bounds, event.x, event.y) do continue
 		ui.state.aux, ui.state.button = s.id, event.button
 		if s.focusable do ui.state.focused = s.id
+		log.debugf("aux capture: id=%d button=%v", s.id, event.button)
 		return {target = s.id, button = event.button}
 	}
 	return {}
