@@ -98,7 +98,9 @@ when #config(BIFROST_WSI, false) {
 		hh: host_glfw.Host
 		if !testing.expect_value(t, host_glfw.open(&hh, "Bifröst sync", 240, 160, false), vk.Result.SUCCESS) do return
 		defer host_glfw.close(&hh)
+		// Safe: app closes before the deferred host_glfw.close(&hh).
 		dst := host_glfw.present_handles(&hh)
+		dst.api = (^vk.Device_VTable)(rawptr(dst.api))
 		if !testing.expect_value(t, attach(&app, hh.window, dst), vk.Result.SUCCESS) do return
 		other: App
 		testing.expect_value(t, attach(&other, hh.window, dst), vk.Result.ERROR_INITIALIZATION_FAILED)

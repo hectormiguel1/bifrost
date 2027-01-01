@@ -478,6 +478,7 @@ lsan_sentinel() {
     echo 'LeakSanitizer sentinel: deliberate leak reported (exit 23)'
 }
 
+bounded tools/check-warnings.sh
 suite unit tests -all-packages
 suite studio-tests examples/studio
 suite viewer-tests examples/viewer

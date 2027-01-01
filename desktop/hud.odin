@@ -98,7 +98,8 @@ hud_init :: proc(app: ^App) {
 	if os.get_env("BIFROST_HUD", context.temp_allocator) != "1" do return
 	cfg := hud_load_config()
 	app.hud.cfg = cfg
-	if cfg.stats do app.hud.font = &app.ui.font
+	// Safe: close stops the render thread, which takes over app.hud, before it destroys app.ui.
+	if cfg.stats do app.hud.font = (^text.Font)(rawptr(&app.ui.font))
 	if cfg.tree || cfg.process || cfg.rebuilds || cfg.bounds || cfg.inspect {
 		app.hud_debug = {cfg = cfg, ui = &app.ui}
 		app.ui.on_paint_end = hud_paint_end

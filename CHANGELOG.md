@@ -10,6 +10,7 @@ Breaking: SDL3 replaces GLFW as the default window system, and GLFW moves to opt
 - `d3d9.open` uses SDL3 on Linux and Windows, and `d3d9.open_sdl` is removed. `d3d9.open_with` supports custom WSI backends.
 - Moved GLFW support into opt-in packages: `host/glfw` (`package host_glfw`), `desktop/glfw` (`package desktop_glfw`) and `d3d9/glfw` (`package d3d9_glfw`).
 - Migration: change `bifrost/desktop/sdl` imports to `bifrost/desktop`. Change `d3d9.open_sdl` calls to `d3d9.open`. Callers that stay on GLFW import `bifrost/host/glfw`, `bifrost/desktop/glfw` and `bifrost/d3d9/glfw`.
+- Added `tools/check-warnings.sh`, which fails on any Odin compiler warning on every target, and runs it in `tools/verify.sh`.
 - Added the `BIFROST_HUD=1` debug HUD with `bifrost.conf` options for frame stats, frame graph, tree, process, rebuilds, bounds and inspect, plus `bifrost.canvas_text` and `UI.on_paint_end`.
 
 ## 0.2.0 · 2026-12-30

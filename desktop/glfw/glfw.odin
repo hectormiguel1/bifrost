@@ -131,7 +131,10 @@ open_threaded :: proc(w: ^App, options: Options, hooks := desktop.Render_Hooks{}
 		return .ERROR_INITIALIZATION_FAILED
 	}
 	host_glfw.open(&w.host, options.title, options.width, options.height, !options.hidden) or_return
-	result = attach_threaded(w, w.host.window, host_glfw.present_handles(&w.host), options.root, nil, hooks)
+	destination := host_glfw.present_handles(&w.host)
+	// Safe: close(w) shuts down desktop before closing the host Vulkan table.
+	destination.api = (^vk.Device_VTable)(rawptr(destination.api))
+	result = attach_threaded(w, w.host.window, destination, options.root, nil, hooks)
 	if result != .SUCCESS {
 		log.errorf("desktop_glfw attach_threaded failed: %v", result)
 		host_glfw.close(&w.host)
