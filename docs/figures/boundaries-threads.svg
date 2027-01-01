@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 600" role="img" aria-labelledby="title desc">
+  <title id="title">Thread boundaries, update queue, and 3-slot mailbox</title>
+  <desc id="desc">Worker threads submit copied state through ui.set_state into a 64-slot queue and wake the UI or render thread. The UI thread drains the queue, builds the tree and publishes a packet into the mailbox write slot. The render thread takes the newest packet, polls hooks, records and presents GPU commands.</desc>
+  <style>
+    :root {
+      --bg: #101929;
+      --panel: #162236;
+      --box: #273851;
+      --line: #2c3c57;
+      --text: #eef4ff;
+      --text-muted: #b2bfd7;
+      --arrow: #7285a5;
+      --cyan: #77dafa;
+      --mint: #62dfbd;
+      --purple: #b7a3ff;
+      --amber: #ffb66f;
+      --coral: #f26d6d;
+    }
+    text {font-family: 'DejaVu Sans', sans-serif;}
+    .code {font-family: 'DejaVu Sans Mono', monospace;}
+  </style>
+  <rect width="1080" height="600" rx="16" fill="var(--bg)"/>
+
+  <text x="540" y="40" text-anchor="middle" font-size="24" font-weight="bold" fill="var(--text)">Thread boundaries, update queue, and 3-slot mailbox</text>
+
+  <!-- Swimlane panels -->
+  <rect x="28" y="56" width="272" height="490" rx="10" fill="var(--panel)" stroke="var(--line)"/>
+  <rect x="316" y="56" width="276" height="490" rx="10" fill="var(--panel)" stroke="var(--line)"/>
+  <rect x="796" y="56" width="260" height="490" rx="10" fill="var(--panel)" stroke="var(--line)"/>
+  <path d="M308 64V538M694 64V538" stroke="var(--arrow)" stroke-width="1.5" stroke-dasharray="8 6" fill="none"/>
+  <rect x="636" y="184" width="116" height="18" rx="6" fill="var(--bg)"/>
+  <text x="694" y="197" text-anchor="middle" font-size="10.5" fill="var(--text-muted)">render boundary</text>
+
+  <!-- Lane headers -->
+  <text x="164" y="80" text-anchor="middle" font-size="14" font-weight="bold" fill="var(--amber)">WORKER THREADS</text>
+  <text x="164" y="96" text-anchor="middle" font-size="11.5" fill="var(--text-muted)">holds copies · no tree access</text>
+  <text x="454" y="80" text-anchor="middle" font-size="14" font-weight="bold" fill="var(--cyan)">MAIN / UI THREAD</text>
+  <text x="454" y="96" text-anchor="middle" font-size="11.5" fill="var(--text-muted)">owns window · Model · app.ui</text>
+  <text x="926" y="80" text-anchor="middle" font-size="14" font-weight="bold" fill="var(--purple)">RENDER THREAD</text>
+  <text x="926" y="96" text-anchor="middle" font-size="11.5" fill="var(--text-muted)">owns swapchain · GPU submission</text>
+
+  <!-- Lane 1: worker threads -->
+  <g text-anchor="middle">
+    <rect x="48" y="106" width="232" height="58" rx="10" fill="var(--box)"/>
+    <text x="164" y="124" font-size="12" fill="var(--text)">holds copied <tspan class="code" fill="var(--amber)">ui.Target</tspan></text>
+    <text x="164" y="141" font-size="12" fill="var(--text)">or live <tspan class="code" fill="var(--amber)">^desktop.Render</tspan></text>
+    <text x="164" y="158" font-size="11" fill="var(--text-muted)">never raw <tspan class="code">^Model</tspan> · <tspan class="code">^UI</tspan></text>
+  </g>
+  <path d="M164 165v11m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2"/>
+  <rect x="48" y="178" width="232" height="76" rx="10" fill="var(--box)"/>
+  <text x="60" y="200" class="code" font-size="11" fill="var(--text)">ui.set_state(target, val, fn)</text>
+  <text x="60" y="218" class="code" font-size="11" fill="var(--text)">ui.set_state_owned(target,</text>
+  <text x="186" y="236" class="code" font-size="11" fill="var(--text)">payload, apply)</text>
+  <path d="M164 255v11m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2"/>
+  <g text-anchor="middle">
+    <rect x="48" y="268" width="232" height="68" rx="10" fill="var(--box)"/>
+    <text x="164" y="286" font-size="12.5" fill="var(--text)">64-item MPSC update queue</text>
+    <text x="164" y="305" class="code" font-size="11" fill="var(--text-muted)">Update_Result</text>
+    <text x="164" y="324" class="code" font-size="11" fill="var(--amber)">.Queued · .Full · .Failed</text>
+  </g>
+  <path d="M164 337v11m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2"/>
+  <g text-anchor="middle">
+    <rect x="48" y="350" width="232" height="76" rx="10" fill="var(--box)"/>
+    <text x="164" y="370" class="code" font-size="11" fill="var(--text)">wake() · render_notify(r)</text>
+    <text x="164" y="388" font-size="11" fill="var(--text-muted)">wake the UI loop</text>
+    <text x="164" y="408" class="code" font-size="11" fill="var(--text)">render_wake(r)<tspan font-family="'DejaVu Sans', sans-serif" fill="var(--text-muted)"> → hooks.poll</tspan></text>
+  </g>
+  <path d="M164 427v11m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2"/>
+  <g text-anchor="middle">
+    <rect x="48" y="440" width="232" height="48" rx="10" fill="var(--box)"/>
+    <text x="164" y="459" font-size="11.5" fill="var(--text-muted)">join all senders</text>
+    <text x="164" y="478" font-size="11.5" fill="var(--text-muted)">before close · destroy</text>
+  </g>
+
+  <!-- Lane 2: main / UI thread -->
+  <g text-anchor="middle">
+    <rect x="330" y="106" width="248" height="86" rx="10" fill="var(--box)"/>
+    <text x="454" y="126" font-size="12.5" fill="var(--text)">pumps OS events</text>
+    <text x="454" y="144" font-size="12" fill="var(--text-muted)">GLFW · SDL3 · driver</text>
+    <text x="454" y="164" class="code" font-size="12.5" fill="var(--cyan)">ui.dispatch</text>
+    <text x="454" y="182" font-size="11" fill="var(--text-muted)">against last tree</text>
+  </g>
+  <path d="M454 193v10m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2"/>
+  <g text-anchor="middle">
+    <rect x="330" y="204" width="248" height="70" rx="10" fill="var(--box)"/>
+    <text x="454" y="224" class="code" font-size="12.5" fill="var(--cyan)">ui.begin</text>
+    <text x="454" y="241" font-size="12" fill="var(--text-muted)">drains queued updates</text>
+    <text x="454" y="260" class="code" font-size="11" fill="var(--text)">flush_updates → .Applied · .Stale</text>
+  </g>
+  <path d="M454 275v10m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2"/>
+  <g text-anchor="middle">
+    <rect x="330" y="286" width="248" height="72" rx="10" fill="var(--box)"/>
+    <text x="454" y="306" font-size="12" fill="var(--text)">builds view</text>
+    <text x="454" y="325" class="code" font-size="12.5" fill="var(--cyan)">ui.finish_checked</text>
+    <text x="454" y="344" font-size="11" fill="var(--text-muted)">built generation++</text>
+  </g>
+  <path d="M454 359v10m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2"/>
+  <g text-anchor="middle">
+    <rect x="330" y="370" width="248" height="76" rx="10" fill="var(--box)"/>
+    <text x="454" y="390" class="code" font-size="12.5" fill="var(--cyan)">mailbox_publish</text>
+    <text x="454" y="412" font-size="12" fill="var(--text-muted)">published generation++</text>
+    <text x="454" y="430" font-size="11" fill="var(--text-muted)">writes slot A</text>
+  </g>
+
+  <!-- Bridge: 3-slot mailbox (straddles the render boundary) -->
+  <rect x="604" y="204" width="180" height="300" rx="10" fill="var(--box)" stroke="var(--mint)" stroke-width="1.5"/>
+  <text x="694" y="228" text-anchor="middle" font-size="13" font-weight="bold" fill="var(--mint)">3-SLOT MAILBOX</text>
+  <text x="694" y="246" text-anchor="middle" class="code" font-size="10.5" fill="var(--text-muted)">desktop/mailbox.odin</text>
+  <g text-anchor="middle">
+    <rect x="614" y="258" width="160" height="40" rx="8" fill="var(--panel)" stroke="var(--line)"/>
+    <text x="694" y="274" font-size="11.5" font-weight="bold" fill="var(--text)">A · write slot</text>
+    <text x="694" y="290" font-size="10.5" fill="var(--text-muted)">newest packet</text>
+    <rect x="614" y="310" width="160" height="40" rx="8" fill="var(--panel)" stroke="var(--line)"/>
+    <text x="694" y="326" font-size="11.5" font-weight="bold" fill="var(--text)">B · pending slot</text>
+    <text x="694" y="342" font-size="10.5" fill="var(--text-muted)">newer replaces unread</text>
+    <rect x="614" y="362" width="160" height="40" rx="8" fill="var(--panel)" stroke="var(--line)"/>
+    <text x="694" y="378" font-size="11.5" font-weight="bold" fill="var(--text)">C · read slot</text>
+    <text x="694" y="394" font-size="10.5" fill="var(--text-muted)">render takes newest</text>
+  </g>
+  <g text-anchor="middle">
+    <rect x="614" y="414" width="160" height="78" rx="8" fill="var(--panel)" stroke="var(--line)"/>
+    <text x="694" y="431" class="code" font-size="10.5" fill="var(--text)">mailbox_store_atlas</text>
+    <text x="694" y="448" class="code" font-size="10.5" fill="var(--text)">mailbox_take_atlas</text>
+    <text x="694" y="465" font-size="10" fill="var(--text-muted)">glyph atlas snapshot</text>
+    <text x="694" y="482" class="code" font-size="10" fill="var(--mint)">cap MAX_QUADS=1&lt;&lt;20</text>
+  </g>
+  <path d="M578 408h16v-130h18" fill="none" stroke="var(--arrow)" stroke-width="2.5"/>
+  <path d="M604 271l8 7 -8 7" fill="none" stroke="var(--arrow)" stroke-width="2.5"/>
+  <path d="M784 382h8v-248h18" fill="none" stroke="var(--arrow)" stroke-width="2.5"/>
+  <path d="M802 127l8 7 -8 7" fill="none" stroke="var(--arrow)" stroke-width="2.5"/>
+
+  <!-- Lane 3: render thread -->
+  <g text-anchor="middle">
+    <rect x="812" y="106" width="228" height="56" rx="10" fill="var(--box)"/>
+    <text x="926" y="126" class="code" font-size="12.5" fill="var(--purple)">mailbox_acquire</text>
+    <text x="926" y="146" font-size="11" fill="var(--text-muted)">reads slot C + latest atlas</text>
+  </g>
+  <path d="M926 163v9m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2"/>
+  <g text-anchor="middle">
+    <rect x="812" y="174" width="228" height="86" rx="10" fill="var(--box)"/>
+    <text x="926" y="194" class="code" font-size="11.5" fill="var(--purple)">hooks.poll(render, user)</text>
+    <text x="926" y="212" font-size="11" fill="var(--text-muted)">may call</text>
+    <text x="926" y="230" class="code" font-size="10.5" fill="var(--text)">render_set_image · render_redraw</text>
+    <text x="926" y="248" class="code" font-size="10.5" fill="var(--text)">render_handles</text>
+  </g>
+  <path d="M926 261v9m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2"/>
+  <g text-anchor="middle">
+    <rect x="812" y="272" width="228" height="124" rx="10" fill="var(--box)"/>
+    <text x="926" y="292" class="code" font-size="12" fill="var(--purple)">gpu.update_atlas</text>
+    <text x="926" y="314" class="code" font-size="12" fill="var(--text)">present.begin</text>
+    <text x="926" y="336" class="code" font-size="12" fill="var(--text)">gpu.record</text>
+    <text x="926" y="358" class="code" font-size="12" fill="var(--text)">present.end</text>
+    <text x="926" y="378" font-size="11" fill="var(--text-muted)">submitted generation++</text>
+  </g>
+  <path d="M926 397v9m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2"/>
+  <g text-anchor="middle">
+    <rect x="812" y="408" width="228" height="54" rx="10" fill="var(--box)"/>
+    <text x="926" y="428" class="code" font-size="11" fill="var(--purple)">.TIMEOUT · .NOT_READY</text>
+    <text x="926" y="448" font-size="11" fill="var(--text-muted)">retry after 16 ms</text>
+  </g>
+  <path d="M926 463v9m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2"/>
+  <g text-anchor="middle">
+    <rect x="812" y="474" width="228" height="56" rx="10" fill="var(--box)"/>
+    <text x="926" y="494" font-size="11.5" fill="var(--text-muted)">shutdown: drain GPU queue</text>
+    <text x="926" y="514" class="code" font-size="11.5" fill="var(--purple)">hooks.close</text>
+  </g>
+
+  <text x="540" y="576" text-anchor="middle" font-size="12.5" fill="var(--text-muted)">workers submit copies · the UI thread drains and builds · the render thread takes the newest packet</text>
+</svg>
