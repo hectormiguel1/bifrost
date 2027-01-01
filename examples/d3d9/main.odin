@@ -4,7 +4,7 @@ package main
 
 import "core:fmt"
 import "core:os"
-import "vendor:glfw"
+import s "vendor:sdl3"
 import vk "vendor:vulkan"
 import "../../dxvk"
 import "../../present"
@@ -35,37 +35,33 @@ release :: proc(user: rawptr) -> vk.Result {
 Inspect :: #type proc(source: ^Source, destination: present.Handles, image: vk.DescriptorImageInfo) -> vk.Result
 
 run :: proc(frame_limit := 0, inspect: Inspect = nil) -> vk.Result {
-	if !glfw.Init() do return .ERROR_INITIALIZATION_FAILED
-	defer glfw.Terminate()
-	if !glfw.VulkanSupported() {
-		fmt.eprintln("GLFW Vulkan not supported")
-		return .ERROR_INITIALIZATION_FAILED
-	}
-	glfw.WindowHint(glfw.CLIENT_API, glfw.NO_API)
-	glfw.WindowHint(glfw.VISIBLE, b32(frame_limit == 0 && viewer.BENCH_FRAMES == 0))
-	window := glfw.CreateWindow(880, 684, "Bifrost - DXVK model viewer", nil, nil)
+	if !s.InitSubSystem({.VIDEO}) do return .ERROR_INITIALIZATION_FAILED
+	defer s.QuitSubSystem({.VIDEO})
+	flags := s.WindowFlags{.VULKAN, .RESIZABLE, .HIGH_PIXEL_DENSITY}
+	if frame_limit != 0 || viewer.BENCH_FRAMES != 0 do flags += {.HIDDEN}
+	window := s.CreateWindow("Bifrost - DXVK model viewer", 880, 684, flags)
 	if window == nil do return .ERROR_INITIALIZATION_FAILED
-	defer glfw.DestroyWindow(window)
+	defer s.DestroyWindow(window)
 
-	s: Source
-	if !producer.open(&s.producer, viewer.WIDTH, viewer.HEIGHT) {
+	source: Source
+	if !producer.open(&source.producer, viewer.WIDTH, viewer.HEIGHT) {
 		when ODIN_OS == .Linux {
-			fmt.eprintln("Use DXVK Native with the GLFW backend. Expose libdxvk_d3d9.so.0 on LD_LIBRARY_PATH.")
+			fmt.eprintln("Use DXVK Native with the SDL3 backend. Expose libdxvk_d3d9.so.0 on LD_LIBRARY_PATH.")
 		}
-		if s.producer.api.error == "d3d9: library not found" do return .ERROR_INCOMPATIBLE_DRIVER
+		if source.producer.api.error == "d3d9: library not found" do return .ERROR_INCOMPATIBLE_DRIVER
 		return .ERROR_INITIALIZATION_FAILED
 	}
-	defer producer.close(&s.producer)
-	if !model.init(&s.model, s.producer.api.device) do return .ERROR_INITIALIZATION_FAILED
-	defer model.destroy(&s.model)
-	if dxvk.open_d3d9(&s.device, s.producer.api.device) < 0 {
+	defer producer.close(&source.producer)
+	if !model.init(&source.model, source.producer.api.device) do return .ERROR_INITIALIZATION_FAILED
+	defer model.destroy(&source.model)
+	if dxvk.open_d3d9(&source.device, source.producer.api.device) < 0 {
 		fmt.eprintln("ID3D9VkInteropDevice unavailable. Check that the client loaded the matching DXVK library.")
 		return .ERROR_INITIALIZATION_FAILED
 	}
-	defer dxvk.close(&s.device)
+	defer dxvk.close(&source.device)
 
-	instance, device := s.device.instance, s.device.device
-	entry := glfw.GetInstanceProcAddress(nil, "vkGetInstanceProcAddr")
+	instance, device := source.device.instance, source.device.device
+	entry := rawptr(s.Vulkan_GetVkGetInstanceProcAddr())
 	if entry == nil {
 		fmt.eprintln("vkGetInstanceProcAddr: unavailable")
 		return .ERROR_INITIALIZATION_FAILED
@@ -76,19 +72,19 @@ run :: proc(frame_limit := 0, inspect: Inspect = nil) -> vk.Result {
 	api: vk.Device_VTable
 	vk.load_proc_addresses_device_vtable(device, &api)
 	surface: vk.SurfaceKHR
-	glfw.CreateWindowSurface(instance, window, nil, &surface) or_return
+	if !s.Vulkan_CreateSurface(window, instance, nil, &surface) do return .ERROR_INITIALIZATION_FAILED
 	defer vk.DestroySurfaceKHR(instance, surface, nil)
-	destination := dxvk.present_handles(&s.device, &api, surface, resolve)
+	destination := dxvk.present_handles(&source.device, &api, surface, resolve)
 
 	if support := surface_supported(destination); support != .SUCCESS {
 		return support
 	}
 
-	dxvk.open_sample(&s.sample, &s.device, &api, s.producer.view.texture) or_return
-	defer dxvk.close_sample(&s.sample)
-	image := s.sample.image
-	if inspect != nil do inspect(&s, destination, image) or_return
-	return viewer.run(window, destination, image, "D3D9   /   DXVK", &s, draw, release, frame_limit)
+	dxvk.open_sample(&source.sample, &source.device, &api, source.producer.view.texture) or_return
+	defer dxvk.close_sample(&source.sample)
+	image := source.sample.image
+	if inspect != nil do inspect(&source, destination, image) or_return
+	return viewer.run(window, destination, image, "D3D9   /   DXVK", &source, draw, release, frame_limit)
 }
 
 // SUCCESS: supported. ERROR_FEATURE_NOT_PRESENT: unsupported (query ok, not supported).

@@ -34,9 +34,9 @@ See [WebGPU checks](../tests/webgpu/README.md) for draw list and pixel tests. Th
 
 ## Experimental Metal on macOS
 
-This opt-in backend draws a normal Bifröst view into an existing Metal render pass. The [window example](../examples/metal/main.odin) attaches a CAMetalLayer to a GLFW window. It shares the counter view with the WebAssembly example and needs no Vulkan loader.
+This opt-in backend draws a normal Bifröst view into an existing Metal render pass. The [window example](../examples/metal/main.odin) attaches a CAMetalLayer to an SDL3 window. It shares the counter view with the WebAssembly example and needs no Vulkan loader.
 
-Use a Metal-capable Mac with the [matching Odin SDK](../README.md#quick-start) and Xcode command line tools. The offscreen test creates its own device and render target. The window example also needs GLFW 3 and the [SDK's stb libraries](../README.md#platform-support). Run these commands from the repository root.
+Use a Metal-capable Mac with the [matching Odin SDK](../README.md#quick-start) and Xcode command line tools. The offscreen test creates its own device and render target. The window example also needs SDL3 and the [SDK's stb libraries](../README.md#platform-support). Run these commands from the repository root.
 
 ```sh
 mkdir -p build/metal/tmp

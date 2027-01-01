@@ -1,9 +1,10 @@
 #+build linux
 package desktop
 
+@(require) import "core:c"
 @(require) import "core:testing"
 @(require) import "core:time"
-@(require) import "vendor:glfw"
+@(require) import s "vendor:sdl3"
 @(require) import "vendor:x11/xlib"
 @(require) import vk "vendor:vulkan"
 @(require) import ui ".."
@@ -12,9 +13,13 @@ package desktop
 when #config(BIFROST_WSI, false) && #config(BIFROST_X11, false) {
 	PIXEL_X11_MSG :: "pixel tests need an X11 session: unset WAYLAND_DISPLAY and set XDG_SESSION_TYPE=x11"
 
-	@(private) pixel_center_red :: proc(window: glfw.WindowHandle) -> bool {
-		fw, fh := glfw.GetFramebufferSize(window)
-		img := xlib.GetImage(glfw.GetX11Display(), xlib.Drawable(glfw.GetX11Window(window)),
+	@(private) pixel_center_red :: proc(window: ^s.Window) -> bool {
+		props := s.GetWindowProperties(window)
+		display := s.GetPointerProperty(props, s.PROP_WINDOW_X11_DISPLAY_POINTER, nil)
+		win_id := s.GetNumberProperty(props, s.PROP_WINDOW_X11_WINDOW_NUMBER, 0)
+		fw, fh: c.int
+		if display == nil || win_id == 0 || !s.GetWindowSizeInPixels(window, &fw, &fh) do return false
+		img := xlib.GetImage(cast(^xlib.Display)display, xlib.Drawable(win_id),
 			i32(fw / 2), i32(fh / 2), 1, 1, xlib.AllPlanes, .ZPixmap)
 		if img == nil do return false
 		defer { _ = xlib.DestroyImage(img) }
@@ -32,14 +37,14 @@ when #config(BIFROST_WSI, false) && #config(BIFROST_X11, false) {
 			open_res := open_threaded(&app, opts) if threaded else open(&app, opts)
 			if !testing.expect_value(t, open_res, vk.Result.SUCCESS) do return
 			red, st := false, time.tick_now()
-			ok_x11 := testing.expect(t, glfw.GetX11Display() != nil, PIXEL_X11_MSG)
+			ok_x11 := testing.expect(t, s.GetPointerProperty(s.GetWindowProperties(app.window), s.PROP_WINDOW_X11_DISPLAY_POINTER, nil) != nil, PIXEL_X11_MSG)
 			for ok_x11 && !red && time.tick_since(st) < 5 * time.Second {
 				res := publish(&app, view) if threaded else frame(&app, view)
 				if res != .SUCCESS && res != .SUBOPTIMAL_KHR && res != .ERROR_OUT_OF_DATE_KHR && res != .NOT_READY {
 					testing.expect_value(t, res, vk.Result.SUCCESS)
 					break
 				}
-				glfw.WaitEventsTimeout(0.01)
+				wait(&app, 0.01)
 				red = pixel_center_red(app.window)
 			}
 			testing.expect(t, !ok_x11 || red)

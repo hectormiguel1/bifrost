@@ -8,7 +8,7 @@ import "core:sync"
 import "core:testing"
 @(require) import "core:thread"
 import "core:time"
-@(require) import "vendor:glfw"
+import s "vendor:sdl3"
 import vk "vendor:vulkan"
 import ui ".."
 @(require) import "../host"
@@ -47,11 +47,11 @@ threaded_driver_events_and_lifetime :: proc(t: ^testing.T) {
 		return auto_cast mem_props if n == "vkGetPhysicalDeviceMemoryProperties" else stale_resolve(i, n)
 	}
 	q, api := Queue_Fake{}, vk.Device_VTable{QueueWaitIdle = queue_fake_wait_idle}
-	app.host.surface = vk.SurfaceKHR(7)
+	surface := vk.SurfaceKHR(7)
 	h := rawptr(&app)
 	dst := present.Handles{
 		instance = vk.Instance(h), physical = vk.PhysicalDevice(h), device = vk.Device(h),
-		queue = vk.Queue(rawptr(&q)), surface = app.host.surface, api = &api, resolve = resolve,
+		queue = vk.Queue(rawptr(&q)), surface = surface, api = &api, resolve = resolve,
 	}
 	dst_ok := true
 	for bad in ([?]Driver{
@@ -59,7 +59,7 @@ threaded_driver_events_and_lifetime :: proc(t: ^testing.T) {
 	}) {
 		dst_ok &= attach_driver_threaded(&app, bad, dst) == .ERROR_INITIALIZATION_FAILED
 	}
-	testing.expect(t, dst_ok && attach_driver_threaded(&app, drv, dst, {}, hooks) == .SUCCESS)
+	testing.expect(t, dst_ok && attach_driver_threaded(&app, drv, dst, {}, nil, hooks) == .SUCCESS)
 	defer close(&app)
 	app.ui.dirty = true
 	testing.expect(t, pump(&app, view, &p) == .SUCCESS && sync.sema_wait_with_timeout(&p.woken, RENDER_WAIT))
@@ -104,12 +104,13 @@ when #config(BIFROST_WSI, false) {
 		return sync.sema_wait_with_timeout(&p.parked, RENDER_WAIT)
 	}
 	@(private) t_await :: proc(app: ^App, p: ^Threaded_Probe, w, h: u32) -> bool {
-		want, st := t_extent(w, h), time.tick_now()
+		st := time.tick_now()
 		for time.tick_since(st) < RENDER_WAIT {
 			if pump(app, test_view, nil, 0.01) != .SUCCESS do return false
 			render_wake(app.render)
-			fw, fh := glfw.GetFramebufferSize(app.window)
-			if u32(fw) == w && u32(fh) == h && sync.atomic_load(&p.extent) == want && sync.atomic_load(&p.submitted) {
+			lw, lh, pw, ph: c.int
+			if !s.GetWindowSize(app.window, &lw, &lh) || !s.GetWindowSizeInPixels(app.window, &pw, &ph) do continue
+			if u32(lw) == w && u32(lh) == h && sync.atomic_load(&p.extent) == t_extent(u32(pw), u32(ph)) && sync.atomic_load(&p.submitted) {
 				return true
 			}
 		}
@@ -146,13 +147,17 @@ when #config(BIFROST_WSI, false) {
 		for _ in 0 ..< 10 do testing.expect(t, publish(&app, test_view) == .SUCCESS)
 		testing.expect(t, sync.atomic_load(&probe.timeouts) == 0 && mailbox_pending(&app.render.mail))
 		sync.sema_post(&probe.gate)
-		fw, fh := glfw.GetFramebufferSize(app.window)
-		testing.expect(t, t_await(&app, &probe, u32(fw), u32(fh)))
+		lw, lh: c.int
+		testing.expect(t, s.GetWindowSize(app.window, &lw, &lh))
+		testing.expect(t, t_await(&app, &probe, u32(lw), u32(lh)))
 		testing.expect(t, t_park(&app, &probe))
 		calls: int
 		testing.expect(t, publish(&app, t_animate, &calls) == .SUCCESS)
 		for _ in 0 ..< 10 do testing.expect(t, pump(&app, t_animate, &calls, 0) == .SUCCESS)
-		append(&app.events, ui.Event{kind = .Move, x = 10, y = 10})
+		motion: s.Event
+		motion.motion = {windowID = s.GetWindowID(app.window), x = 10, y = 10}
+		motion.type = .MOUSE_MOTION
+		testing.expect(t, s.PushEvent(&motion))
 		testing.expect(t, pump(&app, t_animate, &calls, 0) == .SUCCESS)
 		render_notify(app.render)
 		testing.expect(t, pump(&app, t_animate, &calls, 0) == .SUCCESS && calls == 3)
@@ -161,7 +166,7 @@ when #config(BIFROST_WSI, false) {
 		wk := thread.create_and_start_with_data(&done, proc(d: rawptr) {
 			time.sleep(50 * time.Millisecond)
 			sync.atomic_store(cast(^bool)d, true)
-			glfw.PostEmptyEvent()
+			wake()
 		})
 		for !sync.atomic_load(&done) && n < 100 {
 			if !testing.expect(t, pump(&app, test_view, nil, -1) == .SUCCESS) do break
@@ -173,7 +178,7 @@ when #config(BIFROST_WSI, false) {
 		testing.expect(t, t_park(&app, &probe))
 		testing.expect(t, publish(&app, t_animate, &calls) == .SUCCESS)
 		testing.expect(t, mailbox_pending(&app.render.mail) && app.ui.dirty)
-		glfw.PollEvents()
+		wait(&app, 0)
 		watch: Watchdog
 		rel := thread.create_and_start_with_data(&probe, proc(d: rawptr) {
 			time.sleep(50 * time.Millisecond)
@@ -183,7 +188,7 @@ when #config(BIFROST_WSI, false) {
 			w := cast(^Watchdog)d
 			if !sync.sema_wait_with_timeout(&w.stop, RENDER_WAIT) {
 				sync.atomic_store(&w.timed_out, 1)
-				glfw.PostEmptyEvent()
+				wake()
 			}
 		})
 		before := calls
@@ -196,20 +201,27 @@ when #config(BIFROST_WSI, false) {
 		thread.destroy(rel)
 		thread.destroy(wd)
 		testing.expect(t, sync.atomic_load(&watch.timed_out) == 0 && sync.atomic_load(&probe.timeouts) == 0)
-		glfw.SetWindowSize(app.window, 120, 80)
+		_ = s.SetWindowSize(app.window, 120, 80)
 		testing.expect(t, calls > before && t_await(&app, &probe, 120, 80) && frame(&app, test_view) == .SUCCESS)
 		close(&app)
 		testing.expect_value(t, sync.atomic_load(&probe.closes), u64(1))
+		if !testing.expect(t, s.InitSubSystem({.VIDEO})) do return
+		defer s.QuitSubSystem({.VIDEO})
+		win := s.CreateWindow("Bifröst WSI", 240, 160, {.VULKAN, .RESIZABLE, .HIGH_PIXEL_DENSITY, .HIDDEN})
+		if !testing.expect(t, win != nil) do return
 		h: host.Host
-		if !testing.expect_value(t, host.open(&h, "Bifröst WSI", 240, 160, false), vk.Result.SUCCESS) do return
-		defer host.close(&h)
+		defer { host.close_vulkan(&h); s.DestroyWindow(win) }
+		vcount: u32
+		exts := s.Vulkan_GetInstanceExtensions(&vcount)
+		loader := rawptr(s.Vulkan_GetVkGetInstanceProcAddr())
+		if !testing.expect_value(t, host.open_vulkan(&h, "Bifröst WSI", loader, exts[:vcount], win, sdl_surface), vk.Result.SUCCESS) do return
 		table := wsi_install(&h)
 		dst_wsi, dst := host.present_handles(&h), host.present_handles(&h)
 		dst_wsi.api = &table
 		for pass in 0 ..< 3 {
 			probe = {}
 			d := dst_wsi if pass == 0 else dst
-			res := attach_threaded(&app, h.window, d, {}, nil, t_hooks(&probe))
+			res := attach_threaded(&app, win, d, {}, nil, t_hooks(&probe))
 			if !testing.expect_value(t, res, vk.Result.SUCCESS) do return
 			testing.expect_value(t, publish(&app, test_view), vk.Result.SUCCESS)
 			if pass == 0 {
@@ -219,11 +231,11 @@ when #config(BIFROST_WSI, false) {
 					render_wake(app.render)
 				}
 				testing.expect_value(t, sync.atomic_load(&wsi_creates), u64(2))
-				glfw.SetWindowSize(h.window, 200, 120)
+				_ = s.SetWindowSize(win, 200, 120)
 				testing.expect(t, t_await(&app, &probe, 200, 120) && sync.atomic_load(&wsi_creates) <= 6)
 			} else {
-				fw, fh = glfw.GetFramebufferSize(h.window)
-				testing.expect(t, t_await(&app, &probe, u32(fw), u32(fh)))
+				testing.expect(t, s.GetWindowSize(win, &lw, &lh))
+				testing.expect(t, t_await(&app, &probe, u32(lw), u32(lh)))
 			}
 			close(&app)
 			testing.expect_value(t, h.vtable.DeviceWaitIdle(h.device), vk.Result.SUCCESS)
@@ -241,7 +253,13 @@ when !#config(BIFROST_WSI, false) {
 		app, r := App{}, Render{}
 		if !testing.expect(t, mailbox_init(&r.mail, 1)) do return
 		defer mailbox_destroy(&r.mail)
-		app.window, app.driver, app.render, app.ui.dirty = glfw.WindowHandle(rawptr(&app)), glfw_driver(&app), &r, true
+		drv := Driver{
+			user = &app,
+			size = proc(_: rawptr) -> (w, h: c.int, e: vk.Extent2D, ok: bool) { return },
+			wait = proc(_: rawptr, _: f64) {},
+			wake = proc() {},
+		}
+		app.window, app.driver, app.render, app.ui.dirty = cast(^s.Window)rawptr(&app), drv, &r, true
 		p := mailbox_write(&r.mail)
 		p.count, p.width, p.height, p.framebuffer = 3, 9, 9, {9, 9}
 		calls: int
@@ -295,7 +313,7 @@ when !#config(BIFROST_WSI, false) {
 		for i in 1 ..= 6 {
 			fail.count, fail.fail_at = 0, base + i
 			a: App
-			res := attach_threaded(&a, glfw.WindowHandle(rawptr(&table)), dst)
+			res := attach_driver_threaded(&a, drv, dst)
 			if res == .SUCCESS do close(&a)
 			want_r := vk.Result.ERROR_OUT_OF_HOST_MEMORY if i < 6 else .ERROR_INITIALIZATION_FAILED
 			testing.expect(t, res == want_r && len(tr.allocation_map) == 0)

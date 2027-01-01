@@ -1,83 +1,28 @@
 package host
 
 import "../present"
-import "core:c"
 import "core:log"
-import "vendor:glfw"
 import vk "vendor:vulkan"
 
 Host :: struct {
-	window:     glfw.WindowHandle,
-	instance:   vk.Instance,
-	physical:   vk.PhysicalDevice,
-	device:     vk.Device,
-	queue:      vk.Queue,
-	family:     u32,
-	surface:    vk.SurfaceKHR,
-	vtable:     vk.Device_VTable,
-	resolve:    vk.ProcGetInstanceProcAddr,
+	instance:        vk.Instance,
+	physical:        vk.PhysicalDevice,
+	device:          vk.Device,
+	queue:           vk.Queue,
+	family:          u32,
+	surface:         vk.SurfaceKHR,
+	vtable:          vk.Device_VTable,
+	resolve:         vk.ProcGetInstanceProcAddr,
 	destroy_surface: vk.ProcDestroySurfaceKHR,
 	destroy_instance: vk.ProcDestroyInstance,
-	glfw_owned: bool,
-	props2_enabled: bool,
-	present_wait: bool,
+	props2_enabled:  bool,
+	present_wait:    bool,
 }
 
-@(private)
-glfw_refs: int
-
-// True when the application had initialized GLFW before the first host ref; the host then never terminates it.
-@(private)
-glfw_borrowed: bool
-
-// True when h holds no GLFW or Vulkan handle. open and open_vulkan refuse any other Host before they touch it.
+// True when h holds no Vulkan handle. open_vulkan refuses any other Host before it touches it.
 @(private)
 host_is_empty :: proc(h: ^Host) -> bool {
-	return h != nil && !h.glfw_owned && h.window == nil && h.instance == nil && h.device == nil && h.surface == 0
-}
-
-// Opens a GLFW window, Vulkan 1.0+ instance, surface, graphics+present device, and device vtable.
-open :: proc(h: ^Host, title: cstring, width, height: int, visible := true) -> (res: vk.Result) {
-	if !host_is_empty(h) || width <= 0 || height <= 0 || width > 0x7fffffff || height > 0x7fffffff {
-		log.warnf("host open rejected: empty=%v size=%dx%d", host_is_empty(h), width, height)
-		return .ERROR_INITIALIZATION_FAILED
-	}
-	h^ = {}
-	defer if res != .SUCCESS {
-		close(h)
-	}
-
-	if !acquire_glfw() {
-		log.error("host open failed: GLFW acquisition failed")
-		return .ERROR_INITIALIZATION_FAILED
-	}
-	h.glfw_owned = true
-
-	if !glfw.VulkanSupported() {
-		log.error("host open failed: GLFW Vulkan unsupported")
-		return .ERROR_INCOMPATIBLE_DRIVER
-	}
-
-	// Prefer the loader's vkGetInstanceProcAddr directly so the calling convention matches "system".
-	gipa := glfw.GetInstanceProcAddress(nil, "vkGetInstanceProcAddr")
-	if gipa == nil do gipa = rawptr(glfw.GetInstanceProcAddress)
-	if gipa == nil {
-		log.error("host open failed: vkGetInstanceProcAddr unavailable")
-		return .ERROR_INITIALIZATION_FAILED
-	}
-	glfw.DefaultWindowHints()
-	glfw.WindowHint(glfw.CLIENT_API, glfw.NO_API)
-	glfw.WindowHint(glfw.VISIBLE, b32(visible))
-	win_title := title if title != nil else ""
-	h.window = glfw.CreateWindow(c.int(width), c.int(height), win_title, nil, nil)
-	if h.window == nil {
-		log.errorf("host open failed: GLFW window creation failed (%dx%d)", width, height)
-		return .ERROR_INITIALIZATION_FAILED
-	}
-	log.debugf("host window opened: %dx%d visible=%v", width, height, visible)
-
-	init_instance(h, win_title, gipa, glfw.GetRequiredInstanceExtensions()) or_return
-	return open_surface_device(h)
+	return h != nil && h.instance == nil && h.device == nil && h.surface == 0
 }
 
 // Open Vulkan on a window owned by another toolkit. Its loader and window
@@ -124,19 +69,6 @@ init_instance :: proc(h: ^Host, title: cstring, gipa: rawptr, extensions: []cstr
 	return .SUCCESS
 }
 
-// Surface, adapter and device steps of open. A failure closes h, so the caller gets a zeroed Host back.
-@(private = "package")
-open_surface_device :: proc(h: ^Host) -> (res: vk.Result) {
-	defer if res != .SUCCESS {
-		close(h)
-	}
-	if r := glfw.CreateWindowSurface(h.instance, h.window, nil, &h.surface); r != .SUCCESS {
-		log.errorf("GLFW surface creation failed: %v", r)
-		return r
-	}
-	return open_device(h)
-}
-
 // Adapter and device steps; needs h.instance and h.surface. A failure closes Vulkan.
 @(private = "package")
 open_device :: proc(h: ^Host) -> (res: vk.Result) {
@@ -148,7 +80,7 @@ open_device :: proc(h: ^Host) -> (res: vk.Result) {
 	return create_device(h, needs_portability_subset, present_wait)
 }
 
-// The host retains the window, surface and all Vulkan handles.
+// The host retains its surface and all Vulkan handles.
 present_handles :: proc(h: ^Host) -> present.Handles {
 	if h == nil || h.device == nil do return {}
 	return {
@@ -156,20 +88,6 @@ present_handles :: proc(h: ^Host) -> present.Handles {
 		queue = h.queue, family = h.family, surface = h.surface, api = &h.vtable,
 		present_wait = h.present_wait && h.vtable.WaitForPresentKHR != nil,
 	}
-}
-
-// Releases all owned Vulkan and GLFW resources in reverse dependency order and zeroes h.
-close :: proc(h: ^Host) {
-	if h == nil do return
-	close_vulkan(h)
-	if h.window != nil {
-		log.debug("destroying host window")
-		glfw.DestroyWindow(h.window)
-	}
-	if h.glfw_owned {
-		release_glfw()
-	}
-	h^ = {}
 }
 
 // Release the Vulkan objects and leave any toolkit window to its owner.
@@ -194,50 +112,7 @@ close_vulkan :: proc(h: ^Host) {
 	if h.instance != nil && h.destroy_instance != nil {
 		h.destroy_instance(h.instance, nil)
 	}
-	h^ = Host{window = h.window, glfw_owned = h.glfw_owned}
-}
-
-// GLFW has no initialized query. Any call that needs it reports NOT_INITIALIZED.
-// The caller's error callback stays silent during the probe. Clears the pending GLFW error.
-@(private)
-glfw_initialized :: proc() -> bool {
-	callback := glfw.SetErrorCallback(nil)
-	defer glfw.SetErrorCallback(callback)
-	_, _ = glfw.GetError()
-	_ = glfw.GetPrimaryMonitor()
-	_, code := glfw.GetError()
-	return code != glfw.NOT_INITIALIZED
-}
-
-// acquire_glfw increments the shared host GLFW refcount and initializes GLFW on the first ref.
-// Main thread only. Each successful acquire needs one matching release_glfw.
-// Shares the count with open/close; release_glfw with zero refs is a no-op.
-// Prefer this over raw glfw.Init: if the application already initialized GLFW, the host leaves it running and the application terminates it.
-acquire_glfw :: proc() -> bool {
-	if glfw_refs == 0 {
-		borrowed := glfw_initialized()
-		if !borrowed && !glfw.Init() {
-			log.error("glfw.Init failed")
-			return false
-		}
-		glfw_borrowed = borrowed
-		log.debugf("GLFW acquired: borrowed=%v", borrowed)
-	}
-	glfw_refs += 1
-	log.debugf("GLFW refcount=%d", glfw_refs)
-	return true
-}
-
-// release_glfw decrements the shared host GLFW refcount and terminates GLFW on the last ref, unless the application initialized it.
-// Main thread only. Release with zero refs is a no-op.
-release_glfw :: proc() {
-	if glfw_refs <= 0 do return
-	glfw_refs -= 1
-	log.debugf("GLFW refcount=%d", glfw_refs)
-	if glfw_refs == 0 && !glfw_borrowed {
-		glfw.Terminate()
-		log.debug("GLFW terminated")
-	}
+	h^ = {}
 }
 
 // Queries a variable-length Vulkan array, retrying on INCOMPLETE. Caller frees items.

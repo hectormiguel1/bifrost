@@ -4,7 +4,7 @@ package desktop
 import "base:runtime"
 import "core:log"
 import "core:sync"
-import "vendor:glfw"
+import s "vendor:sdl3"
 import vk "vendor:vulkan"
 import bifrost ".."
 import "../present"
@@ -15,23 +15,25 @@ open_threaded :: proc(app: ^App, options: Options, hooks := Render_Hooks{}) -> v
 }
 
 attach_threaded :: proc(
-	app: ^App, window: glfw.WindowHandle, destination: present.Handles,
+	app: ^App, window: ^s.Window, destination: present.Handles,
 	root := bifrost.Style{}, images: []vk.DescriptorImageInfo = nil, hooks := Render_Hooks{},
+	decorations := Decorations.System, fullscreen_shortcut := false,
 ) -> vk.Result {
-	attach(app, window, destination, root, images) or_return
+	attach(app, window, destination, root, images, decorations, fullscreen_shortcut) or_return
 	return start_threaded(app, hooks)
 }
 
 // Borrow a host event driver and Vulkan destination through close. The host
 // keeps its window, surface and device. Call pump on the host's UI thread.
 attach_driver_threaded :: proc(
-	app: ^App, driver: Driver, destination: present.Handles, root := bifrost.Style{}, hooks := Render_Hooks{},
+	app: ^App, driver: Driver, destination: present.Handles, root := bifrost.Style{},
+	images: []vk.DescriptorImageInfo = nil, hooks := Render_Hooks{},
 ) -> vk.Result {
 	if driver.size == nil || driver.wait == nil || driver.wake == nil {
 		log.warn("attach_driver_threaded rejected: incomplete driver callbacks")
 		return .ERROR_INITIALIZATION_FAILED
 	}
-	attach_host(app, nil, driver, destination, root, nil) or_return
+	attach_driver(app, driver, destination, root, images) or_return
 	return start_threaded(app, hooks)
 }
 
@@ -78,7 +80,7 @@ close_threaded :: proc(app: ^App) {
 		// Keep pumping events: the render thread wakes the host when it has finished.
 		sync.atomic_store(&r.stop, true)
 		render_wake(r)
-		for !sync.atomic_load(&r.done) do app.driver.wait(app.driver.user, 0.005)
+		for !sync.atomic_load(&r.done) do wait(app, 0.005)
 	}
 	render_stop(r)
 	mailbox_destroy(&r.mail)
@@ -88,7 +90,7 @@ close_threaded :: proc(app: ^App) {
 }
 
 // Copies the frame into the write slot and hands it to the render thread. Never waits for the GPU.
-publish :: proc(app: ^App, view: View, model: rawptr = nil) -> vk.Result {
+publish :: proc(app: ^App, view: View, model: rawptr = nil, manual_bar := false) -> vk.Result {
 	if !attached(app) || app.render == nil || view == nil {
 		log.warn("publish rejected: app not attached, not threaded, or nil view")
 		return .ERROR_INITIALIZATION_FAILED
@@ -99,7 +101,7 @@ publish :: proc(app: ^App, view: View, model: rawptr = nil) -> vk.Result {
 		return f
 	}
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	drain(app)
+	drain_input(app)
 	w, h, extent, ok := app.driver.size(app.driver.user)
 	p := mailbox_write(&r.mail)
 	if !ok {
@@ -114,8 +116,14 @@ publish :: proc(app: ^App, view: View, model: rawptr = nil) -> vk.Result {
 		render_wake(r)
 		return .NOT_READY
 	}
-	root := bifrost.begin(&app.ui, f32(w), f32(h), app.root, f32(extent.height) / f32(h))
-	view(root, model)
+	root_style := bifrost.Style{} if app.client else app.root
+	root := bifrost.begin(&app.ui, f32(w), f32(h), root_style, f32(extent.height) / f32(h))
+	if app.client && !manual_bar {
+		app.view, app.model = view, model
+		build(root, app)
+	} else {
+		view(root, model)
+	}
 	quads, finished := bifrost.finish_checked(&app.ui, p.storage)
 	if !finished {
 		log.error("publish failed: UI finish_checked failed")
@@ -146,16 +154,21 @@ publish :: proc(app: ^App, view: View, model: rawptr = nil) -> vk.Result {
 
 // Handles events, then publishes if the UI changed or the render thread asked for a repaint.
 // timeout < 0 waits for an event, 0 only polls, > 0 waits at most that many seconds.
-pump :: proc(app: ^App, view: View, model: rawptr = nil, timeout: f64 = -1) -> vk.Result {
+pump :: proc(app: ^App, view: View, model: rawptr = nil, timeout: f64 = -1, manual_bar := false) -> vk.Result {
 	if !attached(app) || app.render == nil || view == nil {
 		log.warn("pump rejected: app not attached, not threaded, or nil view")
 		return .ERROR_INITIALIZATION_FAILED
 	}
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	r := app.render
+	app.native_failed = false
 	// UI changes wait for the pending frame; its consumption posts an event that wakes this wait.
-	busy := bifrost.pending_updates(&app.ui) || len(app.events) != 0 || sync.atomic_load(&r.repaint) || app.ui.dirty && !mailbox_pending(&r.mail)
-	app.driver.wait(app.driver.user, 0 if busy || app.ui.close_requested else timeout)
+	busy := bifrost.pending_updates(&app.ui) || has_pending_input(app) || sync.atomic_load(&r.repaint) || app.ui.dirty && !mailbox_pending(&r.mail)
+	wait(app, 0 if busy || app.ui.close_requested else timeout)
+	if app.native_failed {
+		log.error("pump failed: native window error")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	if app.ui.close_requested do return .SUCCESS
 	bifrost.flush_updates(&app.ui)
 	repaint := sync.atomic_exchange(&r.repaint, false)
@@ -165,8 +178,12 @@ pump :: proc(app: ^App, view: View, model: rawptr = nil, timeout: f64 = -1) -> v
 		return f
 	}
 	// Input and render repaints publish now; other UI changes wait for the mailbox to drain.
-	if len(app.events) == 0 && !repaint && (!app.ui.dirty || mailbox_pending(&r.mail)) do return .SUCCESS
-	result := publish(app, view, model)
+	if !has_pending_input(app) && !repaint && (!app.ui.dirty || mailbox_pending(&r.mail)) do return .SUCCESS
+	result := publish(app, view, model, manual_bar)
+	if app.native_failed {
+		log.error("pump failed: native window error")
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	if result == .NOT_READY do return .SUCCESS
 	return result
 }

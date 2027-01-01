@@ -1,9 +1,10 @@
 package main
 
+import "core:c"
 import "core:fmt"
 import ui "../.."
 import "../../desktop"
-import "vendor:glfw"
+import s "vendor:sdl3"
 import vk "vendor:vulkan"
 
 Demo :: struct { a, b: Counter }
@@ -13,7 +14,7 @@ view :: proc(root: ui.Element, data: rawptr) {
 	panel(root, &d.a, &d.b)
 }
 
-// Loop hooks. The window wires GLFW and desktop.frame; tests substitute fakes.
+// Loop hooks. The window wires SDL and desktop.frame; tests substitute fakes.
 Loop :: struct {
 	app:   ^desktop.App,
 	model: rawptr,
@@ -32,7 +33,7 @@ pump :: proc(l: ^Loop) -> vk.Result {
 	app := l.app
 	retries := 0
 	for !app.ui.close_requested {
-		if app.ui.dirty || ui.pending_updates(&app.ui) || len(app.events) != 0 {
+		if app.ui.dirty || ui.pending_updates(&app.ui) || app.input_pending {
 			l.wait(l, 0)
 		} else {
 			l.wait(l, -1)
@@ -45,7 +46,7 @@ pump :: proc(l: ^Loop) -> vk.Result {
 			l.wait(l, -1)
 			continue
 		}
-		if !app.ui.dirty && len(app.events) == 0 do continue
+		if !app.ui.dirty && !app.input_pending do continue
 		#partial switch result := l.frame(l); result {
 		case .SUCCESS, .SUBOPTIMAL_KHR, .ERROR_OUT_OF_DATE_KHR:
 			retries = 0
@@ -62,17 +63,12 @@ pump :: proc(l: ^Loop) -> vk.Result {
 }
 
 window_size :: proc(l: ^Loop) -> bool {
-	w, h := glfw.GetFramebufferSize(l.app.window)
-	return w > 0 && h > 0
+	w, h: c.int
+	return s.GetWindowSizeInPixels(l.app.window, &w, &h) && w > 0 && h > 0 && .MINIMIZED not_in s.GetWindowFlags(l.app.window)
 }
 
 window_wait :: proc(l: ^Loop, timeout: f64) {
-	switch {
-	case timeout == 0: glfw.PollEvents()
-	case timeout < 0: glfw.WaitEvents()
-	case: glfw.WaitEventsTimeout(timeout)
-	}
-	if glfw.WindowShouldClose(l.app.window) do l.app.ui.close_requested = true
+	_ = desktop.wait(l.app, timeout)
 }
 
 window_frame :: proc(l: ^Loop) -> vk.Result {

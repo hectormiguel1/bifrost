@@ -5,7 +5,7 @@ import "core:log"
 import "core:mem"
 import "core:sync"
 import "core:testing"
-import "vendor:glfw"
+@(require) import sdl "vendor:sdl3"
 import vk "vendor:vulkan"
 
 BIFROST_WSI :: #config(BIFROST_WSI, false)
@@ -191,22 +191,6 @@ mock_surface_ok :: proc(_: rawptr, _: vk.Instance, out: ^vk.SurfaceKHR) -> bool 
 	out^ = vk.SurfaceKHR(9)
 	return true
 }
-mock_bare_loader :: proc "system" (_: vk.Instance, name: cstring) -> vk.ProcVoidFunction {
-	no_exts :: proc "system" (_: cstring, count: ^u32, _: [^]vk.ExtensionProperties) -> vk.Result {
-		count^ = 0
-		return .SUCCESS
-	}
-	fail :: proc "system" (
-		_: ^vk.InstanceCreateInfo, _: ^vk.AllocationCallbacks, _: ^vk.Instance,
-	) -> vk.Result {
-		return .ERROR_INCOMPATIBLE_DRIVER
-	}
-	switch name {
-	case "vkEnumerateInstanceExtensionProperties": return vk.ProcVoidFunction(no_exts)
-	case "vkCreateInstance":                       return vk.ProcVoidFunction(fail)
-	}
-	return nil
-}
 mock_get_device_proc_addr :: proc "system" (_: vk.Device, name: cstring) -> vk.ProcVoidFunction {
 	if !mk.return_vtable_procs do return nil
 	switch name {
@@ -279,112 +263,54 @@ guard_probe_surface :: proc(_: rawptr, _: vk.Instance, _: ^vk.SurfaceKHR) -> boo
 	guard_probe_calls += 1
 	return false
 }
-use_bare_null_glfw :: proc() {
-	glfw.InitHint(glfw.PLATFORM, glfw.PLATFORM_NULL)
-	glfw.InitVulkanLoader(mock_bare_loader)
-}
-restore_glfw_platform :: proc() {
-	glfw.InitVulkanLoader(nil)
-	glfw.InitHint(glfw.PLATFORM, glfw.ANY_PLATFORM)
-}
 
 @(test)
-args_live_close_glfw :: proc(t: ^testing.T) {
+open_vulkan_guards :: proc(t: ^testing.T) {
 	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	sync.mutex_guard(&vk_test_mu)
-	tracker: mem.Tracking_Allocator
-	mem.tracking_allocator_init(&tracker, context.allocator)
-	defer mem.tracking_allocator_destroy(&tracker)
-	context.allocator = mem.tracking_allocator(&tracker)
-	h: Host
-	testing.expect_value(t, open(nil, "x", 64, 64, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-	for bad in ([?][2]int{{0, 64}, {64, -1}}) {
-		testing.expect_value(t, open(&h, "x", bad[0], bad[1], false), vk.Result.ERROR_INITIALIZATION_FAILED)
-	}
-	when size_of(int) == 8 {
-		h.family = 7
-		for bad in ([?][2]int{{0x80000000, 64}, {64, 0x80000000}}) {
-			testing.expect_value(t, open(&h, "x", bad[0], bad[1], false), vk.Result.ERROR_INITIALIZATION_FAILED)
-			testing.expect_value(t, h.family, u32(7))
-		}
-	}
-	h.glfw_owned = true
-	testing.expect_value(t, open(&h, "x", 64, 64, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-	h = {}
-	close(nil)
-	close(&h)
-	expect_no_leaks(t, &tracker)
 	reset_mock()
 	guard_probe_calls = 0
 	inst := vk.Instance(rawptr(uintptr(1)))
+	loader, window := rawptr(uintptr(1)), rawptr(uintptr(2))
+	testing.expect_value(t, open_vulkan(nil, "x", loader, nil, window, guard_probe_surface), vk.Result.ERROR_INITIALIZATION_FAILED)
+	h: Host
+	testing.expect_value(t, open_vulkan(&h, "x", nil, nil, window, guard_probe_surface), vk.Result.ERROR_INITIALIZATION_FAILED)
+	testing.expect_value(t, open_vulkan(&h, "x", loader, nil, nil, guard_probe_surface), vk.Result.ERROR_INITIALIZATION_FAILED)
+	testing.expect_value(t, open_vulkan(&h, "x", loader, nil, window, nil), vk.Result.ERROR_INITIALIZATION_FAILED)
 	h = Host{instance = inst, destroy_instance = fake_destroy_instance}
-	res := open_vulkan(&h, "x", rawptr(uintptr(1)), nil, rawptr(uintptr(2)), guard_probe_surface)
-	testing.expect(t, open(&h, "x", 64, 64, false) == .ERROR_INITIALIZATION_FAILED)
+	res := open_vulkan(&h, "x", loader, nil, window, guard_probe_surface)
 	testing.expect(t, res == .ERROR_INITIALIZATION_FAILED && h.instance == inst && guard_probe_calls == 0)
-	h.window = glfw.WindowHandle(rawptr(uintptr(3)))
-	testing.expect_value(t, open(&h, "x", 64, 64, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-	h.window = nil
-	close(&h)
-	expect_closes(t, 1, {4, 0, 0, 0})
+}
+
+@(test)
+close_vulkan_lifecycle :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
+	sync.mutex_guard(&vk_test_mu)
+	reset_mock()
+	close_vulkan(nil)
+	h: Host
+	close_vulkan(&h)
+	testing.expect(t, h == Host{})
+	expect_closes(t, 0, {})
 	saved := vk.DestroyDevice
 	defer { vk.DestroyDevice = saved }
-	vk.DestroyDevice = fake_destroy_device
-	reset_mock()
+	vk.DestroyDevice = nil
 	h = Host{
 		instance = vk.Instance(rawptr(uintptr(1))), surface = vk.SurfaceKHR(2),
 		destroy_surface = fake_destroy_surface, destroy_instance = fake_destroy_instance,
 		device = vk.Device(rawptr(uintptr(3))),
 		vtable = {DeviceWaitIdle = fake_wait_idle, DestroyDevice = fake_destroy_device},
 	}
-	close(&h)
+	close_vulkan(&h)
 	expect_closes(t, 4, {1, 2, 3, 4})
 	testing.expect(t, h == Host{})
-	close(&h)
+	close_vulkan(&h)
 	testing.expect_value(t, mk.close_log_n, 4)
 	reset_mock()
 	h = Host{device = vk.Device(rawptr(uintptr(5)))}
-	close(&h)
+	vk.DestroyDevice = fake_destroy_device
+	close_vulkan(&h)
 	expect_closes(t, 1, {2, 0, 0, 0})
-	use_bare_null_glfw()
-	defer restore_glfw_platform()
-	testing.expect(t, acquire_glfw())
-	glfw.DefaultWindowHints()
-	glfw.WindowHint(glfw.CLIENT_API, glfw.NO_API)
-	glfw.WindowHint(glfw.VISIBLE, b32(false))
-	h = Host{
-		window = glfw.CreateWindow(64, 64, "x", nil, nil),
-		instance = vk.Instance(rawptr(uintptr(1))),
-		destroy_surface = fake_destroy_surface, destroy_instance = fake_destroy_instance, glfw_owned = true,
-	}
-	reset_mock()
-	testing.expect_value(t, open_surface_device(&h), vk.Result.ERROR_EXTENSION_NOT_PRESENT)
-	expect_closes(t, 1, {4, 0, 0, 0})
-	testing.expect(t, h == Host{} && glfw_refs == 0)
-	release_glfw()
-	release_glfw()
-	testing.expect_value(t, glfw_refs, 0)
-	glfw.InitHint(glfw.PLATFORM, glfw.PLATFORM_NULL)
-	defer glfw.InitHint(glfw.PLATFORM, glfw.ANY_PLATFORM)
-	if !testing.expect(t, bool(glfw.Init())) do return
-	testing.expect(t, acquire_glfw())
-	testing.expect(t, acquire_glfw())
-	release_glfw()
-	release_glfw()
-	testing.expect(t, glfw_refs == 0 && glfw.GetPlatform() == glfw.PLATFORM_NULL)
-	glfw.Terminate()
-	testing.expect(t, acquire_glfw())
-	testing.expect_value(t, glfw.GetPlatform(), glfw.PLATFORM_NULL)
-	release_glfw()
-	sg, sc, se := vk.GetInstanceProcAddr, vk.CreateInstance, vk.EnumerateInstanceExtensionProperties
-	defer {
-		vk.GetInstanceProcAddr, vk.CreateInstance, vk.EnumerateInstanceExtensionProperties = sg, sc, se
-	}
-	use_bare_null_glfw()
-	h = {}
-	for _ in 0 ..< 2 {
-		testing.expect_value(t, open(&h, "x", 64, 64, false), vk.Result.ERROR_EXTENSION_NOT_PRESENT)
-		testing.expect(t, h.window == nil && !h.glfw_owned && glfw_refs == 0)
-	}
 }
 
 @(test)
@@ -508,65 +434,38 @@ mocked_host_paths :: proc(t: ^testing.T) {
 }
 
 when BIFROST_WSI {
-	@(test)
-	glfw_acquire_release_refcount :: proc(t: ^testing.T) {
-		sync.mutex_guard(&vk_test_mu)
-		release_glfw()
-		release_glfw()
-		for c in ([?]struct{title: cstring, nest: bool}{
-			{"bifrost-glfw-zero", false}, {"bifrost-glfw-nested", true},
-		}) {
-			testing.expect(t, acquire_glfw())
-			if c.nest {
-				testing.expect(t, acquire_glfw())
-				release_glfw()
-			}
-			h: Host
-			res := open(&h, c.title, 64, 64, visible = false)
-			testing.expect_value(t, res, vk.Result.SUCCESS)
-			if res == .SUCCESS do close(&h)
-			release_glfw()
-		}
-		testing.expect(t, acquire_glfw())
-		h: Host
-		res := open(&h, "bifrost-glfw-order-a", 64, 64, visible = false)
-		if testing.expect(t, res == .SUCCESS) {
-			testing.expect(t, h.glfw_owned)
-			close(&h)
-		}
-		release_glfw()
-		res = open(&h, "bifrost-glfw-order-b", 64, 64, visible = false)
-		if testing.expect(t, res == .SUCCESS) {
-			testing.expect(t, acquire_glfw())
-			release_glfw()
-			close(&h)
-		}
-		testing.expect(t, acquire_glfw())
-		release_glfw()
+	sdl_surface :: proc(window: rawptr, instance: vk.Instance, out: ^vk.SurfaceKHR) -> bool {
+		return sdl.Vulkan_CreateSurface(cast(^sdl.Window)window, instance, nil, out)
 	}
+
 	@(test)
 	wsi_hidden_window_smoke :: proc(t: ^testing.T) {
+		if !testing.expect(t, sdl.InitSubSystem({.VIDEO})) do return
+		defer sdl.QuitSubSystem({.VIDEO})
+		win := sdl.CreateWindow("bifrost-smoke", 64, 64, {.VULKAN, .HIDDEN})
+		if !testing.expect(t, win != nil) do return
+		defer sdl.DestroyWindow(win)
+		count: u32
+		ext := sdl.Vulkan_GetInstanceExtensions(&count)
+		if !testing.expect(t, ext != nil) do return
+		loader := rawptr(sdl.Vulkan_GetVkGetInstanceProcAddr())
 		sync.mutex_guard(&vk_test_mu)
 		tracker: mem.Tracking_Allocator
 		mem.tracking_allocator_init(&tracker, context.allocator)
 		defer mem.tracking_allocator_destroy(&tracker)
 		context.allocator = mem.tracking_allocator(&tracker)
 		h: Host
-		res := open(&h, "bifrost-smoke", 64, 64, visible = false)
+		res := open_vulkan(&h, "bifrost-smoke", loader, ext[:count], win, sdl_surface)
 		testing.expect_value(t, res, vk.Result.SUCCESS)
 		if res != .SUCCESS do return
-		defer close(&h)
-		ok := h.window != nil && h.instance != nil && h.device != nil && h.glfw_owned
-		ok &&= h.vtable.CreateSwapchainKHR != nil
+		ok := h.instance != nil && h.device != nil && h.vtable.CreateSwapchainKHR != nil
 		testing.expect(t, ok)
 		want := vk.ProcCreateSwapchainKHR(vk.GetInstanceProcAddr(h.instance, "vkCreateSwapchainKHR"))
 		testing.expect_value(t, vk.CreateSwapchainKHR, want)
-		expect_no_leaks(t, &tracker)
-		h2: Host
-		if open(&h2, nil, 32, 32, visible = false) == .SUCCESS do close(&h2)
-		close(&h)
-		testing.expect(t, h.window == nil && h.instance == nil)
-		close(&h)
+		close_vulkan(&h)
+		testing.expect(t, h == Host{})
+		close_vulkan(&h)
+		testing.expect(t, h == Host{})
 		expect_no_leaks(t, &tracker)
 	}
 }

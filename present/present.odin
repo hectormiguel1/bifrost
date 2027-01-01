@@ -370,6 +370,10 @@ begin :: proc(p: ^Presenter) -> (cmd: vk.CommandBuffer, result: vk.Result) {
 		status := api.WaitForPresentKHR(device, p.swapchain, p.present_id - 1, PRESENT_BUDGET_NS)
 		if status == .TIMEOUT {
 			log.debugf("vkWaitForPresentKHR timed out: id=%d", p.present_id - 1)
+		} else if status == .ERROR_OUT_OF_DATE_KHR {
+			log.debugf("vkWaitForPresentKHR out of date: id=%d", p.present_id - 1)
+			p.unusable = true
+			return nil, status
 		} else if status != .SUCCESS {
 			log.errorf("vkWaitForPresentKHR failed: %v (id=%d)", status, p.present_id - 1)
 			p.unusable = true
@@ -395,7 +399,9 @@ begin :: proc(p: ^Presenter) -> (cmd: vk.CommandBuffer, result: vk.Result) {
 	result = api.AcquireNextImageKHR(device, p.swapchain, ACQUIRE_TIMEOUT, p.available, p.acquired, &p.image_index)
 	if result != .SUCCESS && result != .SUBOPTIMAL_KHR {
 		p.unusable = result != .TIMEOUT && result != .NOT_READY
-		if p.unusable {
+		if result == .ERROR_OUT_OF_DATE_KHR {
+			log.debugf("vkAcquireNextImageKHR out of date")
+		} else if p.unusable {
 			log.errorf("vkAcquireNextImageKHR failed: %v", result)
 		} else {
 			log.debugf("vkAcquireNextImageKHR retryable: %v", result)
@@ -483,6 +489,8 @@ end :: proc(p: ^Presenter) -> (result: vk.Result) {
 	p.unusable = result != .SUCCESS && result != .SUBOPTIMAL_KHR
 	if result == .SUBOPTIMAL_KHR {
 		log.debugf("vkQueuePresentKHR suboptimal: id=%d", next_id)
+	} else if result == .ERROR_OUT_OF_DATE_KHR {
+		log.debugf("vkQueuePresentKHR out of date: id=%d", next_id)
 	} else if p.unusable {
 		log.errorf("vkQueuePresentKHR failed: %v", result)
 	}

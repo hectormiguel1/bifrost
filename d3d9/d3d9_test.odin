@@ -8,16 +8,14 @@ import "core:dynlib"
 import "core:sync"
 import "core:testing"
 @(require) import "core:thread"
-@(require) import "vendor:glfw"
-import sdl "vendor:sdl3"
+@(require) import sdl "vendor:sdl3"
 @(require) import vk "vendor:vulkan"
 @(require) import "../dxvk"
 
 BIFROST_D3D9_LIVE :: #config(BIFROST_D3D9_LIVE, false)
 BIFROST_WSI :: #config(BIFROST_WSI, false)
 BIFROST_LIVE_TESTS :: BIFROST_D3D9_LIVE || BIFROST_WSI
-live_glfw_lock: sync.Mutex
-BIFROST_D3D9_VISIBLE_HINTS :: #config(BIFROST_D3D9_VISIBLE_HINTS, false)
+live_sdl_lock: sync.Mutex
 
 // Literal indices and constants from d3d9.h.
 #assert(D3DDEV9_CLEAR == 43 && D3DDEV9_SET_VIEWPORT == 47 && D3DDEV9_SET_RENDER_STATE == 57)
@@ -135,11 +133,11 @@ when ODIN_OS == .Linux {
 	restore_wsi_driver :: proc(saved: string, found: bool) {
 		if found { _ = os.set_env("DXVK_WSI_DRIVER", saved) } else { _ = os.unset_env("DXVK_WSI_DRIVER") }
 	}
-	open_with_wsi_driver :: proc(t: ^testing.T, d: ^Device, driver: string, use_sdl := false) -> bool {
+	open_with_wsi_driver :: proc(t: ^testing.T, d: ^Device, driver: string) -> bool {
 		saved, found := os.lookup_env("DXVK_WSI_DRIVER", context.temp_allocator)
 		defer restore_wsi_driver(saved, found)
 		testing.expect_value(t, os.set_env("DXVK_WSI_DRIVER", driver), nil)
-		return open_sdl(d) if use_sdl else open(d)
+		return open(d)
 	}
 }
 
@@ -259,12 +257,12 @@ unit_depth_format_selection :: proc(t: ^testing.T) {
 	testing.expect(t, close(&r.dev) && r.fd3d.refs == 0)
 }
 
-@(private = "file") @(thread_local) fake_sdl_destroyed: ^sdl.Window
-@(private = "file") @(thread_local) fake_sdl_cleanup_calls: int
+@(private = "file") @(thread_local) fake_window_destroyed: rawptr
+@(private = "file") @(thread_local) fake_window_close_calls: int
 @(private = "file")
-fake_sdl_cleanup :: proc(window: ^sdl.Window) {
-	fake_sdl_destroyed = window
-	fake_sdl_cleanup_calls += 1
+fake_window_close :: proc(window: rawptr) {
+	fake_window_destroyed = window
+	fake_window_close_calls += 1
 }
 
 @(test)
@@ -273,55 +271,42 @@ unit_open_guards_and_sdl_lifetime :: proc(t: ^testing.T) {
 	dev := Device{library = dynlib.Library(rawptr(uintptr(1))), targets = 1}
 	expected := dev
 	expected.error = "d3d9: driver busy"
-	testing.expect(t, !open(&dev) && !open_sdl(nil) && !open_sdl(&dev) && dev == expected)
-	when ODIN_OS == .Windows { #assert(!SDL3_WSI) }
+	testing.expect(t, !open(nil) && !open(&dev) && dev == expected)
+	nil_opener: Device
+	testing.expect(t, !open_with(&nil_opener, "SDL3", nil))
+	testing.expect_value(t, nil_opener, Device{error = "d3d9: window failed"})
+	when ODIN_OS == .Windows { #assert(SDL3_WSI) }
 	when !SDL3_WSI {
 		unavailable: Device
-		testing.expect(t, !open_sdl(&unavailable) && unavailable == Device{error = "d3d9: SDL3 WSI unavailable"})
-	} else when !BIFROST_LIVE_TESTS {
-		sync.mutex_lock(&live_glfw_lock)
-		defer sync.mutex_unlock(&live_glfw_lock)
-		driver_guard, video_guard: Device
-		testing.expect(t, !open_with_wsi_driver(t, &driver_guard, "GLFW", true))
-		testing.expect_value(t, driver_guard, Device{error = "d3d9: DXVK_WSI_DRIVER must be SDL3"})
-		testing.expect(t, !open_with_wsi_driver(t, &video_guard, "SDL3", true))
-		testing.expect(t, video_guard.error == "d3d9: SDL unavailable" || video_guard.error == "d3d9: library not found")
-		testing.expect(t, video_guard.library == nil && video_guard.sdl_window == nil)
+		testing.expect(t, !open(&unavailable) && unavailable == Device{error = "d3d9: SDL3 WSI unavailable"})
 	}
-	sentinel := cast(^sdl.Window)rawptr(uintptr(2))
-	for c in ([?]struct { win: ^sdl.Window, live: int }{{sentinel, 1}, {nil, 0}}) {
-		fake_sdl_destroyed = sentinel if c.win == nil else nil
-		fake_sdl_cleanup_calls = 0
-		sd := Device{sdl_window = c.win, sdl_cleanup = fake_sdl_cleanup, targets = c.live}
+	sentinel := rawptr(uintptr(2))
+	for c in ([?]struct { win: rawptr, live: int }{{sentinel, 1}, {nil, 0}}) {
+		fake_window_destroyed = sentinel if c.win == nil else nil
+		fake_window_close_calls = 0
+		sd := Device{window = c.win, window_close = fake_window_close, targets = c.live}
 		if c.live > 0 {
-			testing.expect(t, !close(&sd) && sd.sdl_window == c.win && fake_sdl_cleanup_calls == 0)
+			testing.expect(t, !close(&sd) && sd.window == c.win && fake_window_close_calls == 0)
 			testing.expect_value(t, sd.error, "d3d9: targets live")
 			sd.targets = 0
 		}
-		testing.expect(t, close(&sd) && fake_sdl_cleanup_calls == 1 && fake_sdl_destroyed == c.win && sd == Device{})
+		testing.expect(t, close(&sd) && fake_window_close_calls == 1 && fake_window_destroyed == c.win && sd == Device{})
 	}
-	when ODIN_OS == .Linux && !BIFROST_LIVE_TESTS {
-		sync.mutex_lock(&live_glfw_lock)
-		defer sync.mutex_unlock(&live_glfw_lock)
-		foreign_dev: Device
-		ok := open_with_wsi_driver(t, &foreign_dev, "SDL3")
-		testing.expect(t, !ok && foreign_dev == Device{error = "d3d9: DXVK_WSI_DRIVER must be GLFW"})
-		when !DXVK_STATIC {
-			lib, loaded := dynlib.load_library("libc.so.6")
-			if !testing.expect(t, loaded) do return
-			defer dynlib.unload_library(lib)
-			saved := dxvk_library
-			dxvk_library = lib
-			defer { dxvk_library = saved }
-		}
+	// The opener checks SDL video before DXVK loads, so this case needs no DXVK build.
+	when ODIN_OS == .Linux && SDL3_WSI && !BIFROST_LIVE_TESTS {
+		sync.mutex_lock(&live_sdl_lock)
+		defer sync.mutex_unlock(&live_sdl_lock)
+		driver_guard: Device
+		testing.expect(t, !open_with_wsi_driver(t, &driver_guard, "GLFW"))
+		testing.expect_value(t, driver_guard, Device{error = "d3d9: DXVK_WSI_DRIVER must be SDL3"})
 		saved_driver, had_driver := os.lookup_env("DXVK_WSI_DRIVER", context.temp_allocator)
 		defer restore_wsi_driver(saved_driver, had_driver)
 		for set_empty in ([2]bool{false, true}) {
 			err := os.set_env("DXVK_WSI_DRIVER", "") if set_empty else nil
 			if !set_empty do _ = os.unset_env("DXVK_WSI_DRIVER")
 			testing.expect_value(t, err, nil)
-			no_vk: Device
-			testing.expect(t, !open(&no_vk) && no_vk == Device{error = "d3d9: Vulkan unavailable"})
+			no_sdl: Device
+			testing.expect(t, !open(&no_sdl) && no_sdl == Device{error = "d3d9: SDL unavailable"})
 			val, found := os.lookup_env("DXVK_WSI_DRIVER", context.temp_allocator)
 			testing.expect(t, found == set_empty && (!set_empty || val == ""))
 		}
@@ -424,13 +409,13 @@ when BIFROST_LIVE_TESTS {
 		dxvk.close_texture(&tex)
 	}
 	with_live_device :: proc(t: ^testing.T, body: proc(t: ^testing.T, dev: ^Device)) {
-		sync.mutex_lock(&live_glfw_lock)
-		defer sync.mutex_unlock(&live_glfw_lock)
-		if !bool(glfw.Init()) {
-			skip_live(t, "glfw.Init failed")
+		sync.mutex_lock(&live_sdl_lock)
+		defer sync.mutex_unlock(&live_sdl_lock)
+		if !sdl.InitSubSystem({.VIDEO}) {
+			skip_live(t, "sdl.InitSubSystem failed")
 			return
 		}
-		defer glfw.Terminate()
+		defer sdl.QuitSubSystem({.VIDEO})
 		dev: Device
 		if !open_or_skip(t, &dev) do return
 		defer close(&dev)
@@ -485,27 +470,6 @@ when BIFROST_LIVE_TESTS {
 			testing.expect(t, state.ok && state.cycles == 3)
 			close(dev)
 			testing.expect(t, dev.device == nil && dev.library == nil)
-		})
-	}
-
-	@(test)
-	live_glfw_hints_restored_after_open :: proc(t: ^testing.T) {
-		with_live_device(t, proc(t: ^testing.T, dev: ^Device) {
-			close(dev)
-			when !BIFROST_D3D9_VISIBLE_HINTS do glfw.WindowHint(glfw.VISIBLE, false)
-			w := glfw.CreateWindow(64, 64, "hint-check", nil, nil)
-			glfw.DefaultWindowHints()
-			if w == nil {
-				testing.expect(t, false, "after successful open: could not create probe window")
-				return
-			}
-			defer glfw.DestroyWindow(w)
-			testing.expect(t, glfw.GetWindowAttrib(w, glfw.CLIENT_API) != glfw.NO_API, "CLIENT_API restored")
-			when BIFROST_D3D9_VISIBLE_HINTS {
-				testing.expect(t, glfw.GetWindowAttrib(w, glfw.VISIBLE) == 1, "VISIBLE restored")
-			} else {
-				fmt.eprintln("skip: VISIBLE-restored check needs BIFROST_D3D9_VISIBLE_HINTS (private Xvfb)")
-			}
 		})
 	}
 }
