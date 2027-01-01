@@ -51,7 +51,8 @@ threaded_driver_events_and_lifetime :: proc(t: ^testing.T) {
 	h := rawptr(&app)
 	dst := present.Handles{
 		instance = vk.Instance(h), physical = vk.PhysicalDevice(h), device = vk.Device(h),
-		queue = vk.Queue(rawptr(&q)), surface = surface, api = &api, resolve = resolve,
+		// Safe: close(&app) finishes the borrow before this local table leaves scope.
+		queue = vk.Queue(rawptr(&q)), surface = surface, api = (^vk.Device_VTable)(rawptr(&api)), resolve = resolve,
 	}
 	dst_ok := true
 	for bad in ([?]Driver{
@@ -308,7 +309,8 @@ when !#config(BIFROST_WSI, false) {
 		base, table := fail.count, vk.Device_VTable{}
 		dst := present.Handles{
 			instance = vk.Instance(one), physical = vk.PhysicalDevice(one), device = vk.Device(one),
-			queue = vk.Queue(one), surface = vk.SurfaceKHR(1), api = &table, resolve = stale_resolve,
+			// Safe: attach failure closes the app, and success is closed below.
+			queue = vk.Queue(one), surface = vk.SurfaceKHR(1), api = (^vk.Device_VTable)(rawptr(&table)), resolve = stale_resolve,
 		}
 		for i in 1 ..= 6 {
 			fail.count, fail.fail_at = 0, base + i
