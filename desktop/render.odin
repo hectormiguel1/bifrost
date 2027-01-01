@@ -24,6 +24,7 @@ Graphics :: struct {
 	font_pixels:   []u8, // synchronous: the live atlas; threaded: the render thread's own copy
 	font_width, font_height: int,
 	atlas_gen:     u64, // text.Font.atlas_gen last copied to the renderer
+	hud:           Hud,
 	suboptimal:    vk.Extent2D, // extent that last reported suboptimal; zero when clear
 }
 
@@ -71,7 +72,7 @@ graphics_target :: proc(g: ^Graphics, extent: vk.Extent2D) -> (result: vk.Result
 		g.render_format = .UNDEFINED
 		srgb := p.format == .B8G8R8A8_SRGB || p.format == .R8G8B8A8_SRGB
 		gpu.init(&g.renderer, present.gpu_handles(g.destination), p.pass, g.font_pixels,
-		         g.font_width, g.font_height, srgb = srgb, images = g.images) or_return
+		         g.font_width, g.font_height, slots = 1 if g.hud.font == nil else 2, srgb = srgb, images = g.images) or_return
 		g.render_format = p.format
 		g.atlas_gen = 0 // copy once more: glyphs may have arrived while init read the pixels
 	}
@@ -93,7 +94,7 @@ graphics_present :: proc(
 	g: ^Graphics, cmd: vk.CommandBuffer, width, height: f32, quads: []scene.Quad, gen: u64,
 ) -> (result: vk.Result, recorded: bool) {
 	result = graphics_atlas(g, gen)
-	if result == .SUCCESS do result = gpu.record(&g.renderer, cmd, g.presenter.extent, width, height, quads)
+	if result == .SUCCESS do result = graphics_record(g, cmd, width, height, quads)
 	if result != .SUCCESS {
 		graphics_release(g)
 		return result, false

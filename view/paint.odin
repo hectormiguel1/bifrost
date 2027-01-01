@@ -231,6 +231,9 @@ finish_checked :: proc(ui: ^UI, output: []scene.Quad = nil) -> (quads: []scene.Q
 			if ui.allocation_failed do break
 		}
 	}
+	if ok && !ui.allocation_failed && !ui.stale && ui.on_paint_end != nil {
+		ui.on_paint_end({ui, ui.viewport, ui.viewport}, ui.on_paint_end_user)
+	}
 	sweep(ui)
 	sweep_components(ui)
 	if len(ui.storage) > 0 do non_zero_resize(&ui.storage, len(ui.quads))
