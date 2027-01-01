@@ -1,17 +1,18 @@
 # Embedding Bifröst
 
-If you already draw the scene with Vulkan, the simplest integration is to draw the UI at the end of the same pass. Your engine keeps ownership of the window, device and queue. The desktop and SDL3 hosts use this Vulkan renderer on all supported desktop platforms, including macOS via MoltenVK. For other render passes, see [WebGPU](renderers.md#embed-a-view) and [experimental Metal](renderers.md#experimental-metal-on-macos).
+If you already draw the scene with Vulkan, the simplest integration is to draw the UI at the end of the same pass. Your engine keeps ownership of the window, device and queue. The SDL3 and GLFW desktop hosts use this Vulkan renderer on all supported desktop platforms, including macOS via MoltenVK. For other render passes, see [WebGPU](renderers.md#embed-a-view) and [experimental Metal](renderers.md#experimental-metal-on-macos).
 
 | Application already has | Entry point | Bifröst owns |
 | --- | --- | --- |
-| No window or device | `desktop.run`, `desktop.run_threaded`, `desktop.open` or `desktop.open_threaded` | GLFW window, Vulkan instance, device, surface, presenter and renderer |
-| A custom title bar | [SDL3 host](../desktop/sdl/README.md) | SDL window, input, and presentation (plus Vulkan device when `destination` is empty) |
-| GLFW window and Vulkan surface | `desktop.attach` or `desktop.attach_threaded` | GLFW callbacks, clipboard, UI, presenter and renderer |
+| No window or device | `desktop.run`, `desktop.run_threaded`, `desktop.open` or `desktop.open_threaded` | SDL3 window, Vulkan instance, device, surface, presenter and renderer |
+| A custom title bar | [Client-side decorations](../desktop/README.md#client-side-decorations) | SDL window, input, and presentation (plus Vulkan device when `destination` is empty) |
+| SDL3 window and Vulkan surface | `desktop.attach` or `desktop.attach_threaded` | SDL event hooks, clipboard, UI, presenter and renderer |
+| GLFW window and Vulkan surface | `attach` or `attach_threaded` in `desktop/glfw` | GLFW callbacks, clipboard, UI, presenter and renderer |
 | Native window, events and Vulkan surface | `present.init` with `gpu.init` | Swapchain, compatible pass, command resources and renderer |
 | Render pass, framebuffer and command buffer | `gpu.init` and `gpu.record` | Renderer buffers, descriptors and pipelines |
 | Its own renderer | `ui.init`, `ui.begin`, `ui.finish_checked` | Font atlas, layout, input and draw-list storage |
 
-Keep borrowed objects at stable addresses. Use `host.present_handles(&h)` for the host window's Vulkan objects or `desktop.handles(&app)` to share a desktop device with another renderer. The [D3D9 viewer](dxvk.md) uses GLFW. On Linux the bridge also supports SDL3 with the dual-backend DXVK archive.
+Keep borrowed objects at stable addresses. Use `host.present_handles(&h)` for the Vulkan objects that a `host.Host` owns, or `desktop.handles(&app)` to share a desktop device with another renderer. The [D3D9 viewer](dxvk.md) uses SDL3. The opt-in `d3d9/glfw` package opens the device with GLFW instead.
 
 ## Record in an existing pass
 
@@ -47,7 +48,7 @@ After the last frame retires, call `gpu.destroy`, then `ui.destroy`.
 
 ## External images
 
-Provide `images` to `gpu.init`, `desktop.attach` or `desktop.attach_threaded` (`desktop.open`, `desktop.open_threaded`, `desktop.attach_driver_threaded` and `sdl.attach` do not take `images`). Each `vk.DescriptorImageInfo` holds a live sampler, 2D image view and the actual sampling layout, either `.GENERAL` or `.SHADER_READ_ONLY_OPTIMAL`. Use `ui.image(root, 1, style)` for the first image. Zero is reserved for the UI pipeline. Siblings and children paint in order. Consecutive quads using the same binding share a draw call.
+Provide `images` to `gpu.init`, `desktop.attach`, `desktop.attach_threaded`, `desktop.attach_driver` or `desktop.attach_driver_threaded`. `desktop.open`, `desktop.open_threaded`, `desktop.run` and `desktop.run_threaded` do not take `images`. Each `vk.DescriptorImageInfo` holds a live sampler, 2D image view and the actual sampling layout, either `.GENERAL` or `.SHADER_READ_ONLY_OPTIMAL`. Use `ui.image(root, 1, style)` for the first image. Zero is reserved for the UI pipeline. Siblings and children paint in order. Consecutive quads using the same binding share a draw call.
 
 Use straight-alpha, sRGB-encoded values in a UNORM view for the provided image shader. It samples mip zero. Synchronize producer writes before fragment sampling and protect readers before writing again. [The native model](../examples/viewport/model/model.odin) uses render-pass dependencies on a shared graphics queue. Different queue families also need appropriate ownership transfers and synchronization. The toolkit performs no texture copy, readback or implicit producer synchronization in this path.
 
@@ -62,7 +63,7 @@ Use `present.Handles` with instance, physical device, logical device, queue, fam
 3. Recreate the presenter on resize or `.ERROR_OUT_OF_DATE_KHR`. If acquisition is suboptimal, `begin` still returns a usable command buffer. Finish the frame and handle `.SUBOPTIMAL_KHR` from `end` by rebuilding before the next frame. Retry acquisition after `.TIMEOUT` or `.NOT_READY`. Other failures from `WaitForPresentKHR` or `present.end` mark the presenter unusable, so destroy and recreate it. For a minimized window with zero extent, wait for a resize event. Reuse pipelines only if the render pass remains compatible.
 4. If recording fails after acquisition, destroy the presenter to abandon that frame. `present.destroy` drains its presentation queue when needed (taking the queue lock if set, so release it first) and releases the swapchain. The host still owns its surface and device.
 
-With `desktop.attach`, Bifröst manages that sequence. Keep `app` at a stable address and pass a GLFW window whose user pointer is nil (otherwise `attach` returns `.ERROR_INITIALIZATION_FAILED` without modifying the app or installing callbacks). Reserve the window user pointer, clipboard (`app.ui.clipboard`), and cursor, enter, scroll, mouse, key, char, focus, refresh and framebuffer-size callbacks for the app. Pump GLFW events on the main thread and call `desktop.frame`. Keep the root state, image slice, queue callback data and Vulkan dispatch table alive until `desktop.close`. Close disconnects the callbacks and releases toolkit resources. The borrowed window, device and surface remain available to the host.
+With `desktop.attach`, Bifröst manages that sequence for an SDL3 window. Keep `app` at a stable address. `attach` fails if the window already belongs to another app. With `.Client` decorations, it installs the window's hit test. It also starts text input and sets the clipboard on `app.ui`. Wait for events on the main thread with `desktop.wait`, then call `desktop.frame`. Keep the root state, image slice, queue callback data and Vulkan dispatch table alive until `desktop.close`. Close removes the hooks and releases toolkit resources. The borrowed window, device and surface remain available to the host. For a GLFW window, use `desktop/glfw`. Its attach rules differ. The window user pointer must be nil, and Bifröst takes over the window's callbacks, clipboard and cursor.
 
 ### Frame pacing
 
@@ -72,4 +73,4 @@ When the instance has `VK_KHR_get_physical_device_properties2` and the device su
 
 If you supply the device, set `present.Handles.present_wait` only if you enabled both extensions and their feature bits. Otherwise leave it false. Without that support or the `WaitForPresentKHR` function, Bifröst uses the graphics fence alone. The fence protects the command buffer and draw stream in both cases.
 
-Call `host.open` on the main thread, one window at a time. It updates the SDK's global Vulkan loader and instance dispatch pointers (device calls go through a per-host `vk.Device_VTable`). If your engine has its own loader, skip `host.open` and pass the handles directly.
+Call `host.open_vulkan` on the main thread, one host at a time, with a window that another toolkit owns. That window and its loader must outlive `host.close_vulkan`. The call updates the SDK's global Vulkan loader and instance dispatch pointers (device calls go through a per-host `vk.Device_VTable`). If your engine has its own loader, skip `host.open_vulkan` and pass the handles directly.

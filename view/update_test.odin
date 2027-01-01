@@ -8,7 +8,15 @@ import "core:testing"
 import "core:thread"
 
 @(private) run_worker :: proc(d: rawptr, fn: proc(rawptr)) {
-	w := thread.create_and_start_with_data(d, fn, context)
+	Job :: struct { data: rawptr, fn: proc(rawptr) }
+	job := Job{data = d, fn = fn}
+	w := thread.create_and_start_with_data(&job, proc(p: rawptr) {
+		defer if context.temp_allocator.procedure == runtime.default_temp_allocator_proc {
+			runtime.default_temp_allocator_destroy(&runtime.global_default_temp_allocator_data)
+		}
+		j := cast(^Job)p
+		j.fn(j.data)
+	}, context)
 	if w == nil do panic("Cannot start update test thread")
 	thread.join(w)
 	thread.destroy(w)

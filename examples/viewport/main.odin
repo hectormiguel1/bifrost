@@ -3,11 +3,16 @@ package main
 
 import "core:fmt"
 import "core:os"
+import s "vendor:sdl3"
 import vk "vendor:vulkan"
 import "../../host"
 import "../../present"
 import "../viewer"
 import "model"
+
+sdl_surface :: proc(window: rawptr, instance: vk.Instance, out: ^vk.SurfaceKHR) -> bool {
+	return s.Vulkan_CreateSurface(cast(^s.Window)window, instance, nil, out)
+}
 
 // The image keeps the last successful submission. It is reused until the inputs change.
 @(private)
@@ -32,16 +37,27 @@ draw :: proc(user: rawptr, angle, aspect: f32) -> vk.Result {
 }
 
 run :: proc(frame_limit := 0) -> vk.Result {
+	if !s.InitSubSystem({.VIDEO}) do return .ERROR_INITIALIZATION_FAILED
+	defer s.QuitSubSystem({.VIDEO})
+	flags := s.WindowFlags{.VULKAN, .RESIZABLE, .HIGH_PIXEL_DENSITY}
+	if frame_limit != 0 || viewer.BENCH_FRAMES != 0 do flags += {.HIDDEN}
+	window := s.CreateWindow("Bifrost - Vulkan model viewer", 880, 684, flags)
+	if window == nil do return .ERROR_INITIALIZATION_FAILED
+	defer s.DestroyWindow(window)
 	h: host.Host
-	host.open(&h, "Bifrost - Vulkan model viewer", 880, 684, visible = frame_limit == 0 && viewer.BENCH_FRAMES == 0) or_return
-	defer host.close(&h)
+	count: s.Uint32
+	extensions := s.Vulkan_GetInstanceExtensions(&count)
+	if extensions == nil || count == 0 do return .ERROR_EXTENSION_NOT_PRESENT
+	loader := rawptr(s.Vulkan_GetVkGetInstanceProcAddr())
+	host.open_vulkan(&h, "Bifrost - Vulkan model viewer", loader, extensions[:count], window, sdl_surface) or_return
+	defer host.close_vulkan(&h)
 	destination := host.present_handles(&h)
 	handles := present.gpu_handles(destination)
 	mesh: model.Model
 	model.init(&mesh, handles, viewer.WIDTH, viewer.HEIGHT) or_return
 	defer model.destroy(&mesh)
 	cache := Cache{model = &mesh}
-	return viewer.run(h.window, destination, mesh.image, "Vulkan", &cache, draw, frame_limit = frame_limit)
+	return viewer.run(window, destination, mesh.image, "Vulkan", &cache, draw, frame_limit = frame_limit)
 }
 
 main :: proc() {

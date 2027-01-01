@@ -4,7 +4,7 @@ package producer
 import "../../../dxvk"
 @(require) import "core:fmt"
 import "core:testing"
-import "vendor:glfw"
+import sdl "vendor:sdl3"
 import vk "vendor:vulkan"
 
 BIFROST_D3D9_LIVE :: #config(BIFROST_D3D9_LIVE, false)
@@ -14,11 +14,11 @@ skip_or_fail :: proc(t: ^testing.T, msg: string, may_skip := true) {
 }
 @(test)
 live_producer :: proc(t: ^testing.T) {
-	if !bool(glfw.Init()) {
-		skip_or_fail(t, "glfw.Init failed (no display?)")
+	if !sdl.InitSubSystem({.VIDEO}) {
+		skip_or_fail(t, "sdl.InitSubSystem(VIDEO) failed (no display?)")
 		return
 	}
-	defer glfw.Terminate()
+	defer sdl.QuitSubSystem({.VIDEO})
 	p: Producer
 	testing.expect(t, !open(&p, 0, 32) && !begin(&p) && !end(&p), "invalid producer guards")
 	if !open(&p, 96, 64) {

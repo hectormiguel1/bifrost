@@ -4,7 +4,7 @@ package model
 import d3d9 "../../../d3d9"
 @(require) import "core:fmt"
 import "core:testing"
-import "vendor:glfw"
+import sdl "vendor:sdl3"
 import "../producer"
 
 BIFROST_D3D9_LIVE :: #config(BIFROST_D3D9_LIVE, false)
@@ -53,11 +53,11 @@ draw_capture :: proc(t: ^testing.T, p: ^producer.Producer, m: ^Model, angle: f32
 }
 @(test)
 render_model :: proc(t: ^testing.T) {
-	if !bool(glfw.Init()) {
-		skip_or_fail(t, "glfw.Init failed (no display?)")
+	if !sdl.InitSubSystem({.VIDEO}) {
+		skip_or_fail(t, "sdl.InitSubSystem(VIDEO) failed (no display?)")
 		return
 	}
-	defer glfw.Terminate()
+	defer sdl.QuitSubSystem({.VIDEO})
 	p: producer.Producer
 	if !producer.open(&p, 96, 96) {
 		skip_or_fail(t, fmt.tprintf("producer.open failed: %s", p.api.error), p.api.error == "d3d9: library not found")

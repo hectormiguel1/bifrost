@@ -8,7 +8,7 @@ import CG "core:sys/darwin/CoreGraphics"
 import NS "core:sys/darwin/Foundation"
 import MTL "vendor:darwin/Metal"
 import CA "vendor:darwin/QuartzCore"
-import "vendor:glfw"
+import s "vendor:sdl3"
 import ui "../.."
 import demo "../counter_view"
 import "../../metal"
@@ -21,56 +21,48 @@ App :: struct {
 
 app: App
 
-cursor_event :: proc "c" (window: glfw.WindowHandle, x, y: f64) {
+handle_event :: proc(ev: ^s.Event) {
 	context = runtime.default_context()
-	ui.dispatch(&app.ui, ui.Event{kind = .Move, x = f32(x), y = f32(y)})
-	app.dirty = true
-}
-
-cursor_enter_event :: proc "c" (window: glfw.WindowHandle, entered: c.int) {
-	if entered != 0 do return
-	context = runtime.default_context()
-	ui.dispatch(&app.ui, ui.Event{kind = .Leave})
-	app.dirty = true
-}
-
-mouse_event :: proc "c" (window: glfw.WindowHandle, button, action, mods: c.int) {
-	if button != glfw.MOUSE_BUTTON_LEFT do return
-	context = runtime.default_context()
-	x, y := glfw.GetCursorPos(window)
-	if action == glfw.PRESS {
-		ui.dispatch(&app.ui, ui.Event{kind = .Down, x = f32(x), y = f32(y)})
-	} else if action == glfw.RELEASE {
-		ui.dispatch(&app.ui, ui.Event{kind = .Up, x = f32(x), y = f32(y)})
+	#partial switch ev.type {
+	case .QUIT, .WINDOW_CLOSE_REQUESTED:
+		app.ui.close_requested = true
+	case .MOUSE_MOTION:
+		ui.dispatch(&app.ui, ui.Event{kind = .Move, x = ev.motion.x, y = ev.motion.y})
+		app.dirty = true
+	case .WINDOW_MOUSE_LEAVE:
+		ui.dispatch(&app.ui, ui.Event{kind = .Leave})
+		app.dirty = true
+	case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP:
+		if ev.button.button != s.BUTTON_LEFT do return
+		if ev.type == .MOUSE_BUTTON_DOWN {
+			ui.dispatch(&app.ui, ui.Event{kind = .Down, x = ev.button.x, y = ev.button.y})
+		} else {
+			ui.dispatch(&app.ui, ui.Event{kind = .Up, x = ev.button.x, y = ev.button.y})
+		}
+		app.dirty = true
+	case .KEY_DOWN:
+		if ev.key.repeat do return
+		#partial switch ev.key.scancode {
+		case .TAB:
+			ui.dispatch(&app.ui, ui.Event{kind = .Key_Down, key = .Tab})
+		case .RETURN, .KP_ENTER:
+			ui.dispatch(&app.ui, ui.Event{kind = .Key_Down, key = .Enter})
+		case:
+			return
+		}
+		app.dirty = true
+	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_FOCUS_GAINED:
+		app.dirty = true
+	case .WINDOW_FOCUS_LOST:
+		ui.dispatch(&app.ui, ui.Event{kind = .Blur})
+		app.dirty = true
+	case:
+		return
 	}
-	app.dirty = true
-}
-
-key_event :: proc "c" (window: glfw.WindowHandle, key, scancode, action, mods: c.int) {
-	if action != glfw.PRESS do return
-	context = runtime.default_context()
-	switch key {
-	case glfw.KEY_TAB:
-		ui.dispatch(&app.ui, ui.Event{kind = .Key_Down, key = .Tab})
-	case glfw.KEY_ENTER, glfw.KEY_KP_ENTER:
-		ui.dispatch(&app.ui, ui.Event{kind = .Key_Down, key = .Enter})
-	}
-	app.dirty = true
-}
-
-size_event :: proc "c" (window: glfw.WindowHandle, width, height: c.int) {
-	app.dirty = true
-}
-
-// Blur clears pressed and hover state; redraw on both edges so the highlight follows focus.
-focus_event :: proc "c" (window: glfw.WindowHandle, focused: c.int) {
-	context = runtime.default_context()
-	if focused == 0 do ui.dispatch(&app.ui, ui.Event{kind = .Blur})
-	app.dirty = true
 }
 
 frame :: proc(
-	window: glfw.WindowHandle,
+	window: ^s.Window,
 	layer: ^CA.MetalLayer,
 	queue: ^MTL.CommandQueue,
 	renderer: ^metal.Renderer,
@@ -80,14 +72,15 @@ frame :: proc(
 	context = runtime.default_context()
 	free_all(context.temp_allocator)
 
-	window_width, window_height := glfw.GetWindowSize(window)
-	frame_width, frame_height := glfw.GetFramebufferSize(window)
+	window_width, window_height, frame_width, frame_height: c.int
+	if !s.GetWindowSize(window, &window_width, &window_height) || !s.GetWindowSizeInPixels(window, &frame_width, &frame_height) do return false
 	if window_width <= 0 || window_height <= 0 || frame_width <= 0 || frame_height <= 0 {
 		app.dirty = false
 		return true
 	}
 	// Keep the layer's points-to-pixels mapping in step with the window's display scale.
-	scale, _ := glfw.GetWindowContentScale(window)
+	scale := s.GetWindowDisplayScale(window)
+	if scale <= 0 do scale = f32(frame_width) / f32(window_width)
 	CA.Layer_setContentsScale(layer, CG.Float(scale))
 	CA.MetalLayer_setDrawableSize(layer, CG.Size{f64(frame_width), f64(frame_height)})
 	drawable := CA.MetalLayer_nextDrawable(layer)
@@ -133,12 +126,11 @@ main :: proc() {
 
 run :: proc() -> bool {
 	NS.scoped_autoreleasepool()
-	if !glfw.Init() do return false
-	defer glfw.Terminate()
-	glfw.WindowHint(glfw.CLIENT_API, glfw.NO_API)
-	window := glfw.CreateWindow(760, 500, "Bifröst  /  Metal counter  (experimental)", nil, nil)
+	if !s.InitSubSystem({.VIDEO}) do return false
+	defer s.QuitSubSystem({.VIDEO})
+	window := s.CreateWindow("Bifröst  /  Metal counter  (experimental)", 760, 500, {.METAL, .RESIZABLE, .HIGH_PIXEL_DENSITY})
 	if window == nil do return false
-	defer glfw.DestroyWindow(window)
+	defer s.DestroyWindow(window)
 
 	device := MTL.CreateSystemDefaultDevice()
 	if device == nil do return false
@@ -147,21 +139,14 @@ run :: proc() -> bool {
 	if queue == nil do return false
 	defer queue->release()
 
-	cocoa := glfw.GetCocoaWindow(window)
-	if cocoa == nil || cocoa->contentView() == nil do return false
-	content := cocoa->contentView()
-	content->setWantsLayer(true)
-	layer := CA.MetalLayer.alloc()->init()
+	metal_view := s.Metal_CreateView(window)
+	if metal_view == nil do return false
+	defer s.Metal_DestroyView(metal_view)
+	layer := cast(^CA.MetalLayer)s.Metal_GetLayer(metal_view)
 	if layer == nil do return false
-	defer layer->release()
 	CA.MetalLayer_setDevice(layer, device)
 	CA.MetalLayer_setPixelFormat(layer, .BGRA8Unorm)
 	CA.MetalLayer_setFramebufferOnly(layer, true)
-	CA.Layer_setAutoresizingMask(layer, {.WidthSizable, .HeightSizable})
-	CA.Layer_setFrame(layer, content->bounds())
-	content->setLayer(layer)
-	// Detach before the layer and device go away, so the view never draws a released layer.
-	defer content->setLayer(nil)
 
 	context = runtime.default_context()
 	if !ui.init(&app.ui) do return false
@@ -183,24 +168,20 @@ run :: proc() -> bool {
 	upload := metal.init(device)
 	defer metal.release(&upload)
 
-	glfw.SetCursorPosCallback(window, cursor_event)
-	glfw.SetCursorEnterCallback(window, cursor_enter_event)
-	glfw.SetMouseButtonCallback(window, mouse_event)
-	glfw.SetKeyCallback(window, key_event)
-	glfw.SetWindowFocusCallback(window, focus_event)
-	glfw.SetWindowSizeCallback(window, size_event)
-	glfw.SetFramebufferSizeCallback(window, size_event)
 	app.dirty = true
 
-	for !glfw.WindowShouldClose(window) {
-		// Per-iteration pool: callbacks and frame objects are drained each loop, not accumulated until exit.
+	ev: s.Event
+	for !app.ui.close_requested {
+		// Per-iteration pool: event and frame objects are drained each loop, not accumulated until exit.
 		NS.scoped_autoreleasepool()
 		if app.dirty && !frame(window, layer, queue, &renderer, &upload, &atlas) do return false
 		if app.dirty {
-			glfw.WaitEventsTimeout(0.1)
+			if s.WaitEventTimeout(&ev, 100) do handle_event(&ev)
 		} else {
-			glfw.WaitEvents()
+			if !s.WaitEvent(&ev) do return false
+			handle_event(&ev)
 		}
+		for !app.ui.close_requested && s.PollEvent(&ev) do handle_event(&ev)
 	}
 	return true
 }

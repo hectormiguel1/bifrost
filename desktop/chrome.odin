@@ -1,11 +1,11 @@
 #+private
-package sdl
+package desktop
 
 import "core:c"
 import "core:log"
 import "core:math"
 import s "vendor:sdl3"
-import bf "../.."
+import bf ".."
 
 BAR :: 36
 EDGE :: 5
@@ -40,7 +40,7 @@ region :: proc "contextless" (width, height, x, y: c.int, resize: bool) -> (hit:
 	return .DRAGGABLE, .None
 }
 
-window_scale :: proc "contextless" (w: ^Window) -> f32 {
+window_scale :: proc "contextless" (w: ^App) -> f32 {
 	if w != nil && w.scale > 0 do return w.scale
 	return 1
 }
@@ -59,7 +59,7 @@ point_region :: proc "contextless" (width, height: c.int, scale: f32, resize: bo
 	return region(lw, lh, lx, ly, resize)
 }
 
-window_region :: proc "contextless" (win: ^s.Window, w: ^Window, x, y: f32) -> (hit: s.HitTestResult, button: Control) {
+window_region :: proc "contextless" (win: ^s.Window, w: ^App, x, y: f32) -> (hit: s.HitTestResult, button: Control) {
 	width, height: c.int
 	flags := s.GetWindowFlags(win)
 	if .FULLSCREEN in flags || !s.GetWindowSize(win, &width, &height) do return
@@ -73,21 +73,21 @@ minimum_size :: proc "contextless" (scale: f32) -> (c.int, c.int) {
 }
 
 hit_test :: proc "c" (win: ^s.Window, point: ^s.Point, data: rawptr) -> s.HitTestResult {
-	hit, _ := window_region(win, cast(^Window)data, f32(point.x), f32(point.y))
+	hit, _ := window_region(win, cast(^App)data, f32(point.x), f32(point.y))
 	return hit
 }
 
 build :: proc(root: bf.Element, user: rawptr) {
-	w := cast(^Window)user
+	w := cast(^App)user
 	ui := root.ui
 	size := ui.viewport
-	body := w.style
+	body := w.root
 	size.h = max(0, size.h - title_bar(root, w))
 	body.width, body.height, body.clip = size.w, size.h, true
 	w.view(bf.div(root, body), w.model)
 }
 
-controls :: proc(parent: bf.Element, w: ^Window) {
+controls :: proc(parent: bf.Element, w: ^App) {
 	when ODIN_OS == .Darwin {
 		bf.div(parent, {width = 8})
 		for color, i in ([?]u32{0xff605c, 0xffbd44, 0x00ca4e}) {
@@ -105,7 +105,7 @@ controls :: proc(parent: bf.Element, w: ^Window) {
 }
 
 paint_buttons :: proc(canvas: bf.Canvas, user: rawptr) {
-	w := cast(^Window)user
+	w := cast(^App)user
 	if w.hover != .None {
 		bg := bf.rgb(0xc43843 if w.hover == .Close else 0x394254)
 		if w.pressed == w.hover do bg.a = 0.7
@@ -113,7 +113,7 @@ paint_buttons :: proc(canvas: bf.Canvas, user: rawptr) {
 	}
 	ink := bf.rgb(0xe5eaf2)
 	bf.quad(canvas, {16, 18, 12, 1}, ink)
-	if .MAXIMIZED in s.GetWindowFlags(w.handle) {
+	if .MAXIMIZED in s.GetWindowFlags(w.window) {
 		bf.quad(canvas, {63, 12, 9, 9}, {}, 0, ink, 1)
 		bf.quad(canvas, {60, 15, 9, 9}, bf.rgb(0x1c2331), 0, ink, 1)
 	} else {
@@ -121,28 +121,28 @@ paint_buttons :: proc(canvas: bf.Canvas, user: rawptr) {
 	}
 }
 
-activate :: proc(w: ^Window, button: Control) {
+activate :: proc(w: ^App, button: Control) {
 	if button != .None do log.debugf("SDL title control activated: %v", button)
 	switch button {
 	case .None:
-	case .Close: w.app.ui.close_requested = true
-	case .Minimize: _ = s.MinimizeWindow(w.handle)
+	case .Close: w.ui.close_requested = true
+	case .Minimize: _ = s.MinimizeWindow(w.window)
 	case .Maximize:
-		if .MAXIMIZED in s.GetWindowFlags(w.handle) {
-			_ = s.RestoreWindow(w.handle)
+		if .MAXIMIZED in s.GetWindowFlags(w.window) {
+			_ = s.RestoreWindow(w.window)
 		} else {
-			_ = s.MaximizeWindow(w.handle)
+			_ = s.MaximizeWindow(w.window)
 		}
 	}
 }
 
-reset_cursor :: proc(w: ^Window) {
+reset_cursor :: proc(w: ^App) {
 	if w.shape == .DEFAULT do return
 	_ = s.SetCursor(s.GetDefaultCursor())
 	w.shape = .DEFAULT
 }
 
-set_cursor :: proc(w: ^Window, hit: s.HitTestResult) {
+set_cursor :: proc(w: ^App, hit: s.HitTestResult) {
 	shape: s.SystemCursor
 	switch hit {
 	case .NORMAL, .DRAGGABLE:

@@ -6,7 +6,6 @@ import "core:log"
 import "core:sync"
 import "core:thread"
 import "core:time"
-import "vendor:glfw"
 import vk "vendor:vulkan"
 import "../gpu"
 import "../present"
@@ -178,11 +177,7 @@ render_wake :: proc(r: ^Render) {
 
 @(private)
 wake_host :: proc(r: ^Render) {
-	if r.wake_ui != nil {
-		r.wake_ui()
-	} else {
-		glfw.PostEmptyEvent() // standalone Render without an attached App
-	}
+	if r.wake_ui != nil do r.wake_ui()
 }
 
 render_notify :: proc(r: ^Render) {

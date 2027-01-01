@@ -147,7 +147,7 @@ hardware_full() {
         echo "BIFROST_GPU_ICD must be an absolute path to an existing Intel ICD file, got '$icd'" >&2
         return 2
     fi
-    for tool in kwin_wayland dbus-run-session Xwayland setsid vulkaninfo timeout ps awk xauth mcookie ss python3; do
+    for tool in kwin_wayland_wrapper kwin_wayland dbus-run-session Xwayland xprop setsid vulkaninfo timeout ps awk ss python3; do
         command -v "$tool" >/dev/null 2>&1 || { echo "BIFROST_GPU_ICD needs $tool on PATH" >&2; return 2; }
     done
     # DXVK stages and their LeakSanitizer checks run only when this library exists. Refuse rather than skip them.
@@ -167,48 +167,62 @@ hardware_full() {
     fi
     for d in home run config cache data state; do mkdir -p -m 700 "$xdg/$d"; done
 
-    # Session program: an X cookie for the private Xwayland, a display that is not the caller's, a TCP-free
-    # listener, a cookie isolation check, then the normal full suite. Values are quoted by printf %q; the body is static.
+    # Session program: KWin's own cookie-protected, TCP-free, EWMH-managed rootless Xwayland on a display that
+    # is not the caller's, a cookie isolation check, then the normal full suite. Values are quoted by printf %q; the body is static.
     {
-        printf '#!/usr/bin/env bash\nRUN=%q\nXDG=%q\nREPO=%q\nICD=%q\nHOST_DISPLAY=%q\nODIN=%q\nTOKEN=%q\nQUERY=%q\n' \
-            "$hw_run" "$xdg" "$PWD" "$icd" "$host_display" "$odin_path" "$gate_token" "$query_limit"
-        declare -f start_x_display
+        printf '#!/usr/bin/env bash\nRUN=%q\nXDG=%q\nREPO=%q\nICD=%q\nHOST_DISPLAY=%q\nODIN=%q\nTOKEN=%q\nQUERY=%q\nPRIVTMP=%q\n' \
+            "$hw_run" "$xdg" "$PWD" "$icd" "$host_display" "$odin_path" "$gate_token" "$query_limit" "$TMPDIR"
         cat <<'SESSION'
 : > "$RUN/session.started"
-[[ -S $XDG/run/vk-desk ]] || { echo "session: KWin socket is not in the private runtime dir" >&2; exit 1; }
-XAUTHF=$XDG/run/.Xauthority
-start_x_display "$HOST_DISPLAY" "$XAUTHF" "$RUN" "$REPO/tools/xwayland_check.py" xwayland.log -- Xwayland ||
-    { echo "session: private Xwayland setup failed" >&2; exit 1; }
-xpid=$START_X_PID
-number=$START_X_NUMBER
-disp=:$number
-# No TCP listener may belong to Xwayland (-nolisten tcp). ss must run, or the check fails.
-ss -Htlnp >"$RUN/tcp-listeners.txt" 2>&1 || { echo "session: ss failed; see $RUN/tcp-listeners.txt" >&2; exit 1; }
-if grep -q "pid=$xpid," "$RUN/tcp-listeners.txt"; then echo "session: Xwayland listens on TCP" >&2; exit 1; fi
-cd "$REPO" || exit 1
+die() { echo "$1" >&2; exit 0; }
+# kwin_wayland_wrapper listens on a wayland-* socket in the private runtime dir and passes its fd to
+# kwin_wayland; the --socket vk-desk name appears in WAYLAND_DISPLAY but no vk-desk file is created.
+kwin_sock=""
+for s in "$XDG"/run/vk-desk "$XDG"/run/wayland-*; do
+    if [[ -S $s ]]; then kwin_sock=$s; break; fi
+done
+[[ -n $kwin_sock ]] || die "session: KWin socket is not in the private runtime dir"
+[[ -n ${DISPLAY:-} && $DISPLAY == :[0-9]* ]] || die "session: KWin Xwayland DISPLAY is missing or malformed: '${DISPLAY:-}'"
+[[ $DISPLAY != "$HOST_DISPLAY" ]] || die "session: KWin Xwayland DISPLAY is the caller's display; refusing"
+# The wrapper puts its xauth file under $TMPDIR/runtime-$USER/, not under $XDG/; both are private to this run.
+[[ -n ${XAUTHORITY:-} && -f $XAUTHORITY && ( $XAUTHORITY == "$XDG/"* || $XAUTHORITY == "$PRIVTMP/"* ) ]] || die "session: KWin Xwayland XAUTHORITY is missing or outside the private dirs: '${XAUTHORITY:-}'"
+disp=$DISPLAY
+number=${disp#:}
+XAUTHF=$XAUTHORITY
+supported=""
+for ((i = 0; i < 50; i++)); do
+    supported=$(xprop -root _NET_SUPPORTED 2>"$RUN/xprop.err") || supported=""
+    [[ $supported == *_NET_WM_STATE_FULLSCREEN* && $supported == *_NET_WM_STATE_MAXIMIZED_HORZ* ]] && break
+    sleep 0.1
+done
+[[ $supported == *_NET_WM_STATE_FULLSCREEN* && $supported == *_NET_WM_STATE_MAXIMIZED_HORZ* ]] || die "session: KWin Xwayland does not publish EWMH fullscreen/maximized state: $supported. See $RUN/xprop.err"
+python3 -I "$REPO/tools/xwayland_check.py" "$number" "$XAUTHF" || die "session: Xwayland cookie isolation check failed"
+ss -Htlnp >"$RUN/tcp-listeners.txt" 2>&1 || die "session: ss failed; see $RUN/tcp-listeners.txt"
+if grep -q '"Xwayland"' "$RUN/tcp-listeners.txt"; then die "session: Xwayland listens on TCP"; fi
+cd "$REPO" || die "session: cannot enter repository"
 [[ -f .support/vk-env ]] && . .support/vk-env
 [[ -f .support/x-env ]] && . .support/x-env
 export DISPLAY=$disp XAUTHORITY="$XAUTHF" ODIN DXVK_LOG_PATH="$RUN" BIFROST_VERIFY_GATE_TOKEN=$TOKEN
 unset WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES
-export VK_DRIVER_FILES=$ICD DXVK_WSI_DRIVER=GLFW
+export VK_DRIVER_FILES=$ICD DXVK_WSI_DRIVER=SDL3 SDL_VIDEODRIVER=x11
 export LD_LIBRARY_PATH="$REPO/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # The loader must expose only Intel devices, so the suites cannot run on a software ICD.
 # A hung driver or loader cannot hold the session: the query is capped at QUERY seconds (timeout exits 124 or 137).
 vq=0
 timeout -k 2s "$QUERY" vulkaninfo --summary >"$RUN/vulkan-summary.txt" 2>&1 || vq=$?
-if (( vq == 124 || vq == 137 )); then echo "session: vulkaninfo did not finish within ${QUERY}s on $ICD" >&2; exit 1; fi
-(( vq == 0 )) || { echo "session: vulkaninfo failed on $ICD; see $RUN/vulkan-summary.txt" >&2; exit 1; }
+if (( vq == 124 || vq == 137 )); then die "session: vulkaninfo did not finish within ${QUERY}s on $ICD"; fi
+(( vq == 0 )) || die "session: vulkaninfo failed on $ICD; see $RUN/vulkan-summary.txt"
 devices=$(sed -n 's/^[[:space:]]*deviceName[[:space:]]*=[[:space:]]*//p' "$RUN/vulkan-summary.txt")
 if [[ -z $devices ]] || grep -qv Intel <<<"$devices"; then
-    echo "session: $ICD must expose only Intel devices, got: ${devices:-none}" >&2
-    exit 1
+    die "session: $ICD must expose only Intel devices, got: ${devices:-none}"
 fi
 echo "hardware: display=$disp icd=$ICD device=$devices"
 : > "$RUN/inner.started"
 "$REPO/tools/verify.sh" full
 status=$?
 echo "$status" > "$RUN/inner.status"
-exit "$status"
+# KWin restarts nonzero sessions; hardware_full reads inner.status.
+exit 0
 SESSION
     } > "$hw_run/session.sh"
     chmod 755 "$hw_run/session.sh"
@@ -217,7 +231,7 @@ SESSION
         TERM=dumb XDG_RUNTIME_DIR="$xdg/run" XDG_CONFIG_HOME="$xdg/config" XDG_CACHE_HOME="$xdg/cache" \
         XDG_DATA_HOME="$xdg/data" XDG_STATE_HOME="$xdg/state" XDG_SESSION_TYPE=wayland TMPDIR="$TMPDIR" TEMP="$TMPDIR" TMP="$TMPDIR" \
         KWIN_COMPOSE=O2 BIFROST_VERIFY_GATE_TOKEN="$gate_token" \
-        dbus-run-session -- kwin_wayland --virtual --xwayland --no-lockscreen --no-global-shortcuts \
+        dbus-run-session -- kwin_wayland_wrapper --virtual --xwayland --no-lockscreen --no-global-shortcuts \
         --no-kactivities --socket vk-desk --width 1920 --height 1080 --exit-with-session "$hw_run/session.sh" \
         >"$hw_run/kwin-session.log" 2>&1 &
     hw_pid=$!
@@ -323,9 +337,9 @@ d3d9_hints=()
 if [[ $mode != unit && $(uname -s) == Linux ]]; then
     if (( ! inner_run )); then start_private_xvfb || exit 1; fi
     if [[ -z ${DISPLAY:-} ]]; then echo "no private display for the non-unit Linux run" >&2; exit 1; fi
-    # Pixel readback uses X11 calls; force X11 so a Wayland session cannot skip them silently.
+    # Pixel readback uses X11 calls. Force X11 for the session and SDL so a Wayland session cannot skip them silently.
     unset WAYLAND_DISPLAY
-    export XDG_SESSION_TYPE=x11
+    export XDG_SESSION_TYPE=x11 SDL_VIDEODRIVER=x11
     live+=(-define:BIFROST_X11=true)
     # The VISIBLE-restored GLFW probe runs on every private display verify.sh owns. Nothing is skipped for it.
     d3d9_hints=(-define:BIFROST_D3D9_VISIBLE_HINTS=true)
@@ -476,10 +490,13 @@ bounded "$ODIN" check examples/components_bench -vet -strict-style -thread-count
 bounded "$ODIN" check examples/frame_bench -vet -strict-style -thread-count:2
 bounded "$ODIN" check examples/frame_bench -vet -strict-style -thread-count:2 -define:BIFROST_BENCH_CACHE=true -define:BIFROST_BENCH_PRESENT=true
 bounded "$ODIN" check examples/decorations -vet -strict-style -thread-count:2
+bounded "$ODIN" check host/glfw -no-entry-point -vet -strict-style -thread-count:2
+bounded "$ODIN" check desktop/glfw -no-entry-point -vet -strict-style -thread-count:2
 dxvk=0
 dxvk_reason=""
 if [[ $(uname -s) == Linux ]]; then
     bounded "$ODIN" check examples/d3d9 -vet -strict-style -thread-count:2
+    bounded "$ODIN" check d3d9/glfw -no-entry-point -vet -strict-style -thread-count:2
     lib_present=0
     if [[ -f build/libdxvk_d3d9.so.0 ]]; then lib_present=1; fi
     case ${BIFROST_DXVK-} in
@@ -514,6 +531,12 @@ if [[ $dxvk == 1 ]]; then
 fi
 if [[ $mode == unit ]]; then exit 0; fi
 
+if [[ $dxvk == 1 ]]; then
+    # `tests` runs the SDL3 d3d9 package, so live and asan stages use SDL3 WSI and local build/libdxvk_d3d9.so.0.
+    export DXVK_WSI_DRIVER=SDL3 DXVK_LOG_PATH=none DXVK_SHADER_CACHE_PATH="$PWD/build"
+    export LD_LIBRARY_PATH="$PWD/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
 if [[ $mode == full ]]; then
     for shader in gpu/shaders/*.spv examples/viewport/model/*.spv; do
         bounded spirv-val --target-env vulkan1.0 "$shader"
@@ -524,13 +547,13 @@ if [[ $mode == full ]]; then
     esac
     export VK_LAYER_VALIDATE_SYNC=1
 fi
-suite live tests -all-packages "${live[@]}" "${d3d9_live[@]}" "${d3d9_hints[@]}"
+suite live tests -all-packages "${live[@]}" "${d3d9_live[@]}"
 suite model-tests examples/viewport/model -define:BIFROST_GPU=true
 if [[ $dxvk == 1 ]]; then
-    export DXVK_WSI_DRIVER=GLFW DXVK_LOG_PATH=none DXVK_SHADER_CACHE_PATH="$PWD/build"
     suite dxvk-tests examples/d3d9 -define:BIFROST_D3D9_LIVE=true
     suite dxvk-model examples/d3d9/model -define:BIFROST_D3D9_LIVE=true
     suite dxvk-producer examples/d3d9/producer -define:BIFROST_D3D9_LIVE=true
+    DXVK_WSI_DRIVER=GLFW suite d3d9-glfw-tests d3d9/glfw -define:BIFROST_D3D9_GLFW_LIVE=true "${d3d9_hints[@]}"
 fi
 if [[ $mode == live ]]; then
     suite viewport-tests examples/viewport
@@ -554,7 +577,7 @@ if [[ $(uname -s) == Linux ]]; then
     lsan_build || exit 1
     lsan_sentinel || exit 1
 fi
-asan_suite asan tests -all-packages "${live[@]}" "${d3d9_live[@]}" "${d3d9_hints[@]}"
+asan_suite asan tests -all-packages "${live[@]}" "${d3d9_live[@]}"
 asan_suite asan-studio examples/studio
 asan_suite asan-counter examples/counter
 asan_suite asan-updates examples/updates
@@ -564,9 +587,8 @@ if [[ $dxvk == 1 ]]; then
     asan_suite asan-dxvk examples/d3d9 -define:BIFROST_D3D9_LIVE=true
     asan_suite asan-dxvk-model examples/d3d9/model -define:BIFROST_D3D9_LIVE=true
     asan_suite asan-dxvk-producer examples/d3d9/producer -define:BIFROST_D3D9_LIVE=true
+    DXVK_WSI_DRIVER=GLFW asan_suite asan-d3d9-glfw d3d9/glfw -define:BIFROST_D3D9_GLFW_LIVE=true "${d3d9_hints[@]}"
 fi
 checked unit-coverage python3 tools/coverage.py --unit
-coverage_args=()
-if [[ $(uname -s) == Linux ]]; then coverage_args=(--visible-hints); fi
-checked full-coverage python3 tools/coverage.py "${coverage_args[@]}"
+checked full-coverage python3 tools/coverage.py
 finish_note

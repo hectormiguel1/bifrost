@@ -22,15 +22,16 @@ for target in "${targets[@]}"; do
             "$odin" check "$pkg" "-target:$target" -vet -strict-style -thread-count:2
         done
     fi
+    glfw=()
     if [[ "$target" == windows_* ]]; then
         ext=obj
+        glfw=(-define:GLFW_SHARED=true)
         "$odin" test examples/dxvk_probe "${args[@]}" "${tests[@]}" -out:"$out/d3d11.$ext"
-        args+=(-define:GLFW_SHARED=true)
         "$odin" test examples/d3d9 "${args[@]}" "${tests[@]}" -all-packages -out:"$out/d3d9.$ext"
     fi
     for name in counter studio viewport decorations; do
         "$odin" build "examples/$name" "${args[@]}" -out:"$out/$name.$ext"
     done
     "$odin" test tests "${args[@]}" "${tests[@]}" -all-packages -define:BIFROST_GPU=true \
-        -define:BIFROST_WSI=true -out:"$out/tests.$ext"
+        -define:BIFROST_WSI=true "${glfw[@]}" -out:"$out/tests.$ext"
 done

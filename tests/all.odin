@@ -13,4 +13,5 @@ package suite
 @(require) import "../integration"
 @(require) import "../dxvk"
 @(require) import "../desktop"
-@(require) import "../desktop/sdl"
+@(require) import host_glfw "../host/glfw"
+@(require) import desktop_glfw "../desktop/glfw"

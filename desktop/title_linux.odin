@@ -1,5 +1,5 @@
 #+private
-package sdl
+package desktop
 
 import "base:runtime"
 import "core:dynlib"
@@ -25,14 +25,14 @@ Title_Registry :: struct {
 	using api: Wayland_API,
 	registry: rawptr,
 	seat_name: u32,
-	windows: ^Window,
+	windows: ^App,
 	attached: bool,
 }
 
 titles: Title_Registry
 
 Title_Input :: struct {
-	next: ^Window,
+	next: ^App,
 	seat, pointer, surface: rawptr,
 	inside: bool,
 	x, y: f32,
@@ -44,8 +44,8 @@ Title_Input :: struct {
 WL_VERSION :: 5 // seat.release and pointer.frame
 WL_DESTROY :: 1
 
-observe_title :: proc(w: ^Window) {
-	props := s.GetWindowProperties(w.handle)
+observe_title :: proc(w: ^App) {
+	props := s.GetWindowProperties(w.window)
 	display := s.GetPointerProperty(props, s.PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nil)
 	t := &w.title_input
 	t.surface = s.GetPointerProperty(props, s.PROP_WINDOW_WAYLAND_SURFACE_POINTER, nil)
@@ -120,7 +120,7 @@ release_seat :: proc "contextless" (t: ^Title_Input) {
 	}
 }
 
-stop_title :: proc(w: ^Window) {
+stop_title :: proc(w: ^App) {
 	link := &titles.windows
 	for link^ != nil && link^ != w do link = &link^.title_input.next
 	if link^ == nil do return
@@ -137,7 +137,7 @@ pointer_events := [?]rawptr{
 	rawptr(wl_frame), rawptr(wl_source), rawptr(wl_stop), rawptr(wl_discrete),
 }
 
-bind_seat :: proc "contextless" (w: ^Window) {
+bind_seat :: proc "contextless" (w: ^App) {
 	t := &w.title_input
 	r := &titles
 	iface: cstring = "wl_seat"
@@ -158,7 +158,7 @@ wl_remove :: proc "c" (r: ^Title_Registry, _: rawptr, name: u32) {
 	r.seat_name = 0
 }
 
-wl_caps :: proc "c" (w: ^Window, seat: rawptr, caps: u32) {
+wl_caps :: proc "c" (w: ^App, seat: rawptr, caps: u32) {
 	t := &w.title_input
 	if caps & 1 == 0 {
 		release_pointer(t)
@@ -169,17 +169,17 @@ wl_caps :: proc "c" (w: ^Window, seat: rawptr, caps: u32) {
 	}
 }
 
-wl_enter :: proc "c" (w: ^Window, _: rawptr, _: u32, surface: rawptr, x, y: i32) {
+wl_enter :: proc "c" (w: ^App, _: rawptr, _: u32, surface: rawptr, x, y: i32) {
 	w.title_input.inside = surface == w.title_input.surface
 	wl_motion(w, nil, 0, x, y)
 	finish_press(w, s.GetTicksNS() - w.title_input.press_seen)
 }
 
-wl_leave :: proc "c" (w: ^Window, _: rawptr, _: u32, _: rawptr) {
+wl_leave :: proc "c" (w: ^App, _: rawptr, _: u32, _: rawptr) {
 	w.title_input.inside = false
 }
 
-wl_motion :: proc "c" (w: ^Window, _: rawptr, _: u32, x, y: i32) {
+wl_motion :: proc "c" (w: ^App, _: rawptr, _: u32, x, y: i32) {
 	w.title_input.x, w.title_input.y = f32(x)/256, f32(y)/256 // wl_fixed_t
 }
 
@@ -197,7 +197,7 @@ press_time :: proc "contextless" (t: ^Title_Input, ms: u32, now: u64) -> u64 {
 	return t.mapped_ns
 }
 
-wl_button :: proc "c" (w: ^Window, _: rawptr, _, ms, button, state: u32) {
+wl_button :: proc "c" (w: ^App, _: rawptr, _, ms, button, state: u32) {
 	t := &w.title_input
 	if button != 0x110 do return // BTN_LEFT
 	if state == 0 {
@@ -207,16 +207,16 @@ wl_button :: proc "c" (w: ^Window, _: rawptr, _, ms, button, state: u32) {
 	t.press = {}
 	if !t.inside do return
 	x, y := t.x, t.y
-	hit, _ := window_region(w.handle, w, x, y)
+	hit, _ := window_region(w.window, w, x, y)
 	if hit != .DRAGGABLE do return
 	t.press.type, t.press.timestamp = .WINDOW_HIT_TEST, press_time(t, ms, s.GetTicksNS())
-	t.press.windowID = s.GetWindowID(w.handle)
+	t.press.windowID = s.GetWindowID(w.window)
 	t.press.data1, t.press.data2 = i32(x), i32(y)
 }
 
 // Maximizing during xdg_toplevel.move can leave the maximized surface at
 // the drag origin. Wait for release or for the compositor to return focus.
-finish_press :: proc "contextless" (w: ^Window, elapsed: u64) {
+finish_press :: proc "contextless" (w: ^App, elapsed: u64) {
 	t := &w.title_input
 	press := t.press
 	t.press = {}
