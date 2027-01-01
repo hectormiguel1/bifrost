@@ -107,6 +107,7 @@ Component_Cache :: struct {
 	nodes: [dynamic]Component_Node,
 	text: [dynamic]byte,
 	children: [dynamic]Component_Child,
+	first, last: int, // node range from the last build
 }
 
 // A skipped builder cannot renew frame scratch, keep state or a request
@@ -154,6 +155,7 @@ visit_component :: proc(parent: Element, c: ^Component_Cache, call: Component_Ca
 	outer := ui.recording
 	ui.recording = c
 	call.build(parent, call.model)
+	c.first, c.last = start, len(ui.nodes)
 	ui.recording = outer
 	if c.valid && !ui.stale do c.valid = save_component(parent, c, start)
 }

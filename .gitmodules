@@ -1,0 +1,4 @@
+[submodule "vendor/hocon"]
+	path = vendor/hocon
+	url = https://github.com/hectormiguel1/odin-hocon.git
+	branch = next

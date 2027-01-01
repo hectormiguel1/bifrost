@@ -129,6 +129,9 @@ UI :: struct {
 	// Optional diagnostic called before each component rebuild; do not mutate UI or models.
 	on_component_rebuild:      proc(user: rawptr, id: u64, reason: Rebuild_Reason),
 	on_component_rebuild_user: rawptr,
+	// Optional diagnostic painted over the finished tree; do not mutate the tree or models.
+	on_paint_end:             proc(canvas: Canvas, user: rawptr),
+	on_paint_end_user:        rawptr,
 }
 
 init :: proc(ui: ^UI, allocator := context.allocator, font_data: []u8 = text.DEFAULT_FONT) -> bool {
@@ -355,4 +358,9 @@ quad :: proc(c: Canvas, rect: Rect, color: Color, radius: f32 = 0, border := Col
 	if visible.w > 0 && visible.h > 0 {
 		emit(c.ui, scene.Quad{bounds = b, clip = c.clip, color = color, radius = radius, border_color = border, border_width = stroke})
 	}
+}
+
+canvas_text :: proc(c: Canvas, x, y: f32, value: string, size: f32, color: Color, mono := false) {
+	pen := Pen{c.ui, c.bounds.x + x, c.bounds.y + y, c.clip, color}
+	text.walk(&c.ui.font, value, size, &pen, glyph, c.ui.pixel_ratio, pen.y, false, mono)
 }

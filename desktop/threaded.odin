@@ -117,6 +117,7 @@ publish :: proc(app: ^App, view: View, model: rawptr = nil, manual_bar := false)
 		return .NOT_READY
 	}
 	root_style := bifrost.Style{} if app.client else app.root
+	hud_hook_rebuilds(app)
 	root := bifrost.begin(&app.ui, f32(w), f32(h), root_style, f32(extent.height) / f32(h))
 	if app.client && !manual_bar {
 		app.view, app.model = view, model

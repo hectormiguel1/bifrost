@@ -298,3 +298,21 @@ draw_output_and_finish_failures :: proc(t: ^testing.T) {
 		testing.expect(t, phase(&fui) == .Idle && frame_generation(&fui) == 2 && len(fui.targets) == 2, "gen/targets")
 	}
 }
+
+@(test)
+paint_end_hook_after_paint :: proc(t: ^testing.T) {
+	ui := init_ui(t)
+	defer destroy(&ui)
+	calls := 0
+	ui.on_paint_end_user = &calls
+	ui.on_paint_end = proc(c: Canvas, user: rawptr) {
+		(cast(^int)user)^ += 1
+		quad(c, {1, 2, 10, 5}, rgb(0xff0000))
+	}
+	r := begin(&ui, 60, 60)
+	div(r, {width = 30, height = 30, bg = rgb(0x123456)})
+	q := finish(&ui)
+	testing.expect_value(t, calls, 1)
+	testing.expect_value(t, len(q), 2)
+	testing.expect_value(t, q[1].bounds, Rect{1, 2, 10, 5})
+}

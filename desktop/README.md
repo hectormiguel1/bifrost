@@ -71,6 +71,27 @@ Set `app.scale` before `open` or `attach`, or before pumping. It scales the titl
 
 If a view uses window-relative overlay anchors, pass `manual_bar = true` to `frame` or `pump`. Start the overlay stack on the full root, call `desktop.title_bar(page, &app)` once in its base layer, and subtract the returned height from page content. This keeps menus and pointer positions in the same coordinates. With `.Client` and `manual_bar = true`, `options.root` is not applied to the outer root, so style the page inside `view`.
 
+## Debug HUD
+
+Set `BIFROST_HUD=1` to draw the overlay in any window. Bifröst reads `bifrost.conf` (HOCON) from the working directory and uses the defaults below when the file is missing or invalid.
+
+```hocon
+hud {
+  stats = true       # FPS, 1% and 0.1% lows, latest frame time
+  graph = false      # 120 frame time bars under stats (requires stats)
+  tree = false       # build time, node, component and quad counts
+  process = false    # CPU, GPU, RSS, commit and GPU memory
+  rebuilds = false   # recent widget rebuilds, colored boxes and reason tags
+  bounds = false     # 1 px outline around every element
+  inspect = false    # outline, box metrics and colors under the pointer
+  budget_ms = 16.7   # frame time bars above this are red
+  x = 8              # overlay left position in logical pixels
+  y = 8              # overlay top position in logical pixels
+}
+```
+
+The overlay updates only when a frame is drawn, and gaps over 250 ms count as idle. With client-side decorations, raise `y` to keep it off the title bar. CPU is percent of one core, so it can exceed 100%. GPU busy and memory come from Linux DRM `fdinfo` for Intel and AMD drivers. Commit is private writable memory: data and stack on Linux, `PrivateUsage` on Windows and `ri_phys_footprint` on macOS. Rebuild boxes are yellow for `Update`, blue for `Identity`, green for `Input`, purple for `Style_Viewport` and red for `Non_Cacheable`.
+
 ## Borrow a window
 
 Use `attach` when your code owns the SDL window. Create the window with `.VULKAN`, and add `.BORDERLESS` when you pass `decorations = .Client`, because `attach` leaves the window's border as it is. Pass an empty `present.Handles{}` to let the window own a Vulkan host and surface. Pass handles from your own Vulkan setup to share a device.

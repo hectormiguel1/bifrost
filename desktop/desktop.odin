@@ -54,6 +54,7 @@ App :: struct {
 	window_owned: bool,
 	driver:       Driver,
 	using graphics: Graphics,
+	hud_debug:    Hud_Debug,
 	ui:           bifrost.UI,
 	root:         bifrost.Style,
 	callback_ctx: runtime.Context,
@@ -393,6 +394,7 @@ attach_driver :: proc(
 	app.driver = driver
 	app.destination, app.images = destination, images
 	app.font_pixels, app.font_width, app.font_height = app.ui.font.pixels, app.ui.font.width, app.ui.font.height
+	hud_init(app)
 	app.root = root
 	app.callback_ctx = context
 	app.ui.updates.wake = driver.wake
@@ -503,6 +505,7 @@ draw :: proc(app: ^App, w, h: c.int, extent: vk.Extent2D, view: View, model: raw
 	p := &app.presenter
 	cmd := present.begin(p) or_return
 	root_style := bifrost.Style{} if app.client else app.root
+	hud_hook_rebuilds(app)
 	root := bifrost.begin(&app.ui, f32(w), f32(h), root_style, f32(p.extent.height) / f32(h))
 	if app.client && !manual_bar {
 		app.view, app.model = view, model

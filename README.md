@@ -19,11 +19,13 @@ To try Bifröst without installing anything, open the [playground](https://hecto
 | [Browser counter](examples/web/) | A WebGPU browser and a local or HTTPS server. Follow the [browser instructions](docs/renderers.md#run-the-counter). |
 
 ```sh
-git clone --branch next https://github.com/hectormiguel1/bifrost.git
+git clone --branch next --recurse-submodules https://github.com/hectormiguel1/bifrost.git
 cd bifrost
 mkdir -p build/tmp
 export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"
 ```
+
+Existing clones: run `git submodule update --init` once.
 
 ### Metal and WebGPU counters
 
