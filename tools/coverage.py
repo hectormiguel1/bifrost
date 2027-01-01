@@ -41,7 +41,7 @@ def measure(unit):
             if name in IGNORE or os.path.islink(os.path.join(folder, name))])
         files = []
         for path in sorted(tree.rglob("*.odin")):
-            if path.name.endswith("_test.odin") or path.relative_to(tree).parts[0] == "tests":
+            if path.name.endswith("_test.odin") or path.relative_to(tree).parts[0] in ("tests", "vendor"):
                 continue
             # Retain unreferenced procedures. Bodyless procs (overload groups, type aliases) reject @(require).
             source, count = re.subn(r"^(\w+\s*::\s*proc\b)(?=\s*(?:\"[^\"]*\"\s*)?\((?:(?!\n\s*\n|\n\w+\s*::)[\s\S])*?\)(?:(?!\n\s*\n|\n\w+\s*::)[\s\S])*?\{)", r"@(require) \1",
