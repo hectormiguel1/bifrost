@@ -91,6 +91,14 @@ a:focus-visible,
   white-space: nowrap;
 }
 
+a.brand {
+  text-decoration: none;
+}
+
+a.brand:hover {
+  text-decoration: none;
+}
+
 .topnav {
   display: flex;
   flex-wrap: wrap;
@@ -107,6 +115,22 @@ a:focus-visible,
 .topnav a:hover {
   color: var(--text);
   text-decoration: none;
+}
+
+.topnav a[aria-current="page"] {
+  color: var(--text);
+  position: relative;
+}
+
+.topnav a[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 2px;
+  background: var(--mint);
+  border-radius: 2px;
 }
 
 .shell {
@@ -177,8 +201,8 @@ a:focus-visible,
 .stage:fullscreen .workspace {
   flex: 1 1 auto;
   min-height: 0;
-  align-items: safe center;
-  overflow: auto;
+  align-items: center;
+  overflow: hidden;
 }
 
 .stage:fullscreen .canvas-frame {
@@ -743,7 +767,6 @@ a:focus-visible,
   .status {
     margin-left: 0;
     flex-basis: 100%;
-    white-space: normal;
   }
 
   .telemetry {

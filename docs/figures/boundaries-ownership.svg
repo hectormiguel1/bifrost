@@ -1,0 +1,323 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 700" role="img" aria-labelledby="title desc">
+  <title id="title">Ownership boundaries and teardown order across integration tiers</title>
+  <desc id="desc">Matrix of five integration tiers across five resource layers showing whether Bifröst or the host owns each layer, followed by the strict teardown order.</desc>
+  <style>
+    :root {
+      --bg: #101929;
+      --panel: #162236;
+      --box: #273851;
+      --line: #2c3c57;
+      --text: #eef4ff;
+      --text-muted: #b2bfd7;
+      --arrow: #7285a5;
+      --cyan: #77dafa;
+      --mint: #62dfbd;
+      --purple: #b7a3ff;
+      --amber: #ffb66f;
+      --coral: #f26d6d;
+    }
+    text { font-family: 'DejaVu Sans', sans-serif; fill: var(--text); }
+    .code { font-family: 'DejaVu Sans Mono', monospace; }
+    .muted { fill: var(--text-muted); }
+    .label { font-size: 13px; font-weight: 700; }
+    .small { font-size: 11px; }
+    .tiny { font-size: 10px; }
+  </style>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L8,4 L0,8 z" fill="var(--arrow)"/>
+    </marker>
+    <marker id="arrow-mint" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L8,4 L0,8 z" fill="var(--mint)"/>
+    </marker>
+  </defs>
+
+  <rect width="1080" height="700" rx="16" fill="var(--bg)"/>
+
+  <!-- Title -->
+  <text x="540" y="42" text-anchor="middle" font-size="26" font-weight="bold">Ownership boundaries and teardown order</text>
+  <text x="540" y="66" text-anchor="middle" font-size="16" class="muted">Who owns each resource layer across integration tiers, and the safe release sequence</text>
+
+  <!-- Legend -->
+  <g transform="translate(320 82)">
+    <rect x="0" y="0" width="18" height="18" rx="4" fill="#1f3a36" stroke="var(--mint)" stroke-width="1.5"/>
+    <text x="26" y="14" font-size="13" class="muted">Bifröst owns</text>
+    <rect x="150" y="0" width="18" height="18" rx="4" fill="#3a2f1f" stroke="var(--amber)" stroke-width="1.5" stroke-dasharray="4 2"/>
+    <text x="176" y="14" font-size="13" class="muted">Host owns (borrowed at stable address)</text>
+  </g>
+
+  <!-- Matrix -->
+  <!-- Column geometry: label 210, 5 cols * 154 = 770, total 980, start x=50 -->
+  <!-- Header -->
+  <g transform="translate(50 114)">
+    <!-- header background -->
+    <rect x="0" y="0" width="980" height="44" rx="8" fill="var(--panel)" stroke="var(--line)" stroke-width="1"/>
+    <!-- column dividers -->
+    <line x1="210" y1="0" x2="210" y2="44" stroke="var(--line)" stroke-width="1"/>
+    <line x1="364" y1="0" x2="364" y2="44" stroke="var(--line)" stroke-width="1"/>
+    <line x1="518" y1="0" x2="518" y2="44" stroke="var(--line)" stroke-width="1"/>
+    <line x1="672" y1="0" x2="672" y2="44" stroke="var(--line)" stroke-width="1"/>
+    <line x1="826" y1="0" x2="826" y2="44" stroke="var(--line)" stroke-width="1"/>
+    <!-- headers -->
+    <text x="105" y="28" text-anchor="middle" font-size="13" font-weight="bold" class="muted">Integration tier</text>
+    <text x="287" y="28" text-anchor="middle" font-size="12" font-weight="bold">Window &amp; Events</text>
+    <text x="441" y="28" text-anchor="middle" font-size="12" font-weight="bold">VkDevice / GPU</text>
+    <text x="595" y="28" text-anchor="middle" font-size="12" font-weight="bold">Surface &amp; Swapchain</text>
+    <text x="749" y="28" text-anchor="middle" font-size="12" font-weight="bold">Pass &amp; Pipelines</text>
+    <text x="903" y="28" text-anchor="middle" font-size="12" font-weight="bold">UI, Atlas &amp; Quads</text>
+  </g>
+
+  <!-- Row template: each row 56px high. 5 rows. -->
+  <!-- Row 1: desktop.run / sdl.run -->
+  <g transform="translate(50 158)">
+    <rect x="0" y="0" width="980" height="56" rx="0" fill="#131d2c" stroke="var(--line)" stroke-width="1"/>
+    <line x1="210" y1="0" x2="210" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="364" y1="0" x2="364" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="518" y1="0" x2="518" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="672" y1="0" x2="672" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="826" y1="0" x2="826" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <!-- tier label -->
+    <text x="14" y="24" font-size="12" font-weight="bold" fill="var(--cyan)" class="code">desktop.run</text>
+    <text x="14" y="42" font-size="12" font-weight="bold" fill="var(--cyan)" class="code">sdl.run</text>
+    <!-- cells: all Bifröst -->
+    <g transform="translate(210 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#1a3834" stroke="var(--mint)" stroke-width="1.2"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--mint)">Bifröst</text>
+    </g>
+    <g transform="translate(364 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#1a3834" stroke="var(--mint)" stroke-width="1.2"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--mint)">Bifröst</text>
+    </g>
+    <g transform="translate(518 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#1a3834" stroke="var(--mint)" stroke-width="1.2"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--mint)">Bifröst</text>
+    </g>
+    <g transform="translate(672 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#1a3834" stroke="var(--mint)" stroke-width="1.2"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--mint)">Bifröst</text>
+    </g>
+    <g transform="translate(826 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#1a3834" stroke="var(--mint)" stroke-width="1.2"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--mint)">Bifröst</text>
+    </g>
+  </g>
+
+  <!-- Row 2: desktop.attach / sdl.attach -->
+  <g transform="translate(50 214)">
+    <rect x="0" y="0" width="980" height="56" rx="0" fill="#151f30" stroke="var(--line)" stroke-width="1"/>
+    <line x1="210" y1="0" x2="210" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="364" y1="0" x2="364" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="518" y1="0" x2="518" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="672" y1="0" x2="672" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="826" y1="0" x2="826" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <text x="14" y="24" font-size="12" font-weight="bold" fill="var(--cyan)" class="code">desktop.attach</text>
+    <text x="14" y="42" font-size="12" font-weight="bold" fill="var(--cyan)" class="code">sdl.attach</text>
+    <!-- Host, Host, Host, Bifröst, Bifröst -->
+    <g transform="translate(210 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--amber)">Host</text>
+    </g>
+    <g transform="translate(364 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--amber)">Host</text>
+    </g>
+    <g transform="translate(518 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--amber)">Host</text>
+    </g>
+    <g transform="translate(672 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#1a3834" stroke="var(--mint)" stroke-width="1.2"/>
+      <text x="77" y="33" text-anchor="middle" font-size="10" font-weight="bold" fill="var(--mint)">Bifröst (presenter)</text>
+    </g>
+    <g transform="translate(826 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#1a3834" stroke="var(--mint)" stroke-width="1.2"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--mint)">Bifröst</text>
+    </g>
+  </g>
+
+  <!-- Row 3: present.init + gpu.init -->
+  <g transform="translate(50 270)">
+    <rect x="0" y="0" width="980" height="56" rx="0" fill="#131d2c" stroke="var(--line)" stroke-width="1"/>
+    <line x1="210" y1="0" x2="210" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="364" y1="0" x2="364" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="518" y1="0" x2="518" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="672" y1="0" x2="672" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="826" y1="0" x2="826" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <text x="14" y="24" font-size="12" font-weight="bold" fill="var(--purple)" class="code">present.init</text>
+    <text x="14" y="42" font-size="12" font-weight="bold" fill="var(--purple)" class="code">+ gpu.init</text>
+    <!-- Host, Host, Host, Bifröst, Bifröst -->
+    <g transform="translate(210 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--amber)">Host</text>
+    </g>
+    <g transform="translate(364 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--amber)">Host</text>
+    </g>
+    <g transform="translate(518 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--amber)">Host</text>
+    </g>
+    <g transform="translate(672 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#1a3834" stroke="var(--mint)" stroke-width="1.2"/>
+      <text x="77" y="33" text-anchor="middle" font-size="10" font-weight="bold" fill="var(--mint)">Bifröst (swapchain)</text>
+    </g>
+    <g transform="translate(826 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#1a3834" stroke="var(--mint)" stroke-width="1.2"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--mint)">Bifröst</text>
+    </g>
+  </g>
+
+  <!-- Row 4: gpu.record (Engine Pass) -->
+  <g transform="translate(50 326)">
+    <rect x="0" y="0" width="980" height="56" rx="0" fill="#151f30" stroke="var(--line)" stroke-width="1"/>
+    <line x1="210" y1="0" x2="210" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="364" y1="0" x2="364" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="518" y1="0" x2="518" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="672" y1="0" x2="672" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <line x1="826" y1="0" x2="826" y2="56" stroke="var(--line)" stroke-width="1"/>
+    <text x="14" y="24" font-size="12" font-weight="bold" fill="var(--purple)" class="code">gpu.record</text>
+    <text x="14" y="42" font-size="11" class="muted">engine pass</text>
+    <!-- Host, Host, Host, Host, Bifröst -->
+    <g transform="translate(210 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--amber)">Host</text>
+    </g>
+    <g transform="translate(364 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--amber)">Host</text>
+    </g>
+    <g transform="translate(518 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--amber)">Host</text>
+    </g>
+    <g transform="translate(672 0)">
+      <rect x="10" y="12" width="134" height="32" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="33" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--amber)">Host</text>
+    </g>
+    <g transform="translate(826 0)">
+      <rect x="10" y="8" width="134" height="40" rx="6" fill="#1a3834" stroke="var(--mint)" stroke-width="1.2"/>
+      <text x="77" y="24" text-anchor="middle" font-size="10" font-weight="bold" fill="var(--mint)">Bifröst pipelines</text>
+      <text x="77" y="40" text-anchor="middle" font-size="10" fill="#9fdaca">+ UI/atlas/quads</text>
+    </g>
+  </g>
+
+  <!-- Row 5: webgpu / metal / Custom -->
+  <g transform="translate(50 382)">
+    <rect x="0" y="0" width="980" height="64" rx="0" fill="#131d2c" stroke="var(--line)" stroke-width="1"/>
+    <line x1="210" y1="0" x2="210" y2="64" stroke="var(--line)" stroke-width="1"/>
+    <line x1="364" y1="0" x2="364" y2="64" stroke="var(--line)" stroke-width="1"/>
+    <line x1="518" y1="0" x2="518" y2="64" stroke="var(--line)" stroke-width="1"/>
+    <line x1="672" y1="0" x2="672" y2="64" stroke="var(--line)" stroke-width="1"/>
+    <line x1="826" y1="0" x2="826" y2="64" stroke="var(--line)" stroke-width="1"/>
+    <!-- rounded bottom corners for last row -->
+    <path d="M0,0 H980 V56 A8,8 0 0 1 972,64 H8 A8,8 0 0 1 0,56 Z" fill="none" stroke="var(--line)" stroke-width="1"/>
+    <text x="14" y="24" font-size="12" font-weight="bold" fill="var(--mint)" class="code">webgpu / metal</text>
+    <text x="14" y="42" font-size="11" class="muted">custom renderer</text>
+    <!-- Host, Host, Host, Host, Bifröst -->
+    <g transform="translate(210 0)">
+      <rect x="10" y="10" width="134" height="44" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="28" text-anchor="middle" font-size="11" font-weight="bold" fill="var(--amber)">Host</text>
+      <text x="77" y="44" text-anchor="middle" font-size="9" fill="#d8c9a8">canvas / window</text>
+    </g>
+    <g transform="translate(364 0)">
+      <rect x="10" y="10" width="134" height="44" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="28" text-anchor="middle" font-size="11" font-weight="bold" fill="var(--amber)">Host</text>
+      <text x="77" y="44" text-anchor="middle" font-size="9" fill="#d8c9a8">GPU device</text>
+    </g>
+    <g transform="translate(518 0)">
+      <rect x="10" y="10" width="134" height="44" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="28" text-anchor="middle" font-size="11" font-weight="bold" fill="var(--amber)">Host</text>
+      <text x="77" y="44" text-anchor="middle" font-size="9" fill="#d8c9a8">surface / textures</text>
+    </g>
+    <g transform="translate(672 0)">
+      <rect x="10" y="10" width="134" height="44" rx="6" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <text x="77" y="28" text-anchor="middle" font-size="11" font-weight="bold" fill="var(--amber)">Host</text>
+      <text x="77" y="44" text-anchor="middle" font-size="9" fill="#d8c9a8">encoder / pass</text>
+    </g>
+    <g transform="translate(826 0)">
+      <rect x="10" y="10" width="134" height="44" rx="6" fill="#1a3834" stroke="var(--mint)" stroke-width="1.2"/>
+      <text x="77" y="26" text-anchor="middle" font-size="9.5" font-weight="bold" fill="var(--mint)">Bifröst UI/atlas/quads</text>
+      <text x="77" y="42" text-anchor="middle" font-size="9" fill="#9fdaca">+ WGSL/MSL pipeline</text>
+    </g>
+  </g>
+
+  <!-- Separator -->
+  <line x1="50" y1="474" x2="1030" y2="474" stroke="var(--line)" stroke-width="1.5" stroke-dasharray="8 5"/>
+  <text x="50" y="498" font-size="13" font-weight="bold" fill="var(--coral)">STRICT TEARDOWN ORDER</text>
+  <text x="240" y="498" font-size="13" class="muted">Retire GPU readers before releasing borrowed handles</text>
+
+  <!-- Teardown chain -->
+  <!-- 5 steps laid out horizontally: each ~178px wide, gap 18px, start 50 -->
+  <g transform="translate(50 518)">
+    <!-- Step 1 -->
+    <g transform="translate(0 0)">
+      <rect x="0" y="0" width="176" height="118" rx="10" fill="var(--panel)" stroke="var(--cyan)" stroke-width="1.5"/>
+      <circle cx="22" cy="22" r="14" fill="#1e3a4a" stroke="var(--cyan)" stroke-width="1"/>
+      <text x="22" y="27" text-anchor="middle" font-size="13" font-weight="bold" fill="var(--cyan)">1</text>
+      <text x="44" y="27" font-size="13" font-weight="bold">Join workers</text>
+      <text x="14" y="54" font-size="11" class="muted">Stop</text>
+      <text x="44" y="54" font-size="11" fill="var(--text-muted)" class="code">set_state</text>
+      <text x="14" y="72" font-size="11" class="muted">and</text>
+      <text x="40" y="72" font-size="11" fill="var(--text-muted)" class="code">render_wake</text>
+      <text x="14" y="96" font-size="10" fill="#93a3bd">No callback touches UI</text>
+    </g>
+    <!-- arrow 1->2 -->
+    <line x1="180" y1="59" x2="200" y2="59" stroke="var(--arrow)" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <!-- Step 2 -->
+    <g transform="translate(204 0)">
+      <rect x="0" y="0" width="176" height="118" rx="10" fill="var(--panel)" stroke="var(--mint)" stroke-width="1.5"/>
+      <circle cx="22" cy="22" r="14" fill="#1e3a34" stroke="var(--mint)" stroke-width="1"/>
+      <text x="22" y="27" text-anchor="middle" font-size="13" font-weight="bold" fill="var(--mint)">2</text>
+      <text x="44" y="27" font-size="12" font-weight="bold">Close renderer</text>
+      <text x="14" y="52" font-size="11" fill="var(--text-muted)" class="code">desktop.close</text>
+      <text x="14" y="68" font-size="11" fill="var(--text-muted)" class="code">gpu.destroy</text>
+      <text x="14" y="92" font-size="10" fill="#93a3bd">Wait GPU fences, free</text>
+      <text x="14" y="106" font-size="10" fill="#93a3bd">swapchain &amp; pipelines</text>
+    </g>
+    <line x1="384" y1="59" x2="404" y2="59" stroke="var(--arrow)" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <!-- Step 3 -->
+    <g transform="translate(408 0)">
+      <rect x="0" y="0" width="176" height="118" rx="10" fill="var(--panel)" stroke="var(--purple)" stroke-width="1.5"/>
+      <circle cx="22" cy="22" r="14" fill="#2e2845" stroke="var(--purple)" stroke-width="1"/>
+      <text x="22" y="27" text-anchor="middle" font-size="13" font-weight="bold" fill="var(--purple)">3</text>
+      <text x="44" y="27" font-size="12" font-weight="bold">Destroy UI</text>
+      <text x="14" y="54" font-size="11" fill="var(--text-muted)" class="code">ui.destroy</text>
+      <text x="14" y="78" font-size="10" fill="#93a3bd">Run</text>
+      <text x="38" y="78" font-size="10" fill="#93a3bd" class="code">keep</text>
+      <text x="66" y="78" font-size="10" fill="#93a3bd">drops, discard</text>
+      <text x="14" y="94" font-size="10" fill="#93a3bd">queued owned payloads</text>
+    </g>
+    <line x1="588" y1="59" x2="608" y2="59" stroke="var(--arrow)" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <!-- Step 4 -->
+    <g transform="translate(612 0)">
+      <rect x="0" y="0" width="176" height="118" rx="10" fill="var(--panel)" stroke="var(--amber)" stroke-width="1.5"/>
+      <circle cx="22" cy="22" r="14" fill="#3a2e1c" stroke="var(--amber)" stroke-width="1"/>
+      <text x="22" y="27" text-anchor="middle" font-size="13" font-weight="bold" fill="var(--amber)">4</text>
+      <text x="44" y="27" font-size="12" font-weight="bold">Release surface</text>
+      <text x="14" y="52" font-size="10" fill="var(--text-muted)" class="code">vkDestroySurfaceKHR</text>
+      <text x="14" y="70" font-size="10" fill="var(--text-muted)" class="code">dxvk.close_sample</text>
+      <text x="14" y="94" font-size="10" fill="#93a3bd">Drop borrowed views,</text>
+      <text x="14" y="108" font-size="10" fill="#93a3bd">surface &amp; image refs</text>
+    </g>
+    <line x1="792" y1="59" x2="812" y2="59" stroke="var(--arrow)" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <!-- Step 5 -->
+    <g transform="translate(816 0)">
+      <rect x="0" y="0" width="164" height="118" rx="10" fill="var(--panel)" stroke="var(--coral)" stroke-width="1.5"/>
+      <circle cx="22" cy="22" r="14" fill="#3d2228" stroke="var(--coral)" stroke-width="1"/>
+      <text x="22" y="27" text-anchor="middle" font-size="13" font-weight="bold" fill="var(--coral)">5</text>
+      <text x="44" y="27" font-size="12" font-weight="bold">Release device</text>
+      <text x="14" y="52" font-size="10" fill="var(--text-muted)" class="code">dxvk.close</text>
+      <text x="14" y="68" font-size="10" fill="var(--text-muted)" class="code">d3d9.close</text>
+      <text x="14" y="84" font-size="10" fill="var(--text-muted)" class="code">window.destroy</text>
+      <text x="14" y="106" font-size="10" fill="#93a3bd">Free device &amp; OS window</text>
+    </g>
+  </g>
+
+  <!-- Footer note -->
+  <text x="540" y="676" text-anchor="middle" font-size="11" class="muted">Borrowed handles must stay at stable addresses until every GPU reader retires. Desktop/SDL hosts follow this order internally.</text>
+</svg>

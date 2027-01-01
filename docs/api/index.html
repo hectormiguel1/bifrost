@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Searchable API reference for the Bifröst Odin UI engine and WebGPU renderer.">
+<title>Bifröst API Reference</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect x='1' y='2' width='24' height='3.4' rx='1.7' fill='%23f26d6d'/%3E%3Crect x='1' y='6.6' width='24' height='3.4' rx='1.7' fill='%23f5a524'/%3E%3Crect x='1' y='11' width='24' height='3.4' rx='1.7' fill='%234ade80'/%3E%3Crect x='1' y='15.4' width='24' height='3.4' rx='1.7' fill='%2360a5fa'/%3E%3Crect x='1' y='19.8' width='24' height='3.4' rx='1.7' fill='%23a78bfa'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../site/site.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../">
+    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false">
+      <rect x="1" y="2" width="24" height="3.4" rx="1.7" fill="#f26d6d"/>
+      <rect x="1" y="6.6" width="24" height="3.4" rx="1.7" fill="#f5a524"/>
+      <rect x="1" y="11" width="24" height="3.4" rx="1.7" fill="#4ade80"/>
+      <rect x="1" y="15.4" width="24" height="3.4" rx="1.7" fill="#60a5fa"/>
+      <rect x="1" y="19.8" width="24" height="3.4" rx="1.7" fill="#a78bfa"/>
+    </svg>
+    <span>Bifröst</span>
+  </a>
+  <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="sidebar" aria-label="Toggle navigation">Packages</button>
+  <nav class="topnav" aria-label="Primary">
+    <a href="../">Playground</a>
+    <a href="../guide/">Docs</a>
+    <a href="../wiki/">Wiki</a>
+    <a href="../api/" aria-current="page">API</a>
+    <a href="https://hectormiguel1.github.io/bifrost-ui/">Widget gallery ↗</a>
+    <a href="https://github.com/hectormiguel1/bifrost/tree/next">Source</a>
+  </nav>
+</header>
+
+<div class="doc-layout api-layout">
+  <aside class="sidebar api-sidebar" id="sidebar" aria-label="Package index">
+    <label class="api-search-box">
+      <input id="api-search" type="search" placeholder="Search symbols, signatures..." autocomplete="off" aria-label="Search API symbols">
+      <kbd>/</kbd>
+      <button type="button" id="api-clear" hidden>Clear</button>
+    </label>
+    <div id="api-pkg-list" class="api-pkg-list" role="navigation" aria-label="Packages"></div>
+  </aside>
+
+  <main class="doc-main">
+    <header class="page-head">
+      <p class="eyebrow">Odin 2026-12 · Full Reference</p>
+      <h1>Bifröst API Reference</h1>
+      <p class="lead">Browse 22 Odin packages and <code>webgpu/renderer.mjs</code>. Search symbols, inspect ownership notes, or jump straight to a package.</p>
+      <nav class="quick-links" aria-label="Quick package links">
+        <a href="#bifrost">Root</a><a href="#view">View</a><a href="#scene">Scene</a><a href="#gpu">GPU</a><a href="#desktop">Desktop</a><a href="#dxvk">DXVK</a><a href="#webgpu">WebGPU</a><a href="#metal">Metal</a>
+      </nav>
+    </header>
+
+    <div class="api-toolbar">
+      <div class="api-filters" role="group" aria-label="Filter by symbol kind">
+        <button type="button" class="filter-btn" data-kind="all" aria-pressed="true">All</button>
+        <button type="button" class="filter-btn" data-kind="proc" aria-pressed="false">Procedures</button>
+        <button type="button" class="filter-btn" data-kind="type" aria-pressed="false">Types</button>
+        <button type="button" class="filter-btn" data-kind="const" aria-pressed="false">Constants</button>
+        <button type="button" class="filter-btn" data-kind="alias" aria-pressed="false">Aliases</button>
+      </div>
+      <span id="api-count" class="muted" role="status"></span>
+    </div>
+
+    <div id="api-root"></div>
+    <noscript>
+      <section class="api-noscript">
+        <h2>Package source index</h2>
+        <p>Enable JavaScript to search symbols and read signatures. Package source remains available on GitHub.</p>
+        <table><thead><tr><th>Package</th><th>Source</th></tr></thead><tbody>
+          <tr><td>Root facade</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/">bifrost.odin</a></td></tr>
+          <tr><td>animation</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/animation">animation</a></td></tr>
+          <tr><td>d3d9</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/d3d9">d3d9</a></td></tr>
+          <tr><td>desktop</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/desktop">desktop</a></td></tr>
+          <tr><td>drawing</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/drawing">drawing</a></td></tr>
+          <tr><td>dxvk</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/dxvk">dxvk</a></td></tr>
+          <tr><td>edit</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/edit">edit</a></td></tr>
+          <tr><td>flow</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/flow">flow</a></td></tr>
+          <tr><td>gpu</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/gpu">gpu</a></td></tr>
+          <tr><td>hash</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/hash">hash</a></td></tr>
+          <tr><td>host</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/host">host</a></td></tr>
+          <tr><td>input</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/input">input</a></td></tr>
+          <tr><td>integration</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/integration">integration</a></td></tr>
+          <tr><td>interaction</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/interaction">interaction</a></td></tr>
+          <tr><td>layout</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/layout">layout</a></td></tr>
+          <tr><td>metal</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/metal">metal</a></td></tr>
+          <tr><td>present</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/present">present</a></td></tr>
+          <tr><td>scene</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/scene">scene</a></td></tr>
+          <tr><td>text</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/text">text</a></td></tr>
+          <tr><td>view</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/view">view</a></td></tr>
+          <tr><td>webgpu</td><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/webgpu">webgpu</a></td></tr>
+          <tr><td>WebGPU renderer</td><td><a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/webgpu.mjs">webgpu/renderer.mjs</a></td></tr>
+        </tbody></table>
+      </section>
+    </noscript>
+  </main>
+</div>
+
+<footer class="footer">
+  <span>Bifröst engine</span>
+  <nav class="licenses" aria-label="Licenses">
+    <a href="../ODIN-LICENSE">ODIN-LICENSE</a>
+    <a href="../Bifrost-LICENSE.txt">Bifrost-LICENSE.txt</a>
+    <a href="../LiberationSans-LICENSE.txt">LiberationSans-LICENSE.txt</a>
+  </nav>
+  <nav class="footer-links" aria-label="Site links"><a href="../">Playground</a><a href="../guide/">Docs</a><a href="../wiki/">Wiki</a><a href="../api/" aria-current="page">API</a></nav>
+</footer>
+<script type="module" src="../site/site.js"></script>
+<script type="module" src="../site/api-app.js"></script>
+</body>
+</html>
