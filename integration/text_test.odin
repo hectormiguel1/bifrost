@@ -1,3 +1,4 @@
+#+test
 package integration
 @(require) import ui ".."
 @(require) import "../gpu"

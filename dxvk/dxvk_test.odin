@@ -1,3 +1,4 @@
+#+test
 package dxvk
 
 import "core:log"

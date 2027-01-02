@@ -1,3 +1,4 @@
+#+test
 package desktop
 
 @(require) import "core:c"

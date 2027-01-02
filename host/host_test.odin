@@ -1,3 +1,4 @@
+#+test
 #+private file
 package host
 

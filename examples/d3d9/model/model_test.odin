@@ -1,3 +1,4 @@
+#+test
 #+build windows, linux
 package model
 
