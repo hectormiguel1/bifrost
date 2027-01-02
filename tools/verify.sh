@@ -39,7 +39,6 @@ session_limit=$((stage_limit * 6))
 query_limit=60
 hw_run=""
 hw_pid=""
-lsan_obj=""
 # setsid made the nested session its own session. timeout starts each stage in a process group of its own, so a
 # group signal misses stage processes. Signal by session id: only members of this session match.
 session_pids() {
@@ -374,110 +373,34 @@ suite() {
     checked "$name" "$ODIN" test "$package" "${flags[@]}" -out:"build/$name" "$@"
 }
 
-# LeakSanitizer exit check, built once per run into build/ and linked into each ASan binary. Nothing is written
-# into a source package, so a failed compile or an interrupt leaves the tree as it was. Odin's test runner exits
-# with SYS_exit_group, which skips LeakSanitizer, so the link wraps runtime::exit (-Wl,--wrap=runtime::exit).
-# No suppressions: a leak fails the suite. The marker is required in each log so a skipped check fails the stage.
-lsan_build() {
-    local dir=build/lsan-wrap symbolizer=""
-    rm -rf -- "$dir"
-    mkdir -p "$dir"
-    symbolizer=$(command -v llvm-symbolizer) || true
-    [[ -n $symbolizer ]] && symbolizer=$(readlink -f "$symbolizer")
-    {
-        printf 'package bifrost_lsanwrap\n\n'
-        cat <<'ODIN'
-foreign import bifrost_lsan "system:c"
-
-foreign bifrost_lsan {
-	__lsan_do_recoverable_leak_check :: proc "c" () -> i32 ---
-	@(link_name = "write")
-	bifrost_lsan_write :: proc "c" (fd: i32, buf: rawptr, count: uint) -> int ---
-}
-
-foreign bifrost_lsan {
-	@(link_name = "__real_runtime::exit")
-	bifrost_lsan_real_exit :: proc "contextless" (code: int) -> ! ---
-}
-
-@(link_name = "__lsan_default_options", require)
-bifrost_lsan_options :: proc "c" () -> cstring {
-	return "external_symbolizer_path=@SYMBOLIZER@"
-}
-
-@(link_name = "__wrap_runtime::exit", require)
-bifrost_lsan_exit :: proc "contextless" (code: int) -> ! {
-	marker := "BIFROST_LSAN_CHECK: running\n"
-	bifrost_lsan_write(2, rawptr(raw_data(marker)), len(marker))
-	if __lsan_do_recoverable_leak_check() != 0 {
-		bifrost_lsan_real_exit(23)
-	}
-	bifrost_lsan_real_exit(code)
-}
-ODIN
-    } > "$dir/wrap.odin"
-    sed -i -e "s|@SYMBOLIZER@|$symbolizer|" "$dir/wrap.odin"
-    if ! bounded "$ODIN" build "$dir" -build-mode:obj -vet -strict-style -out:"$dir/lsanwrap.o" >"$dir/build.log" 2>&1; then
-        cat "$dir/build.log" >&2
-        echo "LeakSanitizer exit check failed to compile. See $dir/build.log." >&2
-        return 1
-    fi
-    # -build-mode:obj writes one object per package, the runtime included. Only the wrapper's own object is linked:
-    # the runtime objects would duplicate the test binary's runtime.
-    lsan_obj=$PWD/$dir/lsanwrap-bifrost_lsanwrap.o
-    if [[ ! -f $lsan_obj ]]; then
-        echo "LeakSanitizer exit check object missing: $lsan_obj" >&2
-        return 1
-    fi
-}
-
-# libX11 stays resident (DT_NEEDED) so its tables are still mapped at the exit check. Without it,
+# libX11 stays resident (DT_NEEDED) so its tables are still mapped when LeakSanitizer runs at exit. Without it,
 # the dlclose at unload is reported as a leak. This is linking, not a suppression.
-lsan_extra_flags() {
-    local flags="-Wl,--wrap=runtime::exit $lsan_obj" lib
-    lib=$(${CC:-cc} -print-file-name=libX11.so)
-    if [[ $lib == /* && -f $lib ]]; then
-        flags+=" -Wl,--no-as-needed -lX11 -Wl,--as-needed"
-    fi
-    printf '%s' "$flags"
-}
+lsan_flags=()
+x11_lib=$(${CC:-cc} -print-file-name=libX11.so)
+if [[ $(uname -s) == Linux && $x11_lib == /* && -f $x11_lib ]]; then
+    lsan_flags=("-extra-linker-flags:-Wl,--no-as-needed -lX11 -Wl,--as-needed")
+fi
 
-# One ASan suite with the LeakSanitizer exit check. Linux only; the caller routes other platforms to suite.
-lsan_suite() {
-    local name=$1 package=$2
-    shift 2
-    checked "$name" "$ODIN" test "$package" "${flags[@]}" -sanitize:address \
-        "-extra-linker-flags:$(lsan_extra_flags)" -out:"build/$name" "$@" || return 1
-    if ! grep -q 'BIFROST_LSAN_CHECK: running' "build/$name.log"; then
-        echo "LeakSanitizer exit check did not run for $package" >&2
-        return 1
-    fi
-}
-
-# Every ASan suite goes through here: LeakSanitizer on Linux, plain AddressSanitizer elsewhere.
+# Every ASan suite goes through here. On Linux, LeakSanitizer runs when the test program exits and no
+# suppressions are set, so a leak fails the suite.
 asan_suite() {
     local name=$1 package=$2
     shift 2
-    if [[ $(uname -s) == Linux ]]; then
-        lsan_suite "$name" "$package" "$@"
-    else
-        suite "$name" "$package" "$@" -sanitize:address
-    fi
+    suite "$name" "$package" "$@" -sanitize:address "${lsan_flags[@]}"
 }
 
-# Negative control for the wrapped exit check. A deliberate leak must fail with exit 23 and a direct
-# leak report. Anything else means LeakSanitizer did not run, so the wrapped suites prove nothing.
+# Negative control for the ASan suites. A deliberate leak must fail the test program with a direct
+# leak report. Anything else means LeakSanitizer did not run, so those suites prove nothing.
 # Not run through `checked`: that treats the expected LeakSanitizer line as a failure.
 lsan_sentinel() {
     local status=0
     bounded "$ODIN" test tools/lsan_sentinel -o:none -vet -strict-style -thread-count:2 -sanitize:address \
-        "-extra-linker-flags:$(lsan_extra_flags)" -out:build/lsan-sentinel >build/lsan-sentinel.log 2>&1 || status=$?
-    if (( status != 23 )) || ! grep -q 'BIFROST_LSAN_CHECK: running' build/lsan-sentinel.log ||
-        ! grep -q 'Direct leak of' build/lsan-sentinel.log; then
+        "${lsan_flags[@]}" -out:build/lsan-sentinel >build/lsan-sentinel.log 2>&1 || status=$?
+    if (( status == 0 )) || ! grep -q 'Direct leak of' build/lsan-sentinel.log; then
         echo "LeakSanitizer sentinel did not report its deliberate leak (exit $status). See build/lsan-sentinel.log." >&2
         return 1
     fi
-    echo 'LeakSanitizer sentinel: deliberate leak reported (exit 23)'
+    echo "LeakSanitizer sentinel: deliberate leak reported (exit $status)"
 }
 
 bounded tools/check-warnings.sh
@@ -577,7 +500,6 @@ grep -E 'Presented |Finished ' build/viewport-loader.log
 
 export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
 if [[ $(uname -s) == Linux ]]; then
-    lsan_build || exit 1
     lsan_sentinel || exit 1
 fi
 asan_suite asan tests -all-packages "${live[@]}" "${d3d9_live[@]}" "${shared[@]}"

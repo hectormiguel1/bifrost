@@ -1,4 +1,4 @@
-// Negative control for the LeakSanitizer exit check in tools/verify.sh. Not part of any suite.
+// Negative control for the LeakSanitizer stages in tools/verify.sh. Not part of any suite.
 // The leak is deliberate: verify.sh requires this package to FAIL with a direct leak report.
 package lsan_sentinel
 
