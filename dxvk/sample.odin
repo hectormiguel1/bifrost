@@ -1,5 +1,6 @@
 package dxvk
 
+import "core:log"
 import vk "vendor:vulkan"
 
 // Owns a view, sampler and interop texture reference on a borrowed DXVK device.
@@ -22,6 +23,7 @@ SAMPLE_RANGE :: vk.ImageSubresourceRange{aspectMask = {.COLOR}, levelCount = 1, 
 open_sample :: proc(s: ^Sample, device: ^Device, api: ^vk.Device_VTable, resource: rawptr) -> (result: vk.Result) {
 	if s == nil || s.device != nil || device == nil || device.device == nil || api == nil ||
 	   api.CreateImageView == nil || api.DestroyImageView == nil || api.CreateSampler == nil || api.DestroySampler == nil {
+		log.warn("dxvk open_sample rejected: invalid arguments")
 		return .ERROR_INITIALIZATION_FAILED
 	}
 	texture: Texture
@@ -33,6 +35,7 @@ open_sample :: proc(s: ^Sample, device: ^Device, api: ^vk.Device_VTable, resourc
 	if .SAMPLED not_in c.usage || c.samples != {._1} || c.imageType != .D2 ||
 	   c.mipLevels == 0 || c.arrayLayers == 0 || info.layout == .UNDEFINED || info.layout == .PREINITIALIZED ||
 	   (c.format != .R8G8B8A8_UNORM && c.format != .B8G8R8A8_UNORM) {
+		log.warnf("dxvk open_sample unsupported image: format=%v type=%v samples=%v usage=%v layout=%v", c.format, c.imageType, c.samples, c.usage, info.layout)
 		return .ERROR_FORMAT_NOT_SUPPORTED
 	}
 
@@ -45,20 +48,30 @@ open_sample :: proc(s: ^Sample, device: ^Device, api: ^vk.Device_VTable, resourc
 		format = c.format, subresourceRange = SAMPLE_RANGE,
 	}
 	if opaque_resource(resource, device.d3d9) do view.components.a = .ONE
-	api.CreateImageView(d, &view, nil, &image.imageView) or_return
+	if r := api.CreateImageView(d, &view, nil, &image.imageView); r != .SUCCESS {
+		log.errorf("dxvk sample vkCreateImageView failed: %v", r)
+		return r
+	}
 	defer if result != .SUCCESS do api.DestroyImageView(d, image.imageView, nil)
 	sampler := vk.SamplerCreateInfo{
 		sType = .SAMPLER_CREATE_INFO, minFilter = .LINEAR, magFilter = .LINEAR,
 		addressModeU = .CLAMP_TO_EDGE, addressModeV = .CLAMP_TO_EDGE, addressModeW = .CLAMP_TO_EDGE,
 	}
-	api.CreateSampler(d, &sampler, nil, &image.sampler) or_return
+	if r := api.CreateSampler(d, &sampler, nil, &image.sampler); r != .SUCCESS {
+		log.errorf("dxvk sample vkCreateSampler failed: %v", r)
+		return r
+	}
 	s^ = {image = image, device = device, api = api, texture = texture, original = info.layout}
+	log.debugf("dxvk sample opened: format=%v %dx%d layout=%v->%v opaque=%v", c.format, c.extent.width, c.extent.height, info.layout, image.imageLayout, view.components.a == .ONE)
 	return .SUCCESS
 }
 
 @(private)
 change_layout :: proc(s: ^Sample, acquire: bool) -> vk.Result {
-	if s == nil || s.device == nil || s.active == acquire do return .ERROR_INITIALIZATION_FAILED
+	if s == nil || s.device == nil || s.active == acquire {
+		log.warnf("dxvk sample transition rejected: acquire=%v", acquire)
+		return .ERROR_INITIALIZATION_FAILED
+	}
 	from, to := s.original, s.image.imageLayout
 	if !acquire do from, to = to, from
 	if transition_image(s.device, &s.texture, SAMPLE_RANGE, from, to) < 0 do return .ERROR_INITIALIZATION_FAILED
@@ -85,4 +98,5 @@ close_sample :: proc(s: ^Sample) {
 	s.api.DestroyImageView(s.device.device, s.image.imageView, nil)
 	close_texture(&s.texture)
 	s^ = {}
+	log.debug("dxvk sample closed")
 }

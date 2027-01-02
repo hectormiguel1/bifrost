@@ -28,6 +28,7 @@ lock_owned=0
 gate_token=""
 inner_run=0
 xvfb_pid=""
+START_X_PID=""
 xvfb_run=""
 openbox_pid=""
 # Per stage (compile and run). A stage over this limit is killed and fails the gate.
@@ -38,7 +39,6 @@ session_limit=$((stage_limit * 6))
 query_limit=60
 hw_run=""
 hw_pid=""
-lsan_obj=""
 # setsid made the nested session its own session. timeout starts each stage in a process group of its own, so a
 # group signal misses stage processes. Signal by session id: only members of this session match.
 session_pids() {
@@ -64,9 +64,10 @@ cleanup() {
         kill -TERM "$openbox_pid" 2>/dev/null || true
         wait "$openbox_pid" 2>/dev/null || true
     fi
-    if [[ -n $xvfb_pid ]]; then
-        kill -TERM "$xvfb_pid" 2>/dev/null || true
-        wait "$xvfb_pid" 2>/dev/null || true
+    local xpid=${xvfb_pid:-$START_X_PID}
+    if [[ -n $xpid ]]; then
+        kill -TERM "$xpid" 2>/dev/null || true
+        wait "$xpid" 2>/dev/null || true
     fi
     if [[ -n $xvfb_run ]]; then rm -rf -- "$xvfb_run"; fi
     if (( lock_owned )); then rm -rf -- "$lock"; fi
@@ -92,6 +93,47 @@ gate_lock() {
 }
 gate_lock || exit $?
 
+# Private X cookie, -displayfd display number, and isolation check. Sets START_X_PID and START_X_NUMBER.
+# Cookies reach xauth on stdin only. Args: host_display xauthf work_dir check_py log_name -- server_cmd...
+start_x_display() {
+    local host_display=$1 xauthf=$2 work_dir=$3 check_py=$4 log_name=$5
+    shift 5
+    [[ $1 == -- ]] || { echo "start_x_display: missing -- before server command" >&2; return 1; }
+    shift
+    local cookie i number disp
+    rm -f -- "$xauthf"
+    (umask 077; : > "$xauthf")
+    cookie=$(mcookie) || { echo "mcookie failed" >&2; return 1; }
+    [[ $cookie =~ ^[0-9a-f]{32}$ ]] || { echo "mcookie gave no 128-bit cookie" >&2; return 1; }
+    printf 'add :0 MIT-MAGIC-COOKIE-1 %s\n' "$cookie" | xauth -f "$xauthf" source - >/dev/null 2>&1 ||
+        { echo "xauth could not store the cookie" >&2; return 1; }
+    "$@" -noreset -displayfd 3 -nolisten tcp -auth "$xauthf" \
+        3>"$work_dir/display.txt" >"$work_dir/$log_name" 2>&1 &
+    START_X_PID=$!
+    # Kill the background server if any post-launch check fails (caller only adopts START_X_PID on success).
+    _start_x_fail() {
+        kill -TERM "$START_X_PID" 2>/dev/null || true
+        wait "$START_X_PID" 2>/dev/null || true
+        START_X_PID=""
+        return 1
+    }
+    for ((i = 0; i < 150; i++)); do
+        [[ -s $work_dir/display.txt ]] && break
+        kill -0 "$START_X_PID" 2>/dev/null || break
+        sleep 0.1
+    done
+    number=$(tr -d '\n' < "$work_dir/display.txt" 2>/dev/null) || true
+    case $number in
+        ''|*[!0-9]*) echo "X server published no display; see $work_dir/$log_name" >&2; _start_x_fail; return ;;
+    esac
+    disp=:$number
+    [[ $disp != "$host_display" ]] || { echo "$disp is the caller's display; refusing" >&2; _start_x_fail; return; }
+    printf 'add %s MIT-MAGIC-COOKIE-1 %s\n' "$disp" "$cookie" | xauth -f "$xauthf" source - >/dev/null 2>&1 ||
+        { echo "xauth could not add the $disp entry" >&2; _start_x_fail; return; }
+    python3 -I "$check_py" "$number" "$xauthf" || { _start_x_fail; return; }
+    START_X_NUMBER=$number
+}
+
 # Opt-in Intel lane: BIFROST_GPU_ICD=/abs/intel_icd.json with `full` on Linux. The same script runs again inside
 # a private nested KWin (--virtual --xwayland) whose env is rebuilt with env -i, so the caller's DISPLAY,
 # WAYLAND_DISPLAY, bus and runtime dirs never reach it.
@@ -104,7 +146,7 @@ hardware_full() {
         echo "BIFROST_GPU_ICD must be an absolute path to an existing Intel ICD file, got '$icd'" >&2
         return 2
     fi
-    for tool in kwin_wayland dbus-run-session Xwayland setsid vulkaninfo timeout ps awk xauth mcookie ss python3; do
+    for tool in kwin_wayland_wrapper kwin_wayland dbus-run-session Xwayland xprop setsid vulkaninfo timeout ps awk ss python3; do
         command -v "$tool" >/dev/null 2>&1 || { echo "BIFROST_GPU_ICD needs $tool on PATH" >&2; return 2; }
     done
     # DXVK stages and their LeakSanitizer checks run only when this library exists. Refuse rather than skip them.
@@ -124,70 +166,62 @@ hardware_full() {
     fi
     for d in home run config cache data state; do mkdir -p -m 700 "$xdg/$d"; done
 
-    # Session program: an X cookie for the private Xwayland, a display that is not the caller's, a TCP-free
-    # listener, a cookie isolation check, then the normal full suite. Values are quoted by printf %q; the body is static.
+    # Session program: KWin's own cookie-protected, TCP-free, EWMH-managed rootless Xwayland on a display that
+    # is not the caller's, a cookie isolation check, then the normal full suite. Values are quoted by printf %q; the body is static.
     {
-        printf '#!/usr/bin/env bash\nRUN=%q\nXDG=%q\nREPO=%q\nICD=%q\nHOST_DISPLAY=%q\nODIN=%q\nTOKEN=%q\nQUERY=%q\n' \
-            "$hw_run" "$xdg" "$PWD" "$icd" "$host_display" "$odin_path" "$gate_token" "$query_limit"
+        printf '#!/usr/bin/env bash\nRUN=%q\nXDG=%q\nREPO=%q\nICD=%q\nHOST_DISPLAY=%q\nODIN=%q\nTOKEN=%q\nQUERY=%q\nPRIVTMP=%q\n' \
+            "$hw_run" "$xdg" "$PWD" "$icd" "$host_display" "$odin_path" "$gate_token" "$query_limit" "$TMPDIR"
         cat <<'SESSION'
 : > "$RUN/session.started"
-[[ -S $XDG/run/vk-desk ]] || { echo "session: KWin socket is not in the private runtime dir" >&2; exit 1; }
-XAUTHF=$XDG/run/.Xauthority
-rm -f -- "$XAUTHF"
-(umask 077; : > "$XAUTHF")
-# Every cookie reaches xauth on stdin (`source -`), never argv, so `ps` and traces never show it.
-# The server reads this file at start, so the cookie is in it before Xwayland. `xauth generate` would contact a
-# live display, which does not exist yet, so the 128-bit random value comes from mcookie and xauth stores it.
-# The client entry for the display number is added once -displayfd reports it, with the same cookie value.
-cookie=$(mcookie) || { echo "session: mcookie failed" >&2; exit 1; }
-[[ $cookie =~ ^[0-9a-f]{32}$ ]] || { echo "session: mcookie gave no 128-bit cookie" >&2; exit 1; }
-printf 'add :0 MIT-MAGIC-COOKIE-1 %s\n' "$cookie" | xauth -f "$XAUTHF" source - >/dev/null 2>&1 ||
-    { echo "session: xauth could not store the cookie" >&2; exit 1; }
-# KWin's lazy --xwayland exports a DISPLAY that never listens, so Xwayland is started here.
-Xwayland -noreset -displayfd 3 -nolisten tcp -auth "$XAUTHF" 3>"$RUN/display.txt" >"$RUN/xwayland.log" 2>&1 &
-xpid=$!
-for ((i = 0; i < 150; i++)); do
-    [[ -s $RUN/display.txt ]] && break
-    kill -0 "$xpid" 2>/dev/null || break
+die() { echo "$1" >&2; exit 0; }
+# kwin_wayland_wrapper listens on a wayland-* socket in the private runtime dir and passes its fd to
+# kwin_wayland; the --socket vk-desk name appears in WAYLAND_DISPLAY but no vk-desk file is created.
+kwin_sock=""
+for s in "$XDG"/run/vk-desk "$XDG"/run/wayland-*; do
+    if [[ -S $s ]]; then kwin_sock=$s; break; fi
+done
+[[ -n $kwin_sock ]] || die "session: KWin socket is not in the private runtime dir"
+[[ -n ${DISPLAY:-} && $DISPLAY == :[0-9]* ]] || die "session: KWin Xwayland DISPLAY is missing or malformed: '${DISPLAY:-}'"
+[[ $DISPLAY != "$HOST_DISPLAY" ]] || die "session: KWin Xwayland DISPLAY is the caller's display; refusing"
+# The wrapper puts its xauth file under $TMPDIR/runtime-$USER/, not under $XDG/; both are private to this run.
+[[ -n ${XAUTHORITY:-} && -f $XAUTHORITY && ( $XAUTHORITY == "$XDG/"* || $XAUTHORITY == "$PRIVTMP/"* ) ]] || die "session: KWin Xwayland XAUTHORITY is missing or outside the private dirs: '${XAUTHORITY:-}'"
+disp=$DISPLAY
+number=${disp#:}
+XAUTHF=$XAUTHORITY
+supported=""
+for ((i = 0; i < 50; i++)); do
+    supported=$(xprop -root _NET_SUPPORTED 2>"$RUN/xprop.err") || supported=""
+    [[ $supported == *_NET_WM_STATE_FULLSCREEN* && $supported == *_NET_WM_STATE_MAXIMIZED_HORZ* ]] && break
     sleep 0.1
 done
-number=$(tr -d '\n' < "$RUN/display.txt" 2>/dev/null)
-case $number in
-    ''|*[!0-9]*) echo "session: Xwayland published no display; see $RUN/xwayland.log" >&2; exit 1 ;;
-esac
-disp=:$number
-[[ $disp != "$HOST_DISPLAY" ]] || { echo "session: $disp is the caller's display; refusing" >&2; exit 1; }
-printf 'add %s MIT-MAGIC-COOKIE-1 %s\n' "$disp" "$cookie" | xauth -f "$XAUTHF" source - >/dev/null 2>&1 ||
-    { echo "session: xauth could not add the $disp entry" >&2; exit 1; }
-# No TCP listener may belong to Xwayland (-nolisten tcp). ss must run, or the check fails.
-ss -Htlnp >"$RUN/tcp-listeners.txt" 2>&1 || { echo "session: ss failed; see $RUN/tcp-listeners.txt" >&2; exit 1; }
-if grep -q "pid=$xpid," "$RUN/tcp-listeners.txt"; then echo "session: Xwayland listens on TCP" >&2; exit 1; fi
-cd "$REPO" || exit 1
+[[ $supported == *_NET_WM_STATE_FULLSCREEN* && $supported == *_NET_WM_STATE_MAXIMIZED_HORZ* ]] || die "session: KWin Xwayland does not publish EWMH fullscreen/maximized state: $supported. See $RUN/xprop.err"
+python3 -I "$REPO/tools/xwayland_check.py" "$number" "$XAUTHF" || die "session: Xwayland cookie isolation check failed"
+ss -Htlnp >"$RUN/tcp-listeners.txt" 2>&1 || die "session: ss failed; see $RUN/tcp-listeners.txt"
+if grep -q '"Xwayland"' "$RUN/tcp-listeners.txt"; then die "session: Xwayland listens on TCP"; fi
+cd "$REPO" || die "session: cannot enter repository"
 [[ -f .support/vk-env ]] && . .support/vk-env
 [[ -f .support/x-env ]] && . .support/x-env
 export DISPLAY=$disp XAUTHORITY="$XAUTHF" ODIN DXVK_LOG_PATH="$RUN" BIFROST_VERIFY_GATE_TOKEN=$TOKEN
 unset WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES
-export VK_DRIVER_FILES=$ICD DXVK_WSI_DRIVER=GLFW
+export VK_DRIVER_FILES=$ICD DXVK_WSI_DRIVER=SDL3 SDL_VIDEODRIVER=x11
 export LD_LIBRARY_PATH="$REPO/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # The loader must expose only Intel devices, so the suites cannot run on a software ICD.
 # A hung driver or loader cannot hold the session: the query is capped at QUERY seconds (timeout exits 124 or 137).
 vq=0
 timeout -k 2s "$QUERY" vulkaninfo --summary >"$RUN/vulkan-summary.txt" 2>&1 || vq=$?
-if (( vq == 124 || vq == 137 )); then echo "session: vulkaninfo did not finish within ${QUERY}s on $ICD" >&2; exit 1; fi
-(( vq == 0 )) || { echo "session: vulkaninfo failed on $ICD; see $RUN/vulkan-summary.txt" >&2; exit 1; }
+if (( vq == 124 || vq == 137 )); then die "session: vulkaninfo did not finish within ${QUERY}s on $ICD"; fi
+(( vq == 0 )) || die "session: vulkaninfo failed on $ICD; see $RUN/vulkan-summary.txt"
 devices=$(sed -n 's/^[[:space:]]*deviceName[[:space:]]*=[[:space:]]*//p' "$RUN/vulkan-summary.txt")
 if [[ -z $devices ]] || grep -qv Intel <<<"$devices"; then
-    echo "session: $ICD must expose only Intel devices, got: ${devices:-none}" >&2
-    exit 1
+    die "session: $ICD must expose only Intel devices, got: ${devices:-none}"
 fi
-# Cookie isolation: right cookie accepted; no cookie and a wrong cookie refused. Only this display's socket is used.
-python3 -I "$REPO/tools/xwayland_check.py" "$number" "$XAUTHF" || { echo "session: Xwayland cookie check failed" >&2; exit 1; }
 echo "hardware: display=$disp icd=$ICD device=$devices"
 : > "$RUN/inner.started"
 "$REPO/tools/verify.sh" full
 status=$?
 echo "$status" > "$RUN/inner.status"
-exit "$status"
+# KWin restarts nonzero sessions; hardware_full reads inner.status.
+exit 0
 SESSION
     } > "$hw_run/session.sh"
     chmod 755 "$hw_run/session.sh"
@@ -196,7 +230,7 @@ SESSION
         TERM=dumb XDG_RUNTIME_DIR="$xdg/run" XDG_CONFIG_HOME="$xdg/config" XDG_CACHE_HOME="$xdg/cache" \
         XDG_DATA_HOME="$xdg/data" XDG_STATE_HOME="$xdg/state" XDG_SESSION_TYPE=wayland TMPDIR="$TMPDIR" TEMP="$TMPDIR" TMP="$TMPDIR" \
         KWIN_COMPOSE=O2 BIFROST_VERIFY_GATE_TOKEN="$gate_token" \
-        dbus-run-session -- kwin_wayland --virtual --xwayland --no-lockscreen --no-global-shortcuts \
+        dbus-run-session -- kwin_wayland_wrapper --virtual --xwayland --no-lockscreen --no-global-shortcuts \
         --no-kactivities --socket vk-desk --width 1920 --height 1080 --exit-with-session "$hw_run/session.sh" \
         >"$hw_run/kwin-session.log" 2>&1 &
     hw_pid=$!
@@ -248,12 +282,14 @@ if [[ -n ${BIFROST_GPU_ICD+x} ]]; then
 fi
 "$ODIN" version
 flags=(-vet -strict-style -thread-count:2 -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true)
+# desktop imports shared:hocon. Every package that reaches desktop passes this collection.
+shared=(-collection:shared=vendor)
 live=(-define:BIFROST_GPU=true -define:BIFROST_WSI=true)
 # Private display for every non-unit Linux run that verify.sh owns: a private Xvfb here, or the nested Xwayland
 # that the Intel lane's session already started (inner_run). The caller's DISPLAY, WAYLAND_DISPLAY and XAUTHORITY
 # are never used. The Xvfb gets its own cookie (-auth) and no TCP listener, and its cookie isolation is checked.
 start_private_xvfb() {
-    local host=${DISPLAY:-} number="" i cookie ready supported
+    local host=${DISPLAY:-} i ready supported
     if ! command -v Xvfb >/dev/null 2>&1; then
         echo "non-unit Linux runs need Xvfb on PATH. No display was used." >&2
         return 1
@@ -262,30 +298,12 @@ start_private_xvfb() {
         command -v "$tool" >/dev/null 2>&1 || { echo "non-unit Linux runs need $tool on PATH" >&2; return 1; }
     done
     xvfb_run=$(mktemp -d "$PWD/build/xvfb-XXXXXX")
-    cookie=$(mcookie) || return 1
-    [[ $cookie =~ ^[0-9a-f]{32}$ ]] || { echo "mcookie gave no 128-bit cookie" >&2; return 1; }
-    (umask 077; : > "$xvfb_run/xauth")
-    printf 'add :0 MIT-MAGIC-COOKIE-1 %s\n' "$cookie" | xauth -f "$xvfb_run/xauth" source - >/dev/null 2>&1 || return 1
-    Xvfb -noreset -displayfd 3 -screen 0 1280x960x24 -nolisten tcp -auth "$xvfb_run/xauth" \
-        3>"$xvfb_run/display.txt" >"$xvfb_run/xvfb.log" 2>&1 &
-    xvfb_pid=$!
-    for ((i = 0; i < 150; i++)); do
-        [[ -s $xvfb_run/display.txt ]] && break
-        kill -0 "$xvfb_pid" 2>/dev/null || break
-        sleep 0.1
-    done
-    number=$(tr -d '\n' < "$xvfb_run/display.txt" 2>/dev/null) || true
-    case $number in
-        ''|*[!0-9]*) echo "Xvfb published no display; see $xvfb_run/xvfb.log" >&2; return 1 ;;
-    esac
-    [[ ":$number" != "$host" ]] || { echo "Xvfb :$number is the caller's display; refusing" >&2; return 1; }
-    printf 'add :%s MIT-MAGIC-COOKIE-1 %s\n' "$number" "$cookie" | xauth -f "$xvfb_run/xauth" source - >/dev/null 2>&1 || return 1
-    export DISPLAY=":$number" XAUTHORITY="$xvfb_run/xauth"
+    start_x_display "$host" "$xvfb_run/xauth" "$xvfb_run" "$PWD/tools/xwayland_check.py" xvfb.log -- \
+        Xvfb -screen 0 1280x960x24 || return 1
+    xvfb_pid=$START_X_PID
+    START_X_PID=""
+    export DISPLAY=":$START_X_NUMBER" XAUTHORITY="$xvfb_run/xauth"
     unset WAYLAND_DISPLAY
-    python3 -I tools/xwayland_check.py "$number" "$xvfb_run/xauth" || {
-        echo "private Xvfb cookie check failed" >&2
-        return 1
-    }
     if [[ ${BIFROST_CI_OPENBOX:-} == 1 ]]; then
         for tool in openbox xprop; do
             command -v "$tool" >/dev/null 2>&1 || { echo "BIFROST_CI_OPENBOX=1 needs $tool on PATH" >&2; return 1; }
@@ -320,9 +338,9 @@ d3d9_hints=()
 if [[ $mode != unit && $(uname -s) == Linux ]]; then
     if (( ! inner_run )); then start_private_xvfb || exit 1; fi
     if [[ -z ${DISPLAY:-} ]]; then echo "no private display for the non-unit Linux run" >&2; exit 1; fi
-    # Pixel readback uses X11 calls; force X11 so a Wayland session cannot skip them silently.
+    # Pixel readback uses X11 calls. Force X11 for the session and SDL so a Wayland session cannot skip them silently.
     unset WAYLAND_DISPLAY
-    export XDG_SESSION_TYPE=x11
+    export XDG_SESSION_TYPE=x11 SDL_VIDEODRIVER=x11
     live+=(-define:BIFROST_X11=true)
     # The VISIBLE-restored GLFW probe runs on every private display verify.sh owns. Nothing is skipped for it.
     d3d9_hints=(-define:BIFROST_D3D9_VISIBLE_HINTS=true)
@@ -355,128 +373,56 @@ suite() {
     checked "$name" "$ODIN" test "$package" "${flags[@]}" -out:"build/$name" "$@"
 }
 
-# LeakSanitizer exit check, built once per run into build/ and linked into each ASan binary. Nothing is written
-# into a source package, so a failed compile or an interrupt leaves the tree as it was. Odin's test runner exits
-# with SYS_exit_group, which skips LeakSanitizer, so the link wraps runtime::exit (-Wl,--wrap=runtime::exit).
-# No suppressions: a leak fails the suite. The marker is required in each log so a skipped check fails the stage.
-lsan_build() {
-    local dir=build/lsan-wrap symbolizer=""
-    rm -rf -- "$dir"
-    mkdir -p "$dir"
-    symbolizer=$(command -v llvm-symbolizer) || true
-    [[ -n $symbolizer ]] && symbolizer=$(readlink -f "$symbolizer")
-    {
-        printf 'package bifrost_lsanwrap\n\n'
-        cat <<'ODIN'
-foreign import bifrost_lsan "system:c"
-
-foreign bifrost_lsan {
-	__lsan_do_recoverable_leak_check :: proc "c" () -> i32 ---
-	@(link_name = "write")
-	bifrost_lsan_write :: proc "c" (fd: i32, buf: rawptr, count: uint) -> int ---
-}
-
-foreign bifrost_lsan {
-	@(link_name = "__real_runtime::exit")
-	bifrost_lsan_real_exit :: proc "contextless" (code: int) -> ! ---
-}
-
-@(link_name = "__lsan_default_options", require)
-bifrost_lsan_options :: proc "c" () -> cstring {
-	return "external_symbolizer_path=@SYMBOLIZER@"
-}
-
-@(link_name = "__wrap_runtime::exit", require)
-bifrost_lsan_exit :: proc "contextless" (code: int) -> ! {
-	marker := "BIFROST_LSAN_CHECK: running\n"
-	bifrost_lsan_write(2, rawptr(raw_data(marker)), len(marker))
-	if __lsan_do_recoverable_leak_check() != 0 {
-		bifrost_lsan_real_exit(23)
-	}
-	bifrost_lsan_real_exit(code)
-}
-ODIN
-    } > "$dir/wrap.odin"
-    sed -i -e "s|@SYMBOLIZER@|$symbolizer|" "$dir/wrap.odin"
-    if ! bounded "$ODIN" build "$dir" -build-mode:obj -vet -strict-style -out:"$dir/lsanwrap.o" >"$dir/build.log" 2>&1; then
-        cat "$dir/build.log" >&2
-        echo "LeakSanitizer exit check failed to compile. See $dir/build.log." >&2
-        return 1
-    fi
-    # -build-mode:obj writes one object per package, the runtime included. Only the wrapper's own object is linked:
-    # the runtime objects would duplicate the test binary's runtime.
-    lsan_obj=$PWD/$dir/lsanwrap-bifrost_lsanwrap.o
-    if [[ ! -f $lsan_obj ]]; then
-        echo "LeakSanitizer exit check object missing: $lsan_obj" >&2
-        return 1
-    fi
-}
-
-# libX11 stays resident (DT_NEEDED) so its tables are still mapped at the exit check. Without it,
+# libX11 stays resident (DT_NEEDED) so its tables are still mapped when LeakSanitizer runs at exit. Without it,
 # the dlclose at unload is reported as a leak. This is linking, not a suppression.
-lsan_extra_flags() {
-    local flags="-Wl,--wrap=runtime::exit $lsan_obj" lib
-    lib=$(${CC:-cc} -print-file-name=libX11.so)
-    if [[ $lib == /* && -f $lib ]]; then
-        flags+=" -Wl,--no-as-needed -lX11 -Wl,--as-needed"
-    fi
-    printf '%s' "$flags"
-}
+lsan_flags=()
+x11_lib=$(${CC:-cc} -print-file-name=libX11.so)
+if [[ $(uname -s) == Linux && $x11_lib == /* && -f $x11_lib ]]; then
+    lsan_flags=("-extra-linker-flags:-Wl,--no-as-needed -lX11 -Wl,--as-needed")
+fi
 
-# One ASan suite with the LeakSanitizer exit check. Linux only; the caller routes other platforms to suite.
-lsan_suite() {
-    local name=$1 package=$2
-    shift 2
-    checked "$name" "$ODIN" test "$package" "${flags[@]}" -sanitize:address \
-        "-extra-linker-flags:$(lsan_extra_flags)" -out:"build/$name" "$@" || return 1
-    if ! grep -q 'BIFROST_LSAN_CHECK: running' "build/$name.log"; then
-        echo "LeakSanitizer exit check did not run for $package" >&2
-        return 1
-    fi
-}
-
-# Every ASan suite goes through here: LeakSanitizer on Linux, plain AddressSanitizer elsewhere.
+# Every ASan suite goes through here. On Linux, LeakSanitizer runs when the test program exits and no
+# suppressions are set, so a leak fails the suite.
 asan_suite() {
     local name=$1 package=$2
     shift 2
-    if [[ $(uname -s) == Linux ]]; then
-        lsan_suite "$name" "$package" "$@"
-    else
-        suite "$name" "$package" "$@" -sanitize:address
-    fi
+    suite "$name" "$package" "$@" -sanitize:address "${lsan_flags[@]}"
 }
 
-# Negative control for the wrapped exit check. A deliberate leak must fail with exit 23 and a direct
-# leak report. Anything else means LeakSanitizer did not run, so the wrapped suites prove nothing.
+# Negative control for the ASan suites. A deliberate leak must fail the test program with a direct
+# leak report. Anything else means LeakSanitizer did not run, so those suites prove nothing.
 # Not run through `checked`: that treats the expected LeakSanitizer line as a failure.
 lsan_sentinel() {
     local status=0
     bounded "$ODIN" test tools/lsan_sentinel -o:none -vet -strict-style -thread-count:2 -sanitize:address \
-        "-extra-linker-flags:$(lsan_extra_flags)" -out:build/lsan-sentinel >build/lsan-sentinel.log 2>&1 || status=$?
-    if (( status != 23 )) || ! grep -q 'BIFROST_LSAN_CHECK: running' build/lsan-sentinel.log ||
-        ! grep -q 'Direct leak of' build/lsan-sentinel.log; then
+        "${lsan_flags[@]}" -out:build/lsan-sentinel >build/lsan-sentinel.log 2>&1 || status=$?
+    if (( status == 0 )) || ! grep -q 'Direct leak of' build/lsan-sentinel.log; then
         echo "LeakSanitizer sentinel did not report its deliberate leak (exit $status). See build/lsan-sentinel.log." >&2
         return 1
     fi
-    echo 'LeakSanitizer sentinel: deliberate leak reported (exit 23)'
+    echo "LeakSanitizer sentinel: deliberate leak reported (exit $status)"
 }
 
-suite unit tests -all-packages
-suite studio-tests examples/studio
-suite viewer-tests examples/viewer
+bounded tools/check-warnings.sh
+suite unit tests -all-packages "${shared[@]}"
+suite studio-tests examples/studio "${shared[@]}"
+suite viewer-tests examples/viewer "${shared[@]}"
 suite mesh-tests examples/mesh
-suite counter-tests examples/counter
-suite updates-tests examples/updates
-bounded "$ODIN" check examples/viewport -vet -strict-style -thread-count:2
+suite counter-tests examples/counter "${shared[@]}"
+suite updates-tests examples/updates "${shared[@]}"
+bounded "$ODIN" check examples/viewport -vet -strict-style -thread-count:2 "${shared[@]}"
 bounded "$ODIN" check examples/bench -vet -strict-style -thread-count:2
 bounded "$ODIN" check examples/components_bench -vet -strict-style -thread-count:2
-bounded "$ODIN" check examples/frame_bench -vet -strict-style -thread-count:2
-bounded "$ODIN" check examples/frame_bench -vet -strict-style -thread-count:2 -define:BIFROST_BENCH_CACHE=true -define:BIFROST_BENCH_PRESENT=true
-bounded "$ODIN" check examples/decorations -vet -strict-style -thread-count:2
+bounded "$ODIN" check examples/frame_bench -vet -strict-style -thread-count:2 "${shared[@]}"
+bounded "$ODIN" check examples/frame_bench -vet -strict-style -thread-count:2 -define:BIFROST_BENCH_CACHE=true -define:BIFROST_BENCH_PRESENT=true "${shared[@]}"
+bounded "$ODIN" check examples/decorations -vet -strict-style -thread-count:2 "${shared[@]}"
+bounded "$ODIN" check host/glfw -no-entry-point -vet -strict-style -thread-count:2
+bounded "$ODIN" check desktop/glfw -no-entry-point -vet -strict-style -thread-count:2 "${shared[@]}"
 dxvk=0
 dxvk_reason=""
 if [[ $(uname -s) == Linux ]]; then
-    bounded "$ODIN" check examples/d3d9 -vet -strict-style -thread-count:2
+    bounded "$ODIN" check examples/d3d9 -vet -strict-style -thread-count:2 "${shared[@]}"
+    bounded "$ODIN" check d3d9/glfw -no-entry-point -vet -strict-style -thread-count:2
     lib_present=0
     if [[ -f build/libdxvk_d3d9.so.0 ]]; then lib_present=1; fi
     case ${BIFROST_DXVK-} in
@@ -511,6 +457,12 @@ if [[ $dxvk == 1 ]]; then
 fi
 if [[ $mode == unit ]]; then exit 0; fi
 
+if [[ $dxvk == 1 ]]; then
+    # `tests` runs the SDL3 d3d9 package, so live and asan stages use SDL3 WSI and local build/libdxvk_d3d9.so.0.
+    export DXVK_WSI_DRIVER=SDL3 DXVK_LOG_PATH=none DXVK_SHADER_CACHE_PATH="$PWD/build"
+    export LD_LIBRARY_PATH="$PWD/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
 if [[ $mode == full ]]; then
     for shader in gpu/shaders/*.spv examples/viewport/model/*.spv; do
         bounded spirv-val --target-env vulkan1.0 "$shader"
@@ -521,21 +473,21 @@ if [[ $mode == full ]]; then
     esac
     export VK_LAYER_VALIDATE_SYNC=1
 fi
-suite live tests -all-packages "${live[@]}" "${d3d9_live[@]}" "${d3d9_hints[@]}"
+suite live tests -all-packages "${live[@]}" "${d3d9_live[@]}" "${shared[@]}"
 suite model-tests examples/viewport/model -define:BIFROST_GPU=true
 if [[ $dxvk == 1 ]]; then
-    export DXVK_WSI_DRIVER=GLFW DXVK_LOG_PATH=none DXVK_SHADER_CACHE_PATH="$PWD/build"
-    suite dxvk-tests examples/d3d9 -define:BIFROST_D3D9_LIVE=true
+    suite dxvk-tests examples/d3d9 -define:BIFROST_D3D9_LIVE=true "${shared[@]}"
     suite dxvk-model examples/d3d9/model -define:BIFROST_D3D9_LIVE=true
     suite dxvk-producer examples/d3d9/producer -define:BIFROST_D3D9_LIVE=true
+    DXVK_WSI_DRIVER=GLFW suite d3d9-glfw-tests d3d9/glfw -define:BIFROST_D3D9_GLFW_LIVE=true "${d3d9_hints[@]}"
 fi
 if [[ $mode == live ]]; then
-    suite viewport-tests examples/viewport
+    suite viewport-tests examples/viewport "${shared[@]}"
     finish_note
     exit 0
 fi
 # The Vulkan loader can ignore a missing layer. Verify actual activation.
-VK_LOADER_DEBUG=layer suite viewport-tests examples/viewport >build/viewport-loader.log || {
+VK_LOADER_DEBUG=layer suite viewport-tests examples/viewport "${shared[@]}" >build/viewport-loader.log || {
     cat build/viewport-loader.log >&2
     exit 1
 }
@@ -548,22 +500,20 @@ grep -E 'Presented |Finished ' build/viewport-loader.log
 
 export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
 if [[ $(uname -s) == Linux ]]; then
-    lsan_build || exit 1
     lsan_sentinel || exit 1
 fi
-asan_suite asan tests -all-packages "${live[@]}" "${d3d9_live[@]}" "${d3d9_hints[@]}"
-asan_suite asan-studio examples/studio
-asan_suite asan-counter examples/counter
-asan_suite asan-updates examples/updates
+asan_suite asan tests -all-packages "${live[@]}" "${d3d9_live[@]}" "${shared[@]}"
+asan_suite asan-studio examples/studio "${shared[@]}"
+asan_suite asan-counter examples/counter "${shared[@]}"
+asan_suite asan-updates examples/updates "${shared[@]}"
 asan_suite asan-model examples/viewport/model -define:BIFROST_GPU=true
-asan_suite asan-viewport examples/viewport
+asan_suite asan-viewport examples/viewport "${shared[@]}"
 if [[ $dxvk == 1 ]]; then
-    asan_suite asan-dxvk examples/d3d9 -define:BIFROST_D3D9_LIVE=true
+    asan_suite asan-dxvk examples/d3d9 -define:BIFROST_D3D9_LIVE=true "${shared[@]}"
     asan_suite asan-dxvk-model examples/d3d9/model -define:BIFROST_D3D9_LIVE=true
     asan_suite asan-dxvk-producer examples/d3d9/producer -define:BIFROST_D3D9_LIVE=true
+    DXVK_WSI_DRIVER=GLFW asan_suite asan-d3d9-glfw d3d9/glfw -define:BIFROST_D3D9_GLFW_LIVE=true "${d3d9_hints[@]}"
 fi
 checked unit-coverage python3 tools/coverage.py --unit
-coverage_args=()
-if [[ $(uname -s) == Linux ]]; then coverage_args=(--visible-hints); fi
-checked full-coverage python3 tools/coverage.py "${coverage_args[@]}"
+checked full-coverage python3 tools/coverage.py
 finish_note

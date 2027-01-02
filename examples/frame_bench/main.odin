@@ -9,15 +9,16 @@
 //   frame_index,elapsed_ns_to_finish_or_desktop_frame_return,elapsed_ns_including_fence,quad_count,digest_fnv64a_hex
 package main
 
+import "core:c"
 import "core:fmt"
 import "core:hash"
 import "core:mem"
 import "core:os"
 import "core:time"
-import "vendor:glfw"
 import bf "../.."
 import "../../desktop"
 import "../../present"
+import s "vendor:sdl3"
 
 CACHED :: #config(BIFROST_BENCH_CACHE, false)
 PRESENT :: #config(BIFROST_BENCH_PRESENT, false)
@@ -127,16 +128,17 @@ run_present :: proc(samples: ^[FRAMES]Sample) {
 	if r := desktop.open(&app, opts); r != .SUCCESS do fail("desktop open failed")
 	defer desktop.close(&app)
 
+	w, h: c.int
 	for _ in 0 ..< VISIBLE_POLLS {
-		glfw.PollEvents()
-		if glfw.GetWindowAttrib(app.window, glfw.VISIBLE) != 0 do break
+		_ = desktop.wait(&app, 0)
+		if s.GetWindowSizeInPixels(app.window, &w, &h) && w > 0 && h > 0 && .HIDDEN not_in s.GetWindowFlags(app.window) do break
 	}
-	if glfw.GetWindowAttrib(app.window, glfw.VISIBLE) == 0 do fail("window never became visible")
+	if !s.GetWindowSizeInPixels(app.window, &w, &h) || w <= 0 || h <= 0 || .HIDDEN in s.GetWindowFlags(app.window) do fail("window never became visible")
 
 	prev_digest: u64
 	for t in 0 ..< FRAMES {
 		counter_model = t
-		glfw.PollEvents()
+		_ = desktop.wait(&app, 0)
 		start := time.tick_now()
 		bf.notify(&app.ui)
 		if r := desktop.frame(&app, view); r != .SUCCESS do fail("desktop frame failed")

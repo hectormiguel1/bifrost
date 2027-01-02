@@ -2,13 +2,14 @@
 package desktop
 
 import "base:runtime"
+import "core:log"
 import "core:sync"
 import "core:thread"
 import "core:time"
-import "vendor:glfw"
 import vk "vendor:vulkan"
 import "../gpu"
 import "../present"
+import "../scene"
 
 @(private)
 RETRY :: 16 * time.Millisecond
@@ -23,6 +24,7 @@ Graphics :: struct {
 	font_pixels:   []u8, // synchronous: the live atlas; threaded: the render thread's own copy
 	font_width, font_height: int,
 	atlas_gen:     u64, // text.Font.atlas_gen last copied to the renderer
+	hud:           Hud,
 	suboptimal:    vk.Extent2D, // extent that last reported suboptimal; zero when clear
 }
 
@@ -35,19 +37,28 @@ graphics_stale :: proc(g: ^Graphics) -> bool {
 	capabilities := cast(vk.ProcGetPhysicalDeviceSurfaceCapabilitiesKHR)h.resolve(h.instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")
 	if capabilities == nil do return false
 	caps: vk.SurfaceCapabilitiesKHR
-	if capabilities(h.physical, h.surface, &caps) != .SUCCESS do return false
+	if capabilities(h.physical, h.surface, &caps) != .SUCCESS {
+		log.debug("surface capabilities query failed; treating swapchain as fresh")
+		return false
+	}
 	want := present.surface_extent(caps, g.requested.width, g.requested.height)
 	return want != g.presenter.extent
 }
 
 // Rebuild once per extent; a repeat is accepted only while the swapchain still matches the surface.
+@(private)
 graphics_suboptimal :: proc(g: ^Graphics, extent: vk.Extent2D) -> (rebuild: bool) {
-	if g.suboptimal == extent && !graphics_stale(g) do return false
+	if g.suboptimal == extent && !graphics_stale(g) {
+		log.debugf("swapchain suboptimal accepted at %dx%d", extent.width, extent.height)
+		return false
+	}
 	g.suboptimal = extent
+	log.debugf("swapchain suboptimal at %dx%d; rebuilding", extent.width, extent.height)
 	graphics_release(g)
 	return true
 }
 
+@(private)
 graphics_target :: proc(g: ^Graphics, extent: vk.Extent2D) -> (result: vk.Result) {
 	if extent == g.requested do return .SUCCESS
 	graphics_release(g)
@@ -56,11 +67,12 @@ graphics_target :: proc(g: ^Graphics, extent: vk.Extent2D) -> (result: vk.Result
 	defer if result != .SUCCESS do graphics_release(g)
 	// Resizing alone keeps the render pass compatible, so the renderer survives a rebuild.
 	if g.render_format != p.format {
+		log.debugf("graphics target format changed: %v -> %v", g.render_format, p.format)
 		gpu.destroy(&g.renderer)
 		g.render_format = .UNDEFINED
 		srgb := p.format == .B8G8R8A8_SRGB || p.format == .R8G8B8A8_SRGB
 		gpu.init(&g.renderer, present.gpu_handles(g.destination), p.pass, g.font_pixels,
-		         g.font_width, g.font_height, srgb = srgb, images = g.images) or_return
+		         g.font_width, g.font_height, slots = 1 if g.hud.font == nil else 2, srgb = srgb, images = g.images) or_return
 		g.render_format = p.format
 		g.atlas_gen = 0 // copy once more: glyphs may have arrived while init read the pixels
 	}
@@ -77,6 +89,20 @@ graphics_atlas :: proc(g: ^Graphics, gen: u64) -> vk.Result {
 	return .SUCCESS
 }
 
+@(private)
+graphics_present :: proc(
+	g: ^Graphics, cmd: vk.CommandBuffer, width, height: f32, quads: []scene.Quad, gen: u64,
+) -> (result: vk.Result, recorded: bool) {
+	result = graphics_atlas(g, gen)
+	if result == .SUCCESS do result = graphics_record(g, cmd, width, height, quads)
+	if result != .SUCCESS {
+		graphics_release(g)
+		return result, false
+	}
+	return present.end(&g.presenter), true
+}
+
+@(private)
 graphics_release :: proc(g: ^Graphics) {
 	present.destroy(&g.presenter)
 	g.requested = {}
@@ -88,8 +114,10 @@ render_wait :: proc(g: ^Graphics) -> vk.Result {
 	return present.wait_frame(&g.presenter)
 }
 
+@(private)
 graphics_set_image :: proc(g: ^Graphics, index: u32, image: vk.DescriptorImageInfo) -> vk.Result {
 	if index == 0 || index > u32(len(g.images)) || !gpu.valid_image(image) {
+		log.warnf("graphics_set_image rejected: index=%d images=%d", index, len(g.images))
 		return .ERROR_INITIALIZATION_FAILED
 	}
 	render_wait(g) or_return
@@ -120,19 +148,28 @@ Render :: struct {
 	thread:         ^thread.Thread,
 }
 
+@(private)
 render_start :: proc(r: ^Render) -> bool {
 	if r.draw == nil do r.draw = draw_packet
 	r.thread = thread.create_and_start_with_data(r, render_main, init_context = context)
-	return r.thread != nil
+	if r.thread == nil {
+		log.error("render thread creation failed")
+		return false
+	}
+	log.info("render thread started")
+	return true
 }
 
+@(private)
 render_stop :: proc(r: ^Render) {
 	if r.thread == nil do return
+	log.debug("stopping render thread")
 	sync.atomic_store(&r.stop, true)
 	render_wake(r)
 	thread.join(r.thread)
 	thread.destroy(r.thread)
 	r.thread = nil
+	log.debug("render thread stopped")
 }
 
 render_wake :: proc(r: ^Render) {
@@ -141,11 +178,7 @@ render_wake :: proc(r: ^Render) {
 
 @(private)
 wake_host :: proc(r: ^Render) {
-	if r.wake_ui != nil {
-		r.wake_ui()
-	} else {
-		glfw.PostEmptyEvent() // standalone Render without an attached App
-	}
+	if r.wake_ui != nil do r.wake_ui()
 }
 
 render_notify :: proc(r: ^Render) {
@@ -153,10 +186,12 @@ render_notify :: proc(r: ^Render) {
 	wake_host(r)
 }
 
+@(private)
 render_failure :: proc(r: ^Render) -> vk.Result {
 	return vk.Result(sync.atomic_load(&r.failure))
 }
 
+@(private)
 render_submitted :: proc(r: ^Render) -> u64 {
 	return sync.atomic_load(&r.submitted)
 }
@@ -211,12 +246,15 @@ render_step :: proc(r: ^Render) -> time.Duration {
 		}
 		return render_retry(r)
 	case .ERROR_OUT_OF_DATE_KHR:
+		log.debug("render step out of date; releasing target and retrying")
 		graphics_release(&r.graphics)
 		render_notify(r)
 		return render_retry(r)
 	case .TIMEOUT, .NOT_READY:
+		log.debugf("render step retryable: %v", result)
 		return render_retry(r)
 	case:
+		log.errorf("render thread failed: %v", result)
 		sync.atomic_store(&r.failure, i32(result))
 		render_notify(r)
 		return 0
@@ -226,6 +264,7 @@ render_step :: proc(r: ^Render) -> time.Duration {
 @(private)
 render_main :: proc(data: rawptr) {
 	r := cast(^Render)data
+	log.debug("render thread loop entered")
 	// The first poll runs even if stop is already set, so hooks see the pass before close.
 	for first := true; first || !sync.atomic_load(&r.stop); first = false {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -245,7 +284,8 @@ render_main :: proc(data: rawptr) {
 	// A presenter that submitted already waited in destroy; otherwise an idle queue is needed before hooks.
 	submitted := r.presenter.queue_used
 	graphics_release(&r.graphics) // queue idle before hooks release their resources
-	if !submitted && (r.hooks.poll != nil || r.hooks.close != nil) && r.destination.api != nil {
+	if !submitted && (r.hooks.poll != nil || r.hooks.close != nil) &&
+	   r.destination.api != nil && r.destination.api.QueueWaitIdle != nil && r.destination.queue != nil {
 		if r.destination.lock != nil do r.destination.lock(r.destination.queue_user)
 		_ = r.destination.api.QueueWaitIdle(r.destination.queue)
 		if r.destination.unlock != nil do r.destination.unlock(r.destination.queue_user)
@@ -254,6 +294,7 @@ render_main :: proc(data: rawptr) {
 	gpu.destroy(&r.renderer)
 	sync.atomic_store(&r.done, true)
 	wake_host(r)
+	log.debug("render thread exiting")
 	// core:thread leaves this to us when given an init_context.
 	if context.temp_allocator.procedure == runtime.default_temp_allocator_proc {
 		runtime.default_temp_allocator_destroy(&runtime.global_default_temp_allocator_data)
@@ -266,11 +307,6 @@ draw_packet :: proc(r: ^Render, p: ^Packet) -> (result: vk.Result) {
 	graphics_target(&r.graphics, p.framebuffer) or_return
 	cmd := present.begin(&r.presenter) or_return
 	// present.begin waited for the preceding submission, so nothing samples the atlas now.
-	result = graphics_atlas(&r.graphics, r.font_gen)
-	if result == .SUCCESS do result = gpu.record(&r.renderer, cmd, r.presenter.extent, p.width, p.height, p.storage[:p.count])
-	if result != .SUCCESS {
-		graphics_release(&r.graphics)
-		return
-	}
-	return present.end(&r.presenter)
+	result, _ = graphics_present(&r.graphics, cmd, p.width, p.height, p.storage[:p.count], r.font_gen)
+	return
 }

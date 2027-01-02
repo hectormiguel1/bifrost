@@ -1,6 +1,7 @@
 package view
 
 import "base:runtime"
+import "core:log"
 import "core:sync"
 
 // Copy this handle on the UI thread while mounted. Join senders before destroy.
@@ -16,11 +17,15 @@ Update_Disposition :: enum {Applied, Stale, Discard}
 @(private)
 Updates :: struct {
 	owner: int,
-	in_frame: bool,
 	wake: proc(),
 	lock: sync.Mutex,
 	pending: [64]Job,
 	count: int,
+}
+
+@(private)
+in_frame :: proc(ui: ^UI) -> bool {
+	return ui.building || ui.phase >= .Paint
 }
 
 @(private)
@@ -62,12 +67,12 @@ change_value :: proc(self: ^$T, value: $C, apply: proc(^T, C)) -> Update_Result 
 
 @(private)
 change_owned_target :: proc(target: Target($T), value: $C, apply: proc(^T, C, Update_Disposition)) -> Update_Result {
-	return submit_owned(target, value, apply)
+	return submit(target, value, apply)
 }
 
 @(private)
 change_owned_value :: proc(self: ^$T, value: $C, apply: proc(^T, C, Update_Disposition)) -> Update_Result {
-	return submit_owned(self.widget.target, value, apply)
+	return submit(self.widget.target, value, apply)
 }
 
 @(private)
@@ -79,10 +84,24 @@ target_model :: proc(t: Target($T)) -> ^T {
 }
 
 @(private)
-commit :: proc(change: Change($T, $C, $F)) -> Update_Result {
+commit :: proc(change: Change($T, $C, $F), discard := false) -> Update_Result {
+	OWNED :: F == (proc(^T, C, Update_Disposition))
+	if discard {
+		when OWNED {
+			log.debugf("owned update discarded: id=%d", change.target.id)
+			change.apply(nil, change.value, .Discard)
+		}
+		return .Stale
+	}
 	self := target_model(change.target)
-	if self == nil do return .Stale
-	when F == (proc(^T)) {
+	if self == nil {
+		log.debugf("update dropped as stale: id=%d", change.target.id)
+		when OWNED do change.apply(nil, change.value, .Stale)
+		return .Stale
+	}
+	when OWNED {
+		change.apply(self, change.value, .Applied)
+	} else when F == (proc(^T)) {
 		change.apply(self)
 	} else {
 		change.apply(self, change.value)
@@ -92,63 +111,42 @@ commit :: proc(change: Change($T, $C, $F)) -> Update_Result {
 }
 
 @(private)
-commit_owned :: proc(change: Change($T, $C, $F), discard := false) -> Update_Result {
-	if discard {
-		change.apply(nil, change.value, .Discard)
-		return .Stale
-	}
-	self := target_model(change.target)
-	if self == nil {
-		change.apply(nil, change.value, .Stale)
-		return .Stale
-	}
-	change.apply(self, change.value, .Applied)
-	mark_dirty(change.target.ui, change.target.id)
-	return .Applied
-}
-
-@(private)
 enqueue :: proc(ui: ^UI, change: $P, run: proc(data: rawptr, discard: bool)) -> Update_Result {
 	q := &ui.updates
 	p, err := new(P, runtime.heap_allocator())
-	if err != nil do return .Failed
+	if err != nil {
+		log.errorf("update enqueue failed: allocation error %v", err)
+		return .Failed
+	}
 	p^ = change
 	sync.mutex_lock(&q.lock)
 	count := sync.atomic_load(&q.count)
 	if count == len(q.pending) {
 		sync.mutex_unlock(&q.lock)
 		free(p, runtime.heap_allocator())
+		log.warnf("update queue full (%d); update refused", len(q.pending))
 		return .Full
 	}
 	q.pending[count] = {p, run}
 	sync.atomic_store(&q.count, count + 1)
 	wake := q.wake
 	sync.mutex_unlock(&q.lock)
+	log.debugf("update queued: count=%d", count + 1)
 	if count == 0 && wake != nil do wake()
 	return .Queued
 }
 
 @(private)
 submit :: proc(target: Target($T), value: $C, apply: $F) -> Update_Result {
-	if target.ui == nil || apply == nil do return .Failed
-	q := &target.ui.updates
+	if target.ui == nil || !target.ui.font.ready || apply == nil {
+		log.warn("update rejected: uninitialized UI or nil callback")
+		return .Failed
+	}
 	Payload :: Change(T, C, F)
 	change := Payload{target, value, apply}
-	if sync.current_thread_id() == q.owner && !q.in_frame do return commit(change)
+	if sync.current_thread_id() == target.ui.updates.owner && !in_frame(target.ui) do return commit(change)
 	return enqueue(target.ui, change, proc(data: rawptr, discard: bool) {
-		if !discard do commit((cast(^Payload)data)^)
-	})
-}
-
-@(private)
-submit_owned :: proc(target: Target($T), value: $C, apply: $F) -> Update_Result {
-	if target.ui == nil || !target.ui.font.ready || apply == nil do return .Failed
-	q := &target.ui.updates
-	Payload :: Change(T, C, F)
-	change := Payload{target, value, apply}
-	if sync.current_thread_id() == q.owner && !q.in_frame do return commit_owned(change)
-	return enqueue(target.ui, change, proc(data: rawptr, discard: bool) {
-		commit_owned((cast(^Payload)data)^, discard)
+		commit((cast(^Payload)data)^, discard)
 	})
 }
 
@@ -159,7 +157,7 @@ pending_updates :: proc(ui: ^UI) -> bool {
 // Hosts can drain a batch after waking, even if the window is minimized.
 flush_updates :: proc(ui: ^UI) {
 	if !pending_updates(ui) do return
-	if sync.current_thread_id() != ui.updates.owner || ui.updates.in_frame do return
+	if sync.current_thread_id() != ui.updates.owner || in_frame(ui) do return
 	drain_updates(ui)
 }
 
@@ -173,6 +171,7 @@ drain_updates :: proc(ui: ^UI, discard := false) {
 	copy(jobs[:count], q.pending[:count])
 	sync.atomic_store(&q.count, 0)
 	sync.mutex_unlock(&q.lock)
+	log.debugf("draining %d update(s) (discard=%v)", count, discard)
 	for job in jobs[:count] {
 		job.run(job.data, discard)
 		free(job.data, runtime.heap_allocator())

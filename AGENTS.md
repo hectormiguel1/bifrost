@@ -10,6 +10,12 @@ Keep diffs small, complete and readable. No code golf. Preserve required tests, 
 
 Start feature, fix, documentation and version bump branches from `origin/next`. Open their PRs against `next`. Only release PRs go from `next` to `main`. Never push directly to either protected branch. See [Releases](CONTRIBUTING.md#releases).
 
+## Compiler warnings
+
+Every agent runs `tools/check-warnings.sh` after its last edit, before it reports work finished, hands off or commits. It must exit 0. Warnings in code you did not write count too: fix them, or report them as a blocker. Include the script's result in the handoff.
+
+Fix the cause. Never pass `-ignore-warnings` or `-no-escape-analysis`, or add `#+analysis !escape`, to make the check pass. For an escape warning, use a `rawptr` conversion only after you confirm the owner outlives the borrower, and say why in a comment.
+
 ## Graphify
 
 Before coding, work from this checkout's root. This applies to coordinators and delegated agents.

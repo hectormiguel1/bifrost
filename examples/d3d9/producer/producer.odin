@@ -8,7 +8,7 @@ Producer :: struct {
 	view: d3d9.Target,
 }
 
-// The caller initializes GLFW and runs open/close on the main thread.
+// The caller initializes SDL3 video and runs open/close on the main thread.
 open :: proc(p: ^Producer, width, height: u32) -> bool {
 	if !d3d9.open(&p.api) do return false
 	if d3d9.target_init(&p.view, &p.api, width, height) do return true

@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 640" role="img" aria-labelledby="title desc">
+  <title id="title">UI phase state machine and cache invalidation boundaries</title>
+  <desc id="desc">The ui.Phase lifecycle: Idle to Dispatch and back, Idle to Build via begin, Build to Paint via finish_checked, Paint back to Idle on success or failure, Idle to Destroy. Guardrails cover OOM failure handling and reentrancy plus thread checks.</desc>
+  <style>
+    :root {
+      --bg: #101929;
+      --panel: #162236;
+      --box: #273851;
+      --line: #2c3c57;
+      --text: #eef4ff;
+      --text-muted: #b2bfd7;
+      --arrow: #7285a5;
+      --cyan: #77dafa;
+      --mint: #62dfbd;
+      --purple: #b7a3ff;
+      --amber: #ffb66f;
+      --coral: #f26d6d;
+    }
+    text { font-family: 'DejaVu Sans', sans-serif; fill: var(--text); }
+    .code { font-family: 'DejaVu Sans Mono', monospace; }
+    .muted { fill: var(--text-muted); }
+  </style>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L8,4 L0,8 z" fill="var(--arrow)"/>
+    </marker>
+  </defs>
+
+  <rect width="1080" height="640" rx="16" fill="var(--bg)"/>
+
+  <!-- Title -->
+  <text x="540" y="42" text-anchor="middle" font-size="26" font-weight="bold">UI phase state machine and cache invalidation boundaries</text>
+  <text x="540" y="66" text-anchor="middle" font-size="16" class="muted">ui.Phase lifecycle on the owner thread · calls move, guards refuse</text>
+
+  <!-- Row 1 nodes, y 96..246 -->
+  <g transform="translate(30 96)">
+    <rect x="0" y="0" width="280" height="150" rx="10" fill="var(--panel)" stroke="var(--cyan)" stroke-width="1.5"/>
+    <text x="14" y="28" font-size="15" font-weight="bold" fill="var(--cyan)">.Idle</text>
+    <text x="62" y="28" font-size="12" class="muted">between frames</text>
+    <text x="14" y="50" font-size="11.5" class="muted">set_state applies at once</text>
+    <text x="14" y="68" font-size="11" class="code muted">.Applied / .Stale / .Discard</text>
+    <text x="14" y="86" font-size="11.5" class="muted">invalidate clears hover, capture</text>
+    <text x="14" y="104" font-size="11.5" class="muted">blocks further dispatch</text>
+  </g>
+  <g transform="translate(400 96)">
+    <rect x="0" y="0" width="280" height="150" rx="10" fill="var(--panel)" stroke="var(--amber)" stroke-width="1.5"/>
+    <text x="14" y="28" font-size="15" font-weight="bold" fill="var(--amber)">.Dispatch</text>
+    <text x="108" y="28" font-size="12" class="muted">events</text>
+    <text x="14" y="50" font-size="11.5" class="muted">ui.dispatch on LAST tree</text>
+    <text x="14" y="68" font-size="11.5" class="muted">reentrant dispatch ignored</text>
+    <text x="14" y="86" font-size="11.5" class="muted">set_state applies at once</text>
+  </g>
+  <g transform="translate(770 96)">
+    <rect x="0" y="0" width="280" height="150" rx="10" fill="var(--panel)" stroke="var(--purple)" stroke-width="1.5"/>
+    <text x="14" y="28" font-size="15" font-weight="bold" fill="var(--purple)">.Build</text>
+    <text x="80" y="28" font-size="12" class="muted">new tree</text>
+    <text x="14" y="50" font-size="11.5" class="muted">ui.begin: gen++, sample clock</text>
+    <text x="14" y="68" font-size="11.5" class="muted">flush_updates drains queue</text>
+    <text x="14" y="86" font-size="11.5" class="muted">mount + component check</text>
+    <text x="14" y="104" font-size="11.5" class="muted">Rebuild_Reason:</text>
+    <text x="14" y="122" font-size="10.5" class="code muted">.Update .Identity .Input</text>
+    <text x="14" y="138" font-size="10.5" class="code muted">.Style_Viewport .Non_Cacheable</text>
+  </g>
+
+  <!-- Row 2 nodes, y 296..446 -->
+  <g transform="translate(30 296)">
+    <rect x="0" y="0" width="280" height="150" rx="10" fill="var(--panel)" stroke="var(--coral)" stroke-width="1.5"/>
+    <text x="14" y="28" font-size="15" font-weight="bold" fill="var(--coral)">.Destroy</text>
+    <text x="102" y="28" font-size="12" class="muted">teardown</text>
+    <text x="14" y="50" font-size="11.5" class="muted">ui.destroy, never in callback</text>
+    <text x="14" y="68" font-size="11.5" class="muted">drop keep entries</text>
+    <text x="14" y="86" font-size="11.5" class="muted">discard owned updates</text>
+    <text x="14" y="104" font-size="11.5" class="muted">free atlas + buffers</text>
+  </g>
+  <g transform="translate(770 296)">
+    <rect x="0" y="0" width="280" height="150" rx="10" fill="var(--panel)" stroke="var(--mint)" stroke-width="1.5"/>
+    <text x="14" y="28" font-size="15" font-weight="bold" fill="var(--mint)">.Paint</text>
+    <text x="78" y="28" font-size="12" class="muted">emit quads</text>
+    <text x="14" y="50" font-size="11.5" class="muted">finish_checked: layout/cache</text>
+    <text x="14" y="68" font-size="11.5" class="muted">sweep unvisited keep</text>
+    <text x="14" y="86" font-size="11" class="code muted">emit clipped []scene.Quad</text>
+    <text x="14" y="104" font-size="11.5" class="muted">restores .Idle either way</text>
+  </g>
+
+  <!-- Transitions -->
+  <g stroke="var(--arrow)" stroke-width="2" fill="none">
+    <line x1="310" y1="158" x2="396" y2="158" marker-end="url(#arrow)"/>
+    <line x1="400" y1="190" x2="314" y2="190" marker-end="url(#arrow)"/>
+    <path d="M170 246 V271 H830 V250" marker-end="url(#arrow)"/>
+    <line x1="90" y1="246" x2="90" y2="292" marker-end="url(#arrow)"/>
+    <line x1="910" y1="246" x2="910" y2="292" marker-end="url(#arrow)"/>
+    <path d="M766 371 H340 V286 H254 V250" marker-end="url(#arrow)"/>
+  </g>
+  <text x="355" y="150" text-anchor="middle" font-size="11" class="code muted">ui.dispatch</text>
+  <text x="355" y="204" text-anchor="middle" font-size="11" class="muted">return</text>
+  <text x="500" y="263" text-anchor="middle" font-size="11" class="code muted">ui.begin</text>
+  <text x="96" y="274" font-size="11" class="code muted">ui.destroy</text>
+  <text x="918" y="274" font-size="11" class="code muted">finish_checked</text>
+  <text x="348" y="340" font-size="11" class="muted">restores .Idle</text>
+
+  <!-- Guardrail callouts, y 486..616 -->
+  <g transform="translate(30 486)">
+    <rect x="0" y="0" width="500" height="130" rx="10" fill="var(--panel)" stroke="var(--coral)" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="14" y="28" font-size="13" font-weight="bold" fill="var(--coral)">OOM / failure guard · finish_checked</text>
+    <text x="14" y="52" font-size="11.5" class="muted">failure returns nil, false</text>
+    <text x="14" y="70" font-size="11.5" class="muted">calls invalidate, restores .Idle</text>
+    <text x="14" y="88" font-size="11.5" class="muted">caller ignores partial output prefix</text>
+    <text x="14" y="112" font-size="10.5" class="code muted">quads, ok := finish_checked(ui)</text>
+  </g>
+  <g transform="translate(550 486)">
+    <rect x="0" y="0" width="500" height="130" rx="10" fill="var(--panel)" stroke="var(--amber)" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="14" y="28" font-size="13" font-weight="bold" fill="var(--amber)">Reentrancy + thread guard</text>
+    <text x="14" y="52" font-size="11.5" class="muted">begin, finish, dispatch, destroy: UI thread</text>
+    <text x="14" y="70" font-size="11.5" class="muted">dispatch ignored in Build, Paint,</text>
+    <text x="14" y="88" font-size="11.5" class="muted">Destroy, nested Dispatch</text>
+    <text x="14" y="112" font-size="11.5" class="muted">Build/Paint updates defer to queue</text>
+  </g>
+  <!-- callout guide: failure guard belongs to finish_checked in .Paint -->
+  <line x1="700" y1="486" x2="800" y2="450" stroke="var(--coral)" stroke-width="1.5" stroke-dasharray="4 3"/>
+</svg>

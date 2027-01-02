@@ -74,17 +74,22 @@ static float4 premultiply(float4 c, uint srgb) {
     return float4(c.rgb * c.a, c.a);
 }
 
-fragment float4 quad_fragment(Vertex v [[stage_in]], constant Frame &frame [[buffer(0)]],
-                              const device uchar *pixels [[buffer(1)]]) {
+static float2 box_coverage(Vertex v) {
     float2 extent = v.rect.zw * 0.5f;
     float radius = clamp(v.style.x, 0.0f, min(extent.x, extent.y));
     float2 d = abs(v.point - v.rect.xy - extent) - extent + radius;
     float dist = length(max(d, float2(0))) + min(max(d.x, d.y), 0.0f) - radius;
     float aa = max(fwidth(dist), 0.0001f);
     if (any(v.point < v.clip.xy) || any(v.point >= v.clip.xy + v.clip.zw)) discard_fragment();
+    if (radius == 0.0f && v.style.y <= 0.0f) return float2(1.0f);
     float outer = saturate(0.5f - dist / aa);
-    float inner = saturate(0.5f - (dist + v.style.y) / aa);
-    if (radius == 0 && v.style.y == 0) outer = inner = 1;
+    float inner = saturate(0.5f - (dist + max(0.0f, v.style.y)) / aa);
+    return float2(outer, inner);
+}
+
+fragment float4 quad_fragment(Vertex v [[stage_in]], constant Frame &frame [[buffer(0)]],
+                              const device uchar *pixels [[buffer(1)]]) {
+    float2 cov = box_coverage(v);
     float4 fill = v.fill;
     if (v.glyph != 0) {
         float ink = coverage(pixels, frame.atlas, v.uv);
@@ -96,25 +101,17 @@ fragment float4 quad_fragment(Vertex v [[stage_in]], constant Frame &frame [[buf
         }
         fill.a *= ink;
     }
-    return premultiply(fill, frame.srgb) * inner + premultiply(v.edge, frame.srgb) * (outer - inner);
+    return premultiply(fill, frame.srgb) * cov.y + premultiply(v.edge, frame.srgb) * (cov.x - cov.y);
 }
 
 fragment float4 image_fragment(Vertex v [[stage_in]], constant Frame &frame [[buffer(0)]],
                                texture2d<float> source [[texture(0)]]) {
-    float2 extent = v.rect.zw * 0.5f;
-    float radius = clamp(v.style.x, 0.0f, min(extent.x, extent.y));
-    float2 d = abs(v.point - v.rect.xy - extent) - extent + radius;
-    float dist = length(max(d, float2(0))) + min(max(d.x, d.y), 0.0f) - radius;
-    float aa = max(fwidth(dist), 0.0001f);
     // Derivatives must execute before discard; guard zero point delta.
     float2 dpx = float2(dfdx(v.point.x), dfdy(v.point.y));
     float2 dtc = float2(dfdx(v.uv.x), dfdy(v.uv.y));
     float2 per_unit = float2(dpx.x != 0.0f ? dtc.x / dpx.x : 0.0f,
                              dpx.y != 0.0f ? dtc.y / dpx.y : 0.0f);
-    if (any(v.point < v.clip.xy) || any(v.point >= v.clip.xy + v.clip.zw)) discard_fragment();
-    float outer = saturate(0.5f - dist / aa);
-    float inner = saturate(0.5f - (dist + max(0.0f, v.style.y)) / aa);
-    if (radius == 0 && v.style.y <= 0) outer = inner = 1;
+    float2 cov = box_coverage(v);
     constexpr sampler source_sampler(coord::normalized, address::clamp_to_edge,
                                      filter::linear, mip_filter::none);
     float4 sample_color;
@@ -140,5 +137,5 @@ fragment float4 image_fragment(Vertex v [[stage_in]], constant Frame &frame [[bu
         sample_color = source.sample(source_sampler, v.uv, level(0.0f));
     }
     float4 fill = v.fill * sample_color;
-    return premultiply(fill, frame.srgb) * inner + premultiply(v.edge, frame.srgb) * (outer - inner);
+    return premultiply(fill, frame.srgb) * cov.y + premultiply(v.edge, frame.srgb) * (cov.x - cov.y);
 }

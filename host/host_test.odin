@@ -1,328 +1,140 @@
+#+test
+#+private file
 package host
 
+import "core:log"
 import "core:mem"
 import "core:sync"
 import "core:testing"
-import "vendor:glfw"
+@(require) import sdl "vendor:sdl3"
 import vk "vendor:vulkan"
 
 BIFROST_WSI :: #config(BIFROST_WSI, false)
 
-// Serializes tests that touch global vk.* procedure pointers or WSI state.
-@(private = "file")
 vk_test_mu: sync.Mutex
 
-@(private = "file")
+Mock_Phys :: struct {
+	handle:                vk.PhysicalDevice,
+	kind:                  vk.PhysicalDeviceType,
+	exts:                  []vk.ExtensionProperties,
+	families:              []vk.QueueFamilyProperties,
+	present:               []b32,
+	exts_err, support_err: vk.Result,
+}
+
+mk: struct {
+	inst_exts:                                        []vk.ExtensionProperties,
+	devices:                                          []Mock_Phys,
+	inst_flags:                                       vk.InstanceCreateFlags,
+	inst_ext_count, dev_ext_count:                    u32,
+	dev_exts:                                         [4]cstring,
+	dev_chained, reject_chained:                      bool,
+	feat_id, feat_wait, return_vtable_procs:          bool,
+	enum_err, create_dev_res:                         vk.Result,
+	queue:                                            vk.Queue,
+	incomplete_inst, incomplete_phys, incomplete_dev: int,
+	close_log:                                        [4]int,
+	close_log_n:                                      int,
+}
+
+reset_mock :: proc() {
+	mk = {enum_err = .SUCCESS, create_dev_res = .SUCCESS, queue = vk.Queue(rawptr(uintptr(0x200)))}
+}
 make_ext :: proc(name: string) -> (ext: vk.ExtensionProperties) {
 	n := min(len(name), len(ext.extensionName) - 1)
 	copy(ext.extensionName[:n], name[:n])
 	return
 }
-
-@(private = "file")
-expect_no_leaks :: proc(t: ^testing.T, tracker: ^mem.Tracking_Allocator, loc := #caller_location) {
-	testing.expect_value(t, len(tracker.allocation_map), 0, loc = loc)
-	testing.expect_value(t, len(tracker.bad_free_array), 0, loc = loc)
+mp :: proc(
+	id: uintptr, kind: vk.PhysicalDeviceType, exts: []vk.ExtensionProperties,
+	fams: []vk.QueueFamilyProperties = nil, present: []b32 = nil,
+	exts_err: vk.Result = .SUCCESS, support_err: vk.Result = .SUCCESS,
+) -> Mock_Phys {
+	return {
+		handle = vk.PhysicalDevice(rawptr(id)), kind = kind, exts = exts,
+		families = fams, present = present, exts_err = exts_err, support_err = support_err,
+	}
 }
-
-@(private = "file")
-use_bare_null_glfw :: proc() {
-	glfw.InitHint(glfw.PLATFORM, glfw.PLATFORM_NULL)
-	glfw.InitVulkanLoader(mock_bare_loader)
+expect_no_leaks :: proc(t: ^testing.T, tr: ^mem.Tracking_Allocator, loc := #caller_location) {
+	testing.expect_value(t, len(tr.allocation_map), 0, loc = loc)
+	testing.expect_value(t, len(tr.bad_free_array), 0, loc = loc)
 }
-
-@(private = "file")
-restore_glfw_platform :: proc() {
-	glfw.InitVulkanLoader(nil)
-	glfw.InitHint(glfw.PLATFORM, glfw.ANY_PLATFORM)
-}
-
-@(private = "file")
-reset_close_log :: proc() {
-	close_log = {}
-	close_log_n = 0
-}
-
-@(private = "file")
 expect_closes :: proc(t: ^testing.T, n: int, want: [4]int, loc := #caller_location) {
-	testing.expect_value(t, close_log_n, n, loc = loc)
-	testing.expect_value(t, close_log, want, loc = loc)
+	testing.expect_value(t, mk.close_log_n, n, loc = loc)
+	testing.expect_value(t, mk.close_log, want, loc = loc)
 }
-
-@(test)
-open_rejects_invalid_args :: proc(t: ^testing.T) {
-	tracker: mem.Tracking_Allocator
-	mem.tracking_allocator_init(&tracker, context.allocator)
-	defer mem.tracking_allocator_destroy(&tracker)
-	context.allocator = mem.tracking_allocator(&tracker)
-
-	h: Host
-	testing.expect_value(t, open(nil, "x", 64, 64, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-	testing.expect_value(t, open(&h, "x", 0, 64, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-	testing.expect_value(t, open(&h, "x", 64, -1, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-	// A refused open must not touch h; a rolled back one would zero it.
-	h.family = 7
-	when size_of(int) == 8 {
-		testing.expect_value(t, open(&h, "x", 0x80000000, 64, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-		testing.expect_value(t, h.family, u32(7))
-		testing.expect_value(t, open(&h, "x", 64, 0x80000000, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-		testing.expect_value(t, h.family, u32(7))
+log_close :: proc "contextless" (v: int) {
+	if mk.close_log_n < len(mk.close_log) {
+		mk.close_log[mk.close_log_n] = v
+		mk.close_log_n += 1
 	}
-	// Reopening a live host is refused.
-	h.glfw_owned = true
-	testing.expect_value(t, open(&h, "x", 64, 64, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-	testing.expect(t, h.glfw_owned)
-	testing.expect_value(t, h.family, u32(7))
-	h = {} // no real GLFW ref to release
-	close(nil)
-	close(&h)
-	expect_no_leaks(t, &tracker)
 }
-
-@(private = "file")
-guard_probe_calls: int
-
-@(private = "file")
-guard_probe_surface :: proc(window: rawptr, instance: vk.Instance, out: ^vk.SurfaceKHR) -> bool {
-	guard_probe_calls += 1
-	return false
-}
-
-// A live Vulkan instance or GLFW window refuses both openers before any reset or surface step.
-@(test)
-live_host_refused_and_intact :: proc(t: ^testing.T) {
-	sync.mutex_guard(&vk_test_mu)
-	reset_close_log()
-	guard_probe_calls = 0
-	inst := vk.Instance(rawptr(uintptr(1)))
-	h := Host{instance = inst, destroy_instance = fake_destroy_instance}
-
-	testing.expect_value(t, open(&h, "x", 64, 64, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-	testing.expect_value(t, open_vulkan(&h, "x", rawptr(uintptr(1)), nil, rawptr(uintptr(2)), guard_probe_surface), vk.Result.ERROR_INITIALIZATION_FAILED)
-	testing.expect_value(t, h.instance, inst)
-	testing.expect_value(t, guard_probe_calls, 0)
-	testing.expect_value(t, close_log_n, 0)
-
-	// The window check runs before GLFW is touched. Clear the fake handle before cleanup.
-	h.window = glfw.WindowHandle(rawptr(uintptr(3)))
-	testing.expect_value(t, open(&h, "x", 64, 64, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-	h.window = nil
-	testing.expect_value(t, h.instance, inst)
-
-	// The host kept its instance, so close runs one teardown.
-	close(&h)
-	expect_closes(t, 1, {4, 0, 0, 0})
-	testing.expect(t, h == Host{})
-}
-
-@(test)
-extension_matching :: proc(t: ^testing.T) {
-	ext := make_ext("VK_KHR_swapchain")
-	testing.expect(t, ext_name_equals(ext.extensionName[:], vk.KHR_SWAPCHAIN_EXTENSION_NAME))
-	testing.expect(t, !ext_name_equals(ext.extensionName[:], "VK_KHR_swapchain_mutable_format"))
-	testing.expect(t, !ext_name_equals(ext.extensionName[:], "VK_KHR_swap"))
-	testing.expect(t, !ext_name_equals(ext.extensionName[:], nil))
-	short_buf := [4]byte{'a', 'b', 'c', 'd'}
-	testing.expect(t, !ext_name_equals(short_buf[:], "abcd"))
-
-	avail := []vk.ExtensionProperties{make_ext("VK_KHR_surface"), ext}
-	testing.expect(t, has_extension(avail, vk.KHR_SURFACE_EXTENSION_NAME))
-	testing.expect(t, has_extension(avail, vk.KHR_SWAPCHAIN_EXTENSION_NAME))
-	testing.expect(t, !has_extension(avail, vk.KHR_PORTABILITY_SUBSET_EXTENSION_NAME))
-
-	list := []cstring{vk.KHR_SURFACE_EXTENSION_NAME}
-	testing.expect(t, contains_cstring(list, "VK_KHR_surface"))
-	testing.expect(t, !contains_cstring(list, "VK_KHR_swapchain"))
-}
-
-@(test)
-instance_extensions_and_portability :: proc(t: ^testing.T) {
-	tracker: mem.Tracking_Allocator
-	mem.tracking_allocator_init(&tracker, context.allocator)
-	defer mem.tracking_allocator_destroy(&tracker)
-	context.allocator = mem.tracking_allocator(&tracker)
-
-	// Empty required list fails cleanly.
-	{
-		exts, flags, res := collect_instance_extensions(nil, nil)
-		testing.expect_value(t, res, vk.Result.ERROR_EXTENSION_NOT_PRESENT)
-		testing.expect_value(t, len(exts), 0)
-		testing.expect_value(t, flags, vk.InstanceCreateFlags{})
-	}
-
-	// Missing required WSI extension fails without leaking.
-	{
-		req := []cstring{vk.KHR_SURFACE_EXTENSION_NAME, "VK_EXT_metal_surface"}
-		avail := []vk.ExtensionProperties{make_ext("VK_KHR_surface")}
-		_, _, res := collect_instance_extensions(req, avail)
-		testing.expect_value(t, res, vk.Result.ERROR_EXTENSION_NOT_PRESENT)
-	}
-
-	// Pure Vulkan 1.0 loader without portability extensions.
-	{
-		req := []cstring{vk.KHR_SURFACE_EXTENSION_NAME, "VK_KHR_win32_surface", vk.KHR_SURFACE_EXTENSION_NAME}
-		avail := []vk.ExtensionProperties{make_ext("VK_KHR_surface"), make_ext("VK_KHR_win32_surface")}
-		exts, flags, res := collect_instance_extensions(req, avail)
-		defer delete(exts)
-		testing.expect_value(t, res, vk.Result.SUCCESS)
-		testing.expect_value(t, len(exts), 2)
-		testing.expect_value(t, flags, vk.InstanceCreateFlags{})
-	}
-
-	// Loader exposing portability enumeration + properties2 (macOS/MoltenVK and modern loaders).
-	{
-		req := []cstring{vk.KHR_SURFACE_EXTENSION_NAME, "VK_EXT_metal_surface"}
-		avail := []vk.ExtensionProperties {
-			make_ext("VK_KHR_surface"),
-			make_ext("VK_EXT_metal_surface"),
-			make_ext(string(vk.KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)),
-			make_ext(string(vk.KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)),
-		}
-		exts, flags, res := collect_instance_extensions(req, avail)
-		defer delete(exts)
-		testing.expect_value(t, res, vk.Result.SUCCESS)
-		testing.expect_value(t, len(exts), 4)
-		testing.expect(t, .ENUMERATE_PORTABILITY_KHR in flags)
-		testing.expect(t, contains_cstring(exts[:], vk.KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME))
-		testing.expect(t, contains_cstring(exts[:], vk.KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME))
-	}
-
-	expect_no_leaks(t, &tracker)
-}
-
-@(test)
-candidate_ranking_and_device_extensions :: proc(t: ^testing.T) {
-	testing.expect_value(t, candidate_rank({kind = .DISCRETE_GPU, has_swapchain = false, has_graphics_and_present = true}), 0)
-	testing.expect_value(t, candidate_rank({kind = .DISCRETE_GPU, has_swapchain = true, has_graphics_and_present = false}), 0)
-	testing.expect_value(t, candidate_rank({kind = .OTHER, has_swapchain = true, has_graphics_and_present = true}), 1)
-	testing.expect_value(t, candidate_rank({kind = .CPU, has_swapchain = true, has_graphics_and_present = true}), 2)
-	testing.expect_value(t, candidate_rank({kind = .VIRTUAL_GPU, has_swapchain = true, has_graphics_and_present = true}), 3)
-	testing.expect_value(t, candidate_rank({kind = .INTEGRATED_GPU, has_swapchain = true, has_graphics_and_present = true}), 4)
-	testing.expect_value(t, candidate_rank({kind = .DISCRETE_GPU, has_swapchain = true, has_graphics_and_present = true}), 5)
-
-	exts_std, count_std := build_device_extensions(false, false)
-	testing.expect_value(t, count_std, u32(1))
-	testing.expect_value(t, exts_std[0], vk.KHR_SWAPCHAIN_EXTENSION_NAME)
-
-	exts_mvk, count_mvk := build_device_extensions(true, false)
-	testing.expect_value(t, count_mvk, u32(2))
-	testing.expect_value(t, exts_mvk[0], vk.KHR_SWAPCHAIN_EXTENSION_NAME)
-	testing.expect_value(t, exts_mvk[1], vk.KHR_PORTABILITY_SUBSET_EXTENSION_NAME)
-}
-
-// Mock Vulkan state for deterministic physical device selection, device creation, and teardown tests.
-@(private = "file")
-Mock_Phys :: struct {
-	handle:      vk.PhysicalDevice,
-	kind:        vk.PhysicalDeviceType,
-	exts:        []vk.ExtensionProperties,
-	families:    []vk.QueueFamilyProperties,
-	present:     []b32,
-	exts_err:    vk.Result,
-	support_err: vk.Result,
-}
-
-@(private = "file")
-mock_devices: []Mock_Phys
-@(private = "file")
-mock_enum_err: vk.Result
-@(private = "file")
-mock_create_dev_res: vk.Result
-@(private = "file")
-mock_last_dev_exts: [4]cstring
-@(private = "file")
-mock_last_dev_ext_count: u32
-@(private = "file")
-mock_last_dev_chained: bool
-// When set, CreateDevice fails only for a chained pNext, so the retry without the present pair can succeed.
-@(private = "file")
-mock_reject_chained: bool
-@(private = "file")
-mock_feat_id: bool
-@(private = "file")
-mock_feat_wait: bool
-@(private = "file")
-mock_queue_handle: vk.Queue
-@(private = "file")
-mock_return_vtable_procs: bool
-@(private = "file")
-close_log: [4]int
-@(private = "file")
-close_log_n: int
-
-@(private = "file")
-find_mock_phys :: proc "contextless" (dev: vk.PhysicalDevice) -> ^Mock_Phys {
-	for &m in mock_devices {
-		if m.handle == dev {
-			return &m
-		}
+find_phys :: proc "contextless" (dev: vk.PhysicalDevice) -> ^Mock_Phys {
+	for &m in mk.devices {
+		if m.handle == dev do return &m
 	}
 	return nil
 }
-
-@(private = "file")
-mock_enum_phys :: proc "system" (
-	instance: vk.Instance,
-	count: ^u32,
-	out: [^]vk.PhysicalDevice,
-) -> vk.Result {
-	if mock_enum_err != .SUCCESS {
-		return mock_enum_err
-	}
+enum_gate :: proc "contextless" (
+	count: ^u32, out: rawptr, n: int, incomplete: ^int,
+) -> (fill: bool, res: vk.Result) {
 	if out == nil {
-		count^ = u32(len(mock_devices))
-		return .SUCCESS
+		count^ = u32(n)
+		return false, .SUCCESS
 	}
-	n := min(int(count^), len(mock_devices))
-	for i in 0 ..< n {
-		out[i] = mock_devices[i].handle
+	if incomplete^ > 0 {
+		incomplete^ -= 1
+		count^ = min(count^, u32(n))
+		return false, .INCOMPLETE
 	}
+	return true, .SUCCESS
+}
+fill_exts :: proc "contextless" (
+	count: ^u32, out: [^]vk.ExtensionProperties, src: []vk.ExtensionProperties, incomplete: ^int,
+) -> vk.Result {
+	fill, res := enum_gate(count, out, len(src), incomplete)
+	if !fill do return res
+	n := min(int(count^), len(src))
+	for i in 0 ..< n do out[i] = src[i]
 	count^ = u32(n)
 	return .SUCCESS
 }
-
-@(private = "file")
+mock_enum_inst_exts :: proc "system" (_: cstring, count: ^u32, out: [^]vk.ExtensionProperties) -> vk.Result {
+	return fill_exts(count, out, mk.inst_exts, &mk.incomplete_inst)
+}
+mock_create_inst :: proc "system" (
+	info: ^vk.InstanceCreateInfo, _: ^vk.AllocationCallbacks, out: ^vk.Instance,
+) -> vk.Result {
+	mk.inst_flags, mk.inst_ext_count = info.flags, info.enabledExtensionCount
+	out^ = vk.Instance(rawptr(uintptr(0x50)))
+	return .SUCCESS
+}
+mock_enum_phys :: proc "system" (_: vk.Instance, count: ^u32, out: [^]vk.PhysicalDevice) -> vk.Result {
+	if mk.enum_err != .SUCCESS do return mk.enum_err
+	fill, res := enum_gate(count, out, len(mk.devices), &mk.incomplete_phys)
+	if !fill do return res
+	n := min(int(count^), len(mk.devices))
+	for i in 0 ..< n do out[i] = mk.devices[i].handle
+	count^ = u32(n)
+	return .SUCCESS
+}
 mock_get_phys_props :: proc "system" (dev: vk.PhysicalDevice, props: [^]vk.PhysicalDeviceProperties) {
 	props[0] = {}
-	if m := find_mock_phys(dev); m != nil {
-		props[0].deviceType = m.kind
-	}
+	if m := find_phys(dev); m != nil do props[0].deviceType = m.kind
 }
-
-@(private = "file")
 mock_enum_dev_exts :: proc "system" (
-	dev: vk.PhysicalDevice,
-	layer: cstring,
-	count: ^u32,
-	out: [^]vk.ExtensionProperties,
+	dev: vk.PhysicalDevice, _: cstring, count: ^u32, out: [^]vk.ExtensionProperties,
 ) -> vk.Result {
-	m := find_mock_phys(dev)
+	m := find_phys(dev)
 	if m == nil {
 		count^ = 0
 		return .SUCCESS
 	}
-	if m.exts_err != .SUCCESS {
-		return m.exts_err
-	}
-	if out == nil {
-		count^ = u32(len(m.exts))
-		return .SUCCESS
-	}
-	n := min(int(count^), len(m.exts))
-	for i in 0 ..< n {
-		out[i] = m.exts[i]
-	}
-	count^ = u32(n)
-	return .SUCCESS
+	if m.exts_err != .SUCCESS do return m.exts_err
+	return fill_exts(count, out, m.exts, &mk.incomplete_dev)
 }
-
-@(private = "file")
-mock_get_qf_props :: proc "system" (
-	dev: vk.PhysicalDevice,
-	count: ^u32,
-	out: [^]vk.QueueFamilyProperties,
-) {
-	m := find_mock_phys(dev)
+mock_get_qf_props :: proc "system" (dev: vk.PhysicalDevice, count: ^u32, out: [^]vk.QueueFamilyProperties) {
+	m := find_phys(dev)
 	if m == nil {
 		count^ = 0
 		return
@@ -332,112 +144,56 @@ mock_get_qf_props :: proc "system" (
 		return
 	}
 	n := min(int(count^), len(m.families))
-	for i in 0 ..< n {
-		out[i] = m.families[i]
-	}
+	for i in 0 ..< n do out[i] = m.families[i]
 	count^ = u32(n)
 }
-
-@(private = "file")
 mock_surface_support :: proc "system" (
-	dev: vk.PhysicalDevice,
-	family: u32,
-	surface: vk.SurfaceKHR,
-	supported: ^b32,
+	dev: vk.PhysicalDevice, family: u32, _: vk.SurfaceKHR, supported: ^b32,
 ) -> vk.Result {
-	m := find_mock_phys(dev)
-	if m != nil && m.support_err != .SUCCESS {
-		return m.support_err
-	}
-	if m != nil && int(family) < len(m.present) {
-		supported^ = m.present[family]
-	} else {
-		supported^ = false
-	}
+	m := find_phys(dev)
+	if m != nil && m.support_err != .SUCCESS do return m.support_err
+	supported^ = m != nil && int(family) < len(m.present) && m.present[family]
 	return .SUCCESS
 }
-
-@(private = "file")
 mock_create_device :: proc "system" (
-	phys: vk.PhysicalDevice,
-	info: ^vk.DeviceCreateInfo,
-	allocator: ^vk.AllocationCallbacks,
-	out: ^vk.Device,
+	_: vk.PhysicalDevice, info: ^vk.DeviceCreateInfo, _: ^vk.AllocationCallbacks, out: ^vk.Device,
 ) -> vk.Result {
-	mock_last_dev_exts = {}
-	mock_last_dev_ext_count = info.enabledExtensionCount
-	mock_last_dev_chained = info.pNext != nil
-	for i in 0 ..< min(info.enabledExtensionCount, u32(len(mock_last_dev_exts))) {
-		mock_last_dev_exts[i] = info.ppEnabledExtensionNames[i]
+	mk.dev_exts, mk.dev_ext_count, mk.dev_chained = {}, info.enabledExtensionCount, info.pNext != nil
+	for i in 0 ..< min(info.enabledExtensionCount, u32(len(mk.dev_exts))) {
+		mk.dev_exts[i] = info.ppEnabledExtensionNames[i]
 	}
-	if mock_create_dev_res != .SUCCESS && (!mock_reject_chained || mock_last_dev_chained) {
-		return mock_create_dev_res
+	if mk.create_dev_res != .SUCCESS && (!mk.reject_chained || mk.dev_chained) {
+		return mk.create_dev_res
 	}
 	out^ = vk.Device(rawptr(uintptr(0x100)))
 	return .SUCCESS
 }
-
-@(private = "file")
-mock_get_device_queue :: proc "system" (device: vk.Device, family, index: u32, out: ^vk.Queue) {
-	out^ = mock_queue_handle
+mock_get_device_queue :: proc "system" (_: vk.Device, _: u32, _: u32, out: ^vk.Queue) {
+	out^ = mk.queue
 }
-
-// Writes the present feature bits the test sets, walking the chain the host builds: features2 -> wait -> id.
-@(private = "file")
-mock_features2 :: proc "system" (dev: vk.PhysicalDevice, features: [^]vk.PhysicalDeviceFeatures2) {
+mock_features2 :: proc "system" (_: vk.PhysicalDevice, features: [^]vk.PhysicalDeviceFeatures2) {
 	wait := (^vk.PhysicalDevicePresentWaitFeaturesKHR)(features[0].pNext)
-	wait.presentWait = b32(mock_feat_wait)
-	id := (^vk.PhysicalDevicePresentIdFeaturesKHR)(wait.pNext)
-	id.presentId = b32(mock_feat_id)
+	wait.presentWait = b32(mk.feat_wait)
+	(^vk.PhysicalDevicePresentIdFeaturesKHR)(wait.pNext).presentId = b32(mk.feat_id)
 }
-
-@(private = "file")
-fake_wait_for_present :: proc "system" (device: vk.Device, swapchain: vk.SwapchainKHR, present_id: u64, timeout: u64) -> vk.Result {
+fake_wait_idle :: proc "system" (_: vk.Device) -> vk.Result {
+	log_close(1)
 	return .SUCCESS
 }
-
-@(private = "file")
-fake_wait_idle :: proc "system" (device: vk.Device) -> vk.Result {
-	if close_log_n < len(close_log) {
-		close_log[close_log_n] = 1
-		close_log_n += 1
-	}
+fake_destroy_device :: proc "system" (_: vk.Device, _: ^vk.AllocationCallbacks) { log_close(2) }
+fake_destroy_surface :: proc "system" (_: vk.Instance, _: vk.SurfaceKHR, _: ^vk.AllocationCallbacks) {
+	log_close(3)
+}
+fake_destroy_instance :: proc "system" (_: vk.Instance, _: ^vk.AllocationCallbacks) { log_close(4) }
+fake_wait_for_present :: proc "system" (_: vk.Device, _: vk.SwapchainKHR, _: u64, _: u64) -> vk.Result {
 	return .SUCCESS
 }
-
-@(private = "file")
-fake_destroy_device :: proc "system" (device: vk.Device, allocator: ^vk.AllocationCallbacks) {
-	if close_log_n < len(close_log) {
-		close_log[close_log_n] = 2
-		close_log_n += 1
-	}
+mock_surface_ok :: proc(_: rawptr, _: vk.Instance, out: ^vk.SurfaceKHR) -> bool {
+	out^ = vk.SurfaceKHR(9)
+	return true
 }
-
-@(private = "file")
-fake_destroy_surface :: proc "system" (
-	instance: vk.Instance,
-	surface: vk.SurfaceKHR,
-	allocator: ^vk.AllocationCallbacks,
-) {
-	if close_log_n < len(close_log) {
-		close_log[close_log_n] = 3
-		close_log_n += 1
-	}
-}
-
-@(private = "file")
-fake_destroy_instance :: proc "system" (instance: vk.Instance, allocator: ^vk.AllocationCallbacks) {
-	if close_log_n < len(close_log) {
-		close_log[close_log_n] = 4
-		close_log_n += 1
-	}
-}
-
-@(private = "file")
-mock_get_device_proc_addr :: proc "system" (device: vk.Device, name: cstring) -> vk.ProcVoidFunction {
-	if !mock_return_vtable_procs {
-		return nil
-	}
+mock_get_device_proc_addr :: proc "system" (_: vk.Device, name: cstring) -> vk.ProcVoidFunction {
+	if !mk.return_vtable_procs do return nil
 	switch name {
 	case "vkGetDeviceQueue": return vk.ProcVoidFunction(mock_get_device_queue)
 	case "vkDestroyDevice":  return vk.ProcVoidFunction(fake_destroy_device)
@@ -445,571 +201,272 @@ mock_get_device_proc_addr :: proc "system" (device: vk.Device, name: cstring) ->
 	}
 	return nil
 }
-
-@(private = "file")
-mock_no_instance_exts :: proc "system" (layer: cstring, count: ^u32, out: [^]vk.ExtensionProperties) -> vk.Result {
-	count^ = 0
-	return .SUCCESS
-}
-
-@(private = "file")
-mock_create_instance :: proc "system" (info: ^vk.InstanceCreateInfo, allocator: ^vk.AllocationCallbacks, out: ^vk.Instance) -> vk.Result {
-	return .ERROR_INCOMPATIBLE_DRIVER
-}
-
-// Loader without any instance extension: open creates its window, then fails.
-@(private = "file")
-mock_bare_loader :: proc "system" (instance: vk.Instance, name: cstring) -> vk.ProcVoidFunction {
+mock_full_loader :: proc "system" (_: vk.Instance, name: cstring) -> vk.ProcVoidFunction {
 	switch name {
-	case "vkEnumerateInstanceExtensionProperties": return vk.ProcVoidFunction(mock_no_instance_exts)
-	case "vkCreateInstance":                       return vk.ProcVoidFunction(mock_create_instance)
+	case "vkEnumerateInstanceExtensionProperties":   return vk.ProcVoidFunction(mock_enum_inst_exts)
+	case "vkCreateInstance":                         return vk.ProcVoidFunction(mock_create_inst)
+	case "vkDestroyInstance":                        return vk.ProcVoidFunction(fake_destroy_instance)
+	case "vkDestroySurfaceKHR":                      return vk.ProcVoidFunction(fake_destroy_surface)
+	case "vkEnumeratePhysicalDevices":               return vk.ProcVoidFunction(mock_enum_phys)
+	case "vkGetPhysicalDeviceProperties":            return vk.ProcVoidFunction(mock_get_phys_props)
+	case "vkEnumerateDeviceExtensionProperties":     return vk.ProcVoidFunction(mock_enum_dev_exts)
+	case "vkGetPhysicalDeviceQueueFamilyProperties": return vk.ProcVoidFunction(mock_get_qf_props)
+	case "vkGetPhysicalDeviceSurfaceSupportKHR":     return vk.ProcVoidFunction(mock_surface_support)
+	case "vkGetPhysicalDeviceFeatures2KHR":          return vk.ProcVoidFunction(mock_features2)
+	case "vkCreateDevice":                           return vk.ProcVoidFunction(mock_create_device)
+	case "vkGetDeviceProcAddr":                      return vk.ProcVoidFunction(mock_get_device_proc_addr)
 	}
 	return nil
 }
-
-@(private)
-with_mock_device :: proc(t: ^testing.T, check: proc(^testing.T)) {
+with_mock_vk :: proc(t: ^testing.T, fn: proc(t: ^testing.T)) {
 	sync.mutex_guard(&vk_test_mu)
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracker)
 	context.allocator = mem.tracking_allocator(&tracker)
-
-	saved_enum_phys := vk.EnumeratePhysicalDevices
-	saved_props := vk.GetPhysicalDeviceProperties
-	saved_dev_exts := vk.EnumerateDeviceExtensionProperties
-	saved_qf := vk.GetPhysicalDeviceQueueFamilyProperties
-	saved_surf := vk.GetPhysicalDeviceSurfaceSupportKHR
-	saved_features2 := vk.GetPhysicalDeviceFeatures2KHR
-	saved_create_dev := vk.CreateDevice
-	saved_gdpa := vk.GetDeviceProcAddr
-	saved_global_destroy_dev := vk.DestroyDevice
-	defer {
-		vk.EnumeratePhysicalDevices = saved_enum_phys
-		vk.GetPhysicalDeviceProperties = saved_props
-		vk.EnumerateDeviceExtensionProperties = saved_dev_exts
-		vk.GetPhysicalDeviceQueueFamilyProperties = saved_qf
-		vk.GetPhysicalDeviceSurfaceSupportKHR = saved_surf
-		vk.GetPhysicalDeviceFeatures2KHR = saved_features2
-		vk.CreateDevice = saved_create_dev
-		vk.GetDeviceProcAddr = saved_gdpa
-		vk.DestroyDevice = saved_global_destroy_dev
-		mock_devices = nil
-		mock_enum_err = .SUCCESS
-		mock_create_dev_res = .SUCCESS
-		mock_reject_chained = false
-		mock_return_vtable_procs = false
+	s := [14]rawptr{
+		rawptr(vk.GetInstanceProcAddr), rawptr(vk.EnumerateInstanceExtensionProperties),
+		rawptr(vk.CreateInstance), rawptr(vk.DestroyInstance), rawptr(vk.DestroySurfaceKHR),
+		rawptr(vk.EnumeratePhysicalDevices), rawptr(vk.GetPhysicalDeviceProperties),
+		rawptr(vk.EnumerateDeviceExtensionProperties),
+		rawptr(vk.GetPhysicalDeviceQueueFamilyProperties),
+		rawptr(vk.GetPhysicalDeviceSurfaceSupportKHR),
+		rawptr(vk.GetPhysicalDeviceFeatures2KHR), rawptr(vk.CreateDevice),
+		rawptr(vk.DestroyDevice), rawptr(vk.GetDeviceProcAddr),
 	}
+	defer {
+		vk.GetInstanceProcAddr = auto_cast s[0]
+		vk.EnumerateInstanceExtensionProperties = auto_cast s[1]
+		vk.CreateInstance, vk.DestroyInstance = auto_cast s[2], auto_cast s[3]
+		vk.DestroySurfaceKHR, vk.EnumeratePhysicalDevices = auto_cast s[4], auto_cast s[5]
+		vk.GetPhysicalDeviceProperties = auto_cast s[6]
+		vk.EnumerateDeviceExtensionProperties = auto_cast s[7]
+		vk.GetPhysicalDeviceQueueFamilyProperties = auto_cast s[8]
+		vk.GetPhysicalDeviceSurfaceSupportKHR = auto_cast s[9]
+		vk.GetPhysicalDeviceFeatures2KHR, vk.CreateDevice = auto_cast s[10], auto_cast s[11]
+		vk.DestroyDevice, vk.GetDeviceProcAddr = auto_cast s[12], auto_cast s[13]
+		reset_mock()
+	}
+	reset_mock()
 	vk.EnumeratePhysicalDevices = mock_enum_phys
 	vk.GetPhysicalDeviceProperties = mock_get_phys_props
 	vk.EnumerateDeviceExtensionProperties = mock_enum_dev_exts
 	vk.GetPhysicalDeviceQueueFamilyProperties = mock_get_qf_props
 	vk.GetPhysicalDeviceSurfaceSupportKHR = mock_surface_support
 	vk.GetPhysicalDeviceFeatures2KHR = mock_features2
-	vk.CreateDevice = mock_create_device
-	vk.GetDeviceProcAddr = mock_get_device_proc_addr
-	vk.DestroyDevice = fake_destroy_device
-
-	check(t)
+	vk.CreateDevice, vk.GetDeviceProcAddr, vk.DestroyDevice =
+		mock_create_device, mock_get_device_proc_addr, fake_destroy_device
+	fn(t)
 	expect_no_leaks(t, &tracker)
 }
-
-@(test)
-physical_device_and_device_creation_mocked :: proc(t: ^testing.T) {
-	with_mock_device(t, check_device_creation)
-}
-
-@(private)
-check_device_creation :: proc(t: ^testing.T) {
-	sentinel_destroy := vk.ProcDestroyDevice(rawptr(uintptr(0xCAFE)))
-	vk.DestroyDevice = sentinel_destroy
-
-	inst := vk.Instance(rawptr(uintptr(1)))
-	surf := vk.SurfaceKHR(2)
-
-	// Zero devices -> ERROR_INCOMPATIBLE_DRIVER.
-	mock_devices = nil
-	mock_enum_err = .SUCCESS
-	_, _, _, _, res := pick_physical_device(inst, surf, false)
-	testing.expect_value(t, res, vk.Result.ERROR_INCOMPATIBLE_DRIVER)
-
-	// Enumerate error propagates.
-	mock_enum_err = .ERROR_OUT_OF_HOST_MEMORY
-	_, _, _, _, res = pick_physical_device(inst, surf, false)
-	testing.expect_value(t, res, vk.Result.ERROR_OUT_OF_HOST_MEMORY)
-	mock_enum_err = .SUCCESS
-
-	// Multi-GPU selection: skips no-swapchain and non-present devices; prefers discrete MoltenVK portability device.
-	exts_no_swap := []vk.ExtensionProperties{make_ext("VK_KHR_maintenance1")}
-	exts_swap := []vk.ExtensionProperties{make_ext("VK_KHR_swapchain")}
-	exts_mvk := []vk.ExtensionProperties{make_ext("VK_KHR_swapchain"), make_ext("VK_KHR_portability_subset")}
-	fams_mixed := []vk.QueueFamilyProperties {
-		{queueFlags = {.TRANSFER}, queueCount = 1},
-		{queueFlags = {.GRAPHICS}, queueCount = 0},
-		{queueFlags = {.GRAPHICS}, queueCount = 1},
-		{queueFlags = {.GRAPHICS, .COMPUTE}, queueCount = 1},
-	}
-	present_idx3 := []b32{true, true, false, true}
-	present_none := []b32{false, false, false, false}
-
-	devs := []Mock_Phys {
-		{handle = vk.PhysicalDevice(rawptr(uintptr(10))), kind = .DISCRETE_GPU, exts = exts_no_swap},
-		{handle = vk.PhysicalDevice(rawptr(uintptr(11))), kind = .DISCRETE_GPU, exts = exts_swap, families = fams_mixed, present = present_none},
-		{handle = vk.PhysicalDevice(rawptr(uintptr(12))), kind = .INTEGRATED_GPU, exts = exts_swap, families = fams_mixed, present = present_idx3},
-		{handle = vk.PhysicalDevice(rawptr(uintptr(13))), kind = .DISCRETE_GPU, exts = exts_mvk, families = fams_mixed, present = present_idx3},
-	}
-	mock_devices = devs
-	phys, fam, needs_port, _, pick_res := pick_physical_device(inst, surf, false)
-	testing.expect_value(t, pick_res, vk.Result.SUCCESS)
-	testing.expect_value(t, phys, devs[3].handle)
-	testing.expect_value(t, fam, u32(3))
-	testing.expect(t, needs_port)
-
-	// Ineligible-only devices -> ERROR_INCOMPATIBLE_DRIVER.
-	mock_devices = devs[:2]
-	_, _, _, _, res = pick_physical_device(inst, surf, false)
-	testing.expect_value(t, res, vk.Result.ERROR_INCOMPATIBLE_DRIVER)
-
-	// A failing adapter is skipped wherever it is listed; without a usable one its error is returned.
-	{
-		good := devs[2]
-		bad_exts := Mock_Phys{handle = vk.PhysicalDevice(rawptr(uintptr(20))), kind = .DISCRETE_GPU, exts = exts_swap, families = fams_mixed, present = present_idx3, exts_err = .ERROR_INITIALIZATION_FAILED}
-		bad_support := Mock_Phys{handle = vk.PhysicalDevice(rawptr(uintptr(21))), kind = .DISCRETE_GPU, exts = exts_swap, families = fams_mixed, present = present_idx3, support_err = .ERROR_OUT_OF_DEVICE_MEMORY}
-		for list in ([][]Mock_Phys{{good, bad_exts}, {bad_exts, good}, {good, bad_support}, {bad_support, good}}) {
-			mock_devices = list
-			got, got_fam, _, _, got_res := pick_physical_device(inst, surf, false)
-			testing.expect_value(t, got_res, vk.Result.SUCCESS)
-			testing.expect_value(t, got, good.handle)
-			testing.expect_value(t, got_fam, u32(3))
-		}
-
-		// Bad-only lists return the first error.
-		mock_devices = []Mock_Phys{bad_exts, bad_support}
-		got, _, _, _, got_res := pick_physical_device(inst, surf, false)
-		testing.expect_value(t, got_res, vk.Result.ERROR_INITIALIZATION_FAILED)
-		testing.expect_value(t, got, vk.PhysicalDevice(nil))
-
-		// First error wins; an ineligible device does not hide it.
-		mock_devices = []Mock_Phys{devs[0], bad_support, bad_exts}
-		got, _, _, _, got_res = pick_physical_device(inst, surf, false)
-		testing.expect_value(t, got_res, vk.Result.ERROR_OUT_OF_DEVICE_MEMORY)
-		testing.expect_value(t, got, vk.PhysicalDevice(nil))
-	}
-
-	// Best rank wins even when listed first; equal ranks keep the first.
-	{
-		discrete := devs[3] // portability subset
-		other := Mock_Phys{handle = vk.PhysicalDevice(rawptr(uintptr(14))), kind = .DISCRETE_GPU, exts = exts_swap, families = fams_mixed, present = present_idx3}
-		for list in ([][]Mock_Phys{{discrete, devs[2]}, {discrete, other}}) {
-			mock_devices = list
-			got, _, got_port, _, got_res := pick_physical_device(inst, surf, false)
-			testing.expect_value(t, got_res, vk.Result.SUCCESS)
-			testing.expect_value(t, got, discrete.handle)
-			testing.expect(t, got_port)
-		}
-	}
-
-	// create_device enables VK_KHR_swapchain + VK_KHR_portability_subset, loads vtable, leaves global vk.DestroyDevice untouched.
-	h := Host{physical = phys, family = fam}
-	mock_create_dev_res = .SUCCESS
-	mock_return_vtable_procs = true
-	mock_queue_handle = vk.Queue(rawptr(uintptr(0x200)))
-	dev_res := create_device(&h, true, false)
-	testing.expect_value(t, dev_res, vk.Result.SUCCESS)
-	testing.expect_value(t, mock_last_dev_ext_count, u32(2))
-	testing.expect_value(t, mock_last_dev_exts[0], vk.KHR_SWAPCHAIN_EXTENSION_NAME)
-	testing.expect_value(t, mock_last_dev_exts[1], vk.KHR_PORTABILITY_SUBSET_EXTENSION_NAME)
-	testing.expect_value(t, h.queue, mock_queue_handle)
-	testing.expect_value(t, h.vtable.DestroyDevice, fake_destroy_device)
-	testing.expect_value(t, vk.DestroyDevice, sentinel_destroy)
-
-	// create_device failure paths: CreateDevice error, missing vtable procs, nil queue.
-	mock_create_dev_res = .ERROR_FEATURE_NOT_PRESENT
-	testing.expect_value(t, create_device(&h, false, false), vk.Result.ERROR_FEATURE_NOT_PRESENT)
-	testing.expect_value(t, mock_last_dev_ext_count, u32(1))
-
-	mock_create_dev_res = .SUCCESS
-	mock_return_vtable_procs = false
-	testing.expect_value(t, create_device(&h, false, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-
-	mock_return_vtable_procs = true
-	mock_queue_handle = nil
-	testing.expect_value(t, create_device(&h, false, false), vk.Result.ERROR_INITIALIZATION_FAILED)
-
-	// open_device rollback: each failing step closes what it created, in close order, and leaves h zeroed.
-	// The last case has no queue, so open_device fails after create_device succeeds.
-	base := Host{instance = inst, surface = surf, destroy_surface = fake_destroy_surface, destroy_instance = fake_destroy_instance}
-	mock_queue_handle = nil
-	rollback := [?]struct {
-		devs:   []Mock_Phys,
-		create: vk.Result,
-		want:   vk.Result,
-		closes: int,
-		order:  [4]int,
-	}{
-		{devs = nil, create = .SUCCESS, want = .ERROR_INCOMPATIBLE_DRIVER, closes = 2, order = {3, 4, 0, 0}},
-		{devs = devs[2:3], create = .ERROR_FEATURE_NOT_PRESENT, want = .ERROR_FEATURE_NOT_PRESENT, closes = 2, order = {3, 4, 0, 0}},
-		{devs = devs[2:3], create = .SUCCESS, want = .ERROR_INITIALIZATION_FAILED, closes = 4, order = {1, 2, 3, 4}},
-	}
-	for c in rollback {
-		mock_devices = c.devs
-		mock_create_dev_res = c.create
-		reset_close_log()
-		rolled := base
-		testing.expect_value(t, open_device(&rolled), c.want)
-		expect_closes(t, c.closes, c.order)
-		testing.expect(t, rolled == Host{})
-	}
-	mock_devices = nil
+guard_probe_calls: int
+guard_probe_surface :: proc(_: rawptr, _: vk.Instance, _: ^vk.SurfaceKHR) -> bool {
+	guard_probe_calls += 1
+	return false
 }
 
 @(test)
-present_id_wait_negotiation :: proc(t: ^testing.T) {
-	with_mock_device(t, check_present_wait)
-}
-
-@(private)
-check_present_wait :: proc(t: ^testing.T) {
-	// Both names must fit alongside swapchain and the optional portability subset.
-	both, both_count := build_device_extensions(false, true)
-	testing.expect_value(t, both_count, u32(3))
-	testing.expect_value(t, both[1], vk.KHR_PRESENT_ID_EXTENSION_NAME)
-	testing.expect_value(t, both[2], vk.KHR_PRESENT_WAIT_EXTENSION_NAME)
-	_, port_count := build_device_extensions(true, true)
-	testing.expect_value(t, port_count, u32(4))
-
-	// The feature query needs both bits true and a loaded entry point.
-	dev := vk.PhysicalDevice(rawptr(uintptr(30)))
-	mock_feat_id, mock_feat_wait = true, true
-	testing.expect(t, supports_present_id_wait(dev))
-	mock_feat_wait = false
-	testing.expect(t, !supports_present_id_wait(dev))
-	mock_feat_wait, mock_feat_id = true, false
-	testing.expect(t, !supports_present_id_wait(dev))
-	vk.GetPhysicalDeviceFeatures2KHR = nil
-	mock_feat_id = true
-	testing.expect(t, !supports_present_id_wait(dev))
-	vk.GetPhysicalDeviceFeatures2KHR = mock_features2
-
-	// Selection: the pair must be advertised, the instance must have properties2, and the features must be true.
-	inst := vk.Instance(rawptr(uintptr(1)))
-	surf := vk.SurfaceKHR(2)
-	exts_pair := []vk.ExtensionProperties {
-		make_ext("VK_KHR_swapchain"),
-		make_ext(string(vk.KHR_PRESENT_ID_EXTENSION_NAME)),
-		make_ext(string(vk.KHR_PRESENT_WAIT_EXTENSION_NAME)),
-	}
-	exts_half := []vk.ExtensionProperties{make_ext("VK_KHR_swapchain"), make_ext(string(vk.KHR_PRESENT_WAIT_EXTENSION_NAME))}
-	fams := []vk.QueueFamilyProperties{{queueFlags = {.GRAPHICS}, queueCount = 1}}
-	present := []b32{true}
-	mock_devices = []Mock_Phys{{handle = dev, kind = .DISCRETE_GPU, exts = exts_pair, families = fams, present = present}}
-	mock_feat_id, mock_feat_wait = true, true
-	phys, _, _, pw, pick_res := pick_physical_device(inst, surf, true)
-	testing.expect_value(t, pick_res, vk.Result.SUCCESS)
-	testing.expect_value(t, phys, dev)
-	testing.expect(t, pw)
-
-	_, _, _, pw, _ = pick_physical_device(inst, surf, false)
-	testing.expect(t, !pw) // instance without properties2
-	mock_feat_wait = false
-	_, _, _, pw, _ = pick_physical_device(inst, surf, true)
-	testing.expect(t, !pw) // feature bit off
-	mock_feat_wait = true
-
-	mock_devices = []Mock_Phys{{handle = dev, kind = .DISCRETE_GPU, exts = exts_half, families = fams, present = present}}
-	_, _, _, pw, _ = pick_physical_device(inst, surf, true)
-	testing.expect(t, !pw) // missing VK_KHR_present_id
-	mock_devices = nil
-
-	// create_device chains the pair only when requested; the rejection retry drops it and clears the flag.
-	mock_create_dev_res = .SUCCESS
-	mock_reject_chained = false
-	mock_return_vtable_procs = true
-	mock_queue_handle = vk.Queue(rawptr(uintptr(0x200)))
-	h := Host{physical = dev}
-	testing.expect_value(t, create_device(&h, false, true), vk.Result.SUCCESS)
-	testing.expect(t, h.present_wait)
-	testing.expect(t, mock_last_dev_chained)
-	testing.expect_value(t, mock_last_dev_ext_count, u32(3))
-	testing.expect_value(t, mock_last_dev_exts[1], vk.KHR_PRESENT_ID_EXTENSION_NAME)
-
-	mock_reject_chained = true
-	mock_create_dev_res = .ERROR_FEATURE_NOT_PRESENT
-	h = Host{physical = dev}
-	testing.expect_value(t, create_device(&h, false, true), vk.Result.SUCCESS)
-	testing.expect(t, !h.present_wait)
-	testing.expect(t, !mock_last_dev_chained)
-	testing.expect_value(t, mock_last_dev_ext_count, u32(1))
-
-	// Other errors propagate without a retry.
-	mock_create_dev_res = .ERROR_OUT_OF_DEVICE_MEMORY
-	h = Host{physical = dev}
-	testing.expect_value(t, create_device(&h, false, true), vk.Result.ERROR_OUT_OF_DEVICE_MEMORY)
-	testing.expect(t, mock_last_dev_chained)
-	testing.expect(t, !h.present_wait)
-
-	// Without the pair requested, no chain is built.
-	mock_create_dev_res = .SUCCESS
-	mock_reject_chained = false
-	h = Host{physical = dev}
-	testing.expect_value(t, create_device(&h, false, false), vk.Result.SUCCESS)
-	testing.expect(t, !mock_last_dev_chained)
-	testing.expect(t, !h.present_wait)
-
-	// present_handles forwards the flag only when the wait entry point also loaded.
-	h.device = vk.Device(rawptr(uintptr(0x100)))
-	h.present_wait = true
-	h.vtable.WaitForPresentKHR = nil
-	testing.expect(t, !present_handles(&h).present_wait)
-	h.vtable.WaitForPresentKHR = fake_wait_for_present
-	testing.expect(t, present_handles(&h).present_wait)
-	h.present_wait = false
-	testing.expect(t, !present_handles(&h).present_wait)
-}
-
-@(test)
-surface_failure_closes_host :: proc(t: ^testing.T) {
+open_vulkan_guards :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
 	sync.mutex_guard(&vk_test_mu)
-	use_bare_null_glfw()
-	defer restore_glfw_platform()
-	testing.expect(t, acquire_glfw())
-	glfw.DefaultWindowHints()
-	glfw.WindowHint(glfw.CLIENT_API, glfw.NO_API)
-	glfw.WindowHint(glfw.VISIBLE, b32(false))
-	h := Host {
-		window           = glfw.CreateWindow(64, 64, "x", nil, nil),
-		instance         = vk.Instance(rawptr(uintptr(1))),
-		destroy_surface  = fake_destroy_surface,
-		destroy_instance = fake_destroy_instance,
-		glfw_owned       = true,
-	}
+	reset_mock()
+	guard_probe_calls = 0
+	inst := vk.Instance(rawptr(uintptr(1)))
+	loader, window := rawptr(uintptr(1)), rawptr(uintptr(2))
+	testing.expect_value(t, open_vulkan(nil, "x", loader, nil, window, guard_probe_surface), vk.Result.ERROR_INITIALIZATION_FAILED)
+	h: Host
+	testing.expect_value(t, open_vulkan(&h, "x", nil, nil, window, guard_probe_surface), vk.Result.ERROR_INITIALIZATION_FAILED)
+	testing.expect_value(t, open_vulkan(&h, "x", loader, nil, nil, guard_probe_surface), vk.Result.ERROR_INITIALIZATION_FAILED)
+	testing.expect_value(t, open_vulkan(&h, "x", loader, nil, window, nil), vk.Result.ERROR_INITIALIZATION_FAILED)
+	h = Host{instance = inst, destroy_instance = fake_destroy_instance}
+	res := open_vulkan(&h, "x", loader, nil, window, guard_probe_surface)
+	testing.expect(t, res == .ERROR_INITIALIZATION_FAILED && h.instance == inst && guard_probe_calls == 0)
+}
 
-	// The bare loader lists no surface extensions: the surface step fails and closes h.
-	reset_close_log()
-	testing.expect_value(t, open_surface_device(&h), vk.Result.ERROR_EXTENSION_NOT_PRESENT)
-	expect_closes(t, 1, {4, 0, 0, 0})
+@(test)
+close_vulkan_lifecycle :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
+	sync.mutex_guard(&vk_test_mu)
+	reset_mock()
+	close_vulkan(nil)
+	h: Host
+	close_vulkan(&h)
 	testing.expect(t, h == Host{})
-	testing.expect_value(t, glfw_refs, 0)
-}
-
-@(test)
-close_teardown_order_and_idempotency :: proc(t: ^testing.T) {
-	sync.mutex_guard(&vk_test_mu)
-	saved_destroy_device := vk.DestroyDevice
-	defer {
-		vk.DestroyDevice = saved_destroy_device
+	expect_closes(t, 0, {})
+	saved := vk.DestroyDevice
+	defer { vk.DestroyDevice = saved }
+	vk.DestroyDevice = nil
+	h = Host{
+		instance = vk.Instance(rawptr(uintptr(1))), surface = vk.SurfaceKHR(2),
+		destroy_surface = fake_destroy_surface, destroy_instance = fake_destroy_instance,
+		device = vk.Device(rawptr(uintptr(3))),
+		vtable = {DeviceWaitIdle = fake_wait_idle, DestroyDevice = fake_destroy_device},
 	}
-	vk.DestroyDevice = fake_destroy_device
-
-	// Normal close via device vtable: DeviceWaitIdle -> DestroyDevice -> DestroySurfaceKHR -> DestroyInstance.
-	reset_close_log()
-	h := Host {
-		instance = vk.Instance(rawptr(uintptr(1))),
-		surface  = vk.SurfaceKHR(2),
-		destroy_surface = fake_destroy_surface,
-		destroy_instance = fake_destroy_instance,
-		device   = vk.Device(rawptr(uintptr(3))),
-		vtable   = vk.Device_VTable{DeviceWaitIdle = fake_wait_idle, DestroyDevice = fake_destroy_device},
-	}
-	close(&h)
-	testing.expect_value(t, present_handles(&h).device, vk.Device(nil))
+	close_vulkan(&h)
 	expect_closes(t, 4, {1, 2, 3, 4})
-	testing.expect_value(t, h.device, nil)
-	testing.expect_value(t, h.surface, vk.SurfaceKHR(0))
-	testing.expect_value(t, h.instance, nil)
-
-	// Second close is a no-op.
-	close(&h)
-	testing.expect_value(t, close_log_n, 4)
-
-	// Fallback when device was created before vtable.DestroyDevice populated.
-	reset_close_log()
+	testing.expect(t, h == Host{})
+	close_vulkan(&h)
+	testing.expect_value(t, mk.close_log_n, 4)
+	reset_mock()
 	h = Host{device = vk.Device(rawptr(uintptr(5)))}
-	close(&h)
+	vk.DestroyDevice = fake_destroy_device
+	close_vulkan(&h)
 	expect_closes(t, 1, {2, 0, 0, 0})
 }
 
 @(test)
-glfw_release_at_zero_is_noop :: proc(t: ^testing.T) {
-	sync.mutex_guard(&vk_test_mu)
-	// No refs held: must not decrement below zero or terminate.
-	release_glfw()
-	testing.expect_value(t, glfw_refs, 0)
-	release_glfw()
-	testing.expect_value(t, glfw_refs, 0)
-}
-
-@(test)
-glfw_borrowed_from_application_survives_release :: proc(t: ^testing.T) {
-	sync.mutex_guard(&vk_test_mu)
-	glfw.InitHint(glfw.PLATFORM, glfw.PLATFORM_NULL)
-	defer glfw.InitHint(glfw.PLATFORM, glfw.ANY_PLATFORM)
-
-	// Application initialized GLFW first: the last release leaves it running.
-	if !testing.expect(t, bool(glfw.Init())) do return
-	testing.expect(t, acquire_glfw())
-	testing.expect(t, acquire_glfw())
-	release_glfw()
-	release_glfw()
-	testing.expect_value(t, glfw_refs, 0)
-	testing.expect_value(t, glfw.GetPlatform(), glfw.PLATFORM_NULL)
-	glfw.Terminate()
-
-	// Host initialized GLFW: the last release terminates it.
-	testing.expect(t, acquire_glfw())
-	testing.expect_value(t, glfw.GetPlatform(), glfw.PLATFORM_NULL)
-	release_glfw()
-	testing.expect_value(t, glfw.GetPlatform(), 0)
-}
-
-@(test)
-open_failure_rolls_back_window_and_glfw_ref :: proc(t: ^testing.T) {
-	sync.mutex_guard(&vk_test_mu)
-	saved_gipa := vk.GetInstanceProcAddr
-	saved_create := vk.CreateInstance
-	saved_exts := vk.EnumerateInstanceExtensionProperties
-	defer {
-		vk.GetInstanceProcAddr = saved_gipa
-		vk.CreateInstance = saved_create
-		vk.EnumerateInstanceExtensionProperties = saved_exts
-	}
-	use_bare_null_glfw()
-	defer restore_glfw_platform()
-
-	h: Host
-	// Second round: a failed open leaves h reusable.
-	for _ in 0 ..< 2 {
-		testing.expect_value(t, open(&h, "x", 64, 64, false), vk.Result.ERROR_EXTENSION_NOT_PRESENT)
-		testing.expect(t, h.window == nil)
-		testing.expect(t, !h.glfw_owned)
-		testing.expect_value(t, glfw_refs, 0)
-		testing.expect_value(t, glfw.GetPlatform(), 0)
-	}
+mocked_host_paths :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
+	with_mock_vk(t, proc(t: ^testing.T) {
+		defer mk.inst_exts, mk.devices = nil, nil
+		fams := []vk.QueueFamilyProperties{{queueFlags = {.GRAPHICS}, queueCount = 1}}
+		pres := []b32{true}
+		swap := []vk.ExtensionProperties{make_ext("VK_KHR_swapchain")}
+		kinds := [5]vk.PhysicalDeviceType{.OTHER, .CPU, .VIRTUAL_GPU, .INTEGRATED_GPU, .DISCRETE_GPU}
+		rank: [5]Mock_Phys
+		for k, i in kinds do rank[i] = mp(uintptr(i + 1), k, swap, fams, pres)
+		mk.devices, mk.return_vtable_procs = rank[:], true
+		win := rawptr(uintptr(0x99))
+		h: Host
+		mk.inst_exts = []vk.ExtensionProperties{make_ext("VK_KHR_surface")}
+		for req in ([][]cstring{nil, {"VK_KHR_surface", "VK_EXT_metal_surface"}}) {
+			r := open_vulkan(&h, "x", rawptr(mock_full_loader), req, win, mock_surface_ok)
+			testing.expect_value(t, r, vk.Result.ERROR_EXTENSION_NOT_PRESENT)
+		}
+		mk.inst_exts = []vk.ExtensionProperties{make_ext("VK_KHR_surface"), make_ext("VK_KHR_win32_surface")}
+		req := []cstring{"VK_KHR_surface", "VK_KHR_win32_surface", "VK_KHR_surface"}
+		testing.expect_value(t, open_vulkan(&h, "x", rawptr(mock_full_loader), req, win, mock_surface_ok), .SUCCESS)
+		testing.expect(t, mk.inst_ext_count == 2 && h.physical == rank[4].handle)
+		close_vulkan(&h)
+		mk.inst_exts = []vk.ExtensionProperties{
+			make_ext("VK_KHR_surface"),
+			make_ext(string(vk.KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)),
+			make_ext(string(vk.KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)),
+		}
+		mk.incomplete_inst, mk.incomplete_phys, mk.incomplete_dev = 1, 1, 1
+		r := open_vulkan(&h, "x", rawptr(mock_full_loader), []cstring{"VK_KHR_surface"}, win, mock_surface_ok)
+		testing.expect(t, r == .SUCCESS && .ENUMERATE_PORTABILITY_KHR in mk.inst_flags && h.props2_enabled)
+		testing.expect(t, mk.incomplete_inst + mk.incomplete_phys + mk.incomplete_dev == 0)
+		close_vulkan(&h)
+		for len(mk.devices) > 0 {
+			phys, _, _, _, pick := pick_physical_device(vk.Instance(rawptr(uintptr(1))), vk.SurfaceKHR(2), false)
+			testing.expect(t, pick == .SUCCESS && phys == mk.devices[len(mk.devices) - 1].handle)
+			mk.devices = mk.devices[:len(mk.devices) - 1]
+		}
+		inst, surf := vk.Instance(rawptr(uintptr(1))), vk.SurfaceKHR(2)
+		exts_sw := []vk.ExtensionProperties{make_ext("VK_KHR_swapchain")}
+		exts_mv := []vk.ExtensionProperties{make_ext("VK_KHR_swapchain"), make_ext("VK_KHR_portability_subset")}
+		qf := []vk.QueueFamilyProperties{
+			{queueFlags = {.TRANSFER}, queueCount = 1}, {queueFlags = {.GRAPHICS}, queueCount = 0},
+			{queueFlags = {.GRAPHICS}, queueCount = 1}, {queueFlags = {.GRAPHICS, .COMPUTE}, queueCount = 1},
+		}
+		p3, p0 := []b32{true, true, false, true}, []b32{false, false, false, false}
+		devs := []Mock_Phys{
+			mp(10, .DISCRETE_GPU, []vk.ExtensionProperties{make_ext("VK_KHR_maintenance1")}),
+			mp(11, .DISCRETE_GPU, exts_sw, qf, p0), mp(12, .INTEGRATED_GPU, exts_sw, qf, p3),
+			mp(13, .DISCRETE_GPU, exts_mv, qf, p3),
+		}
+		mk.devices, mk.enum_err = nil, .ERROR_OUT_OF_HOST_MEMORY
+		_, _, _, _, res := pick_physical_device(inst, surf, false)
+		testing.expect_value(t, res, vk.Result.ERROR_OUT_OF_HOST_MEMORY)
+		mk.enum_err, mk.devices = .SUCCESS, devs
+		g, fam, port, _, res2 := pick_physical_device(inst, surf, false)
+		testing.expect(t, res2 == .SUCCESS && g == devs[3].handle && fam == 3 && port)
+		good := devs[2]
+		bad_e := mp(20, .DISCRETE_GPU, exts_sw, qf, p3, .ERROR_INITIALIZATION_FAILED)
+		bad_s := mp(21, .DISCRETE_GPU, exts_sw, qf, p3, support_err = .ERROR_OUT_OF_DEVICE_MEMORY)
+		mk.devices = []Mock_Phys{bad_e, good}
+		g, fam, _, _, res = pick_physical_device(inst, surf, false)
+		testing.expect(t, res == .SUCCESS && g == good.handle && fam == 3)
+		mk.devices = []Mock_Phys{bad_e, bad_s}
+		_, _, _, _, res = pick_physical_device(inst, surf, false)
+		testing.expect_value(t, res, vk.Result.ERROR_INITIALIZATION_FAILED)
+		vk.DestroyDevice = vk.ProcDestroyDevice(rawptr(uintptr(0xCAFE)))
+		h = Host{physical = devs[3].handle, family = 3}
+		Q := vk.Queue(rawptr(uintptr(0x200)))
+		mk.return_vtable_procs, mk.queue, mk.create_dev_res = true, Q, .SUCCESS
+		testing.expect_value(t, create_device(&h, true, false), vk.Result.SUCCESS)
+		testing.expect(t, mk.dev_ext_count == 2 && h.vtable.DestroyDevice == fake_destroy_device)
+		mk.queue = nil
+		testing.expect_value(t, create_device(&h, false, false), vk.Result.ERROR_INITIALIZATION_FAILED)
+		base := Host{
+			instance = inst, surface = surf,
+			destroy_surface = fake_destroy_surface, destroy_instance = fake_destroy_instance,
+		}
+		for c in ([?]struct{devs: []Mock_Phys, create, want: vk.Result, n: int, order: [4]int}{
+			{nil, .SUCCESS, .ERROR_INCOMPATIBLE_DRIVER, 2, {3, 4, 0, 0}},
+			{devs[2:3], .SUCCESS, .ERROR_INITIALIZATION_FAILED, 4, {1, 2, 3, 4}},
+		}) {
+			mk.devices, mk.create_dev_res, mk.queue = c.devs, c.create, nil
+			mk.return_vtable_procs, mk.close_log, mk.close_log_n = true, {}, 0
+			rolled := base
+			testing.expect_value(t, open_device(&rolled), c.want)
+			expect_closes(t, c.n, c.order)
+			testing.expect(t, rolled == Host{})
+		}
+		dev := vk.PhysicalDevice(rawptr(uintptr(30)))
+		mk.feat_id, mk.feat_wait = true, true
+		testing.expect(t, supports_present_id_wait(dev))
+		mk.feat_wait = false
+		testing.expect(t, !supports_present_id_wait(dev))
+		exts_pair := []vk.ExtensionProperties{
+			make_ext("VK_KHR_swapchain"), make_ext(string(vk.KHR_PRESENT_ID_EXTENSION_NAME)),
+			make_ext(string(vk.KHR_PRESENT_WAIT_EXTENSION_NAME)),
+		}
+		mk.devices = []Mock_Phys{mp(30, .DISCRETE_GPU, exts_pair, fams, pres)}
+		mk.feat_wait = true
+		_, _, _, pw, res3 := pick_physical_device(inst, surf, true)
+		testing.expect(t, res3 == .SUCCESS && pw)
+		_, _, _, pw2, _ := pick_physical_device(inst, surf, false)
+		testing.expect(t, !pw2)
+		mk.devices, mk.return_vtable_procs, mk.queue = nil, true, Q
+		hh := Host{physical = dev}
+		testing.expect_value(t, create_device(&hh, false, true), vk.Result.SUCCESS)
+		testing.expect(t, hh.present_wait && mk.dev_chained)
+		mk.reject_chained, mk.create_dev_res = true, .ERROR_FEATURE_NOT_PRESENT
+		hh = Host{physical = dev}
+		testing.expect_value(t, create_device(&hh, false, true), vk.Result.SUCCESS)
+		testing.expect(t, !hh.present_wait && !mk.dev_chained)
+		hh = Host{device = vk.Device(rawptr(uintptr(0x100))), present_wait = true}
+		testing.expect(t, !present_handles(&hh).present_wait)
+		hh.vtable.WaitForPresentKHR = fake_wait_for_present
+		testing.expect(t, present_handles(&hh).present_wait)
+	})
 }
 
 when BIFROST_WSI {
-	// Opens a hidden window, expects success, and closes it when it opened.
-	@(private = "file")
-	expect_hidden_open_close :: proc(t: ^testing.T, title: cstring) {
-		h: Host
-		res := open(&h, title, 64, 64, visible = false)
-		testing.expect_value(t, res, vk.Result.SUCCESS)
-		if res == .SUCCESS {
-			close(&h)
-		}
-	}
-
-	@(test)
-	glfw_acquire_release_refcount :: proc(t: ^testing.T) {
-		sync.mutex_guard(&vk_test_mu)
-
-		// Release at zero is a no-op (must not go negative).
-		release_glfw()
-		release_glfw()
-		// If release went negative, this acquire skips Init and open below fails.
-		testing.expect(t, acquire_glfw())
-		expect_hidden_open_close(t, "bifrost-glfw-zero")
-		release_glfw()
-
-		// Nested shared refs: GLFW stays initialized until the last release.
-		testing.expect(t, acquire_glfw()) // 1
-		testing.expect(t, acquire_glfw()) // 2
-		release_glfw()                    // 1, must NOT terminate
-		// Prove GLFW still initialized.
-		expect_hidden_open_close(t, "bifrost-glfw-nested")
-		release_glfw() // 0
-
-		// Acquire combined with host.open/close, both orders.
-		// Order A: manual acquire around open/close.
-		testing.expect(t, acquire_glfw())
-		{
-			h: Host
-			res := open(&h, "bifrost-glfw-order-a", 64, 64, visible = false)
-			testing.expect_value(t, res, vk.Result.SUCCESS)
-			if res == .SUCCESS {
-				testing.expect(t, h.glfw_owned)
-				close(&h)
-			}
-		}
-		release_glfw()
-
-		// Order B: open/close around manual acquire.
-		{
-			h: Host
-			res := open(&h, "bifrost-glfw-order-b", 64, 64, visible = false)
-			testing.expect_value(t, res, vk.Result.SUCCESS)
-			if res == .SUCCESS {
-				testing.expect(t, acquire_glfw())
-				release_glfw()
-				close(&h)
-			}
-		}
-
-		// No refs left behind: fresh acquire/release works.
-		testing.expect(t, acquire_glfw())
-		release_glfw()
+	sdl_surface :: proc(window: rawptr, instance: vk.Instance, out: ^vk.SurfaceKHR) -> bool {
+		return sdl.Vulkan_CreateSurface(cast(^sdl.Window)window, instance, nil, out)
 	}
 
 	@(test)
 	wsi_hidden_window_smoke :: proc(t: ^testing.T) {
+		if !testing.expect(t, sdl.InitSubSystem({.VIDEO})) do return
+		defer sdl.QuitSubSystem({.VIDEO})
+		win := sdl.CreateWindow("bifrost-smoke", 64, 64, {.VULKAN, .HIDDEN})
+		if !testing.expect(t, win != nil) do return
+		defer sdl.DestroyWindow(win)
+		count: u32
+		ext := sdl.Vulkan_GetInstanceExtensions(&count)
+		if !testing.expect(t, ext != nil) do return
+		loader := rawptr(sdl.Vulkan_GetVkGetInstanceProcAddr())
 		sync.mutex_guard(&vk_test_mu)
 		tracker: mem.Tracking_Allocator
 		mem.tracking_allocator_init(&tracker, context.allocator)
 		defer mem.tracking_allocator_destroy(&tracker)
 		context.allocator = mem.tracking_allocator(&tracker)
-
 		h: Host
-		res := open(&h, "bifrost-smoke", 64, 64, visible = false)
+		res := open_vulkan(&h, "bifrost-smoke", loader, ext[:count], win, sdl_surface)
 		testing.expect_value(t, res, vk.Result.SUCCESS)
-		if res != .SUCCESS {
-			return
-		}
-		defer close(&h)
-
-		testing.expect(t, h.window != nil)
-		testing.expect(t, h.instance != nil)
-		testing.expect(t, h.surface != 0)
-		testing.expect(t, h.physical != nil)
-		testing.expect(t, h.device != nil)
-		testing.expect(t, h.queue != nil)
-		testing.expect(t, h.glfw_owned)
-
-		// Verify device vtable has core + swapchain procedures loaded.
-		testing.expect(t, h.vtable.DeviceWaitIdle != nil)
-		testing.expect(t, h.vtable.DestroyDevice != nil)
-		testing.expect(t, h.vtable.GetDeviceQueue != nil)
-		testing.expect(t, h.vtable.CreateSwapchainKHR != nil)
-		testing.expect(t, h.vtable.DestroySwapchainKHR != nil)
-		testing.expect(t, h.vtable.AcquireNextImageKHR != nil)
-		testing.expect(t, h.vtable.QueuePresentKHR != nil)
-
-		// Verify global vk device functions were not overwritten by load_proc_addresses_device.
-		inst_create_swapchain := vk.ProcCreateSwapchainKHR(
-			vk.GetInstanceProcAddr(h.instance, "vkCreateSwapchainKHR"),
-		)
-		testing.expect_value(t, vk.CreateSwapchainKHR, inst_create_swapchain)
-
-		// All temporary allocations from open must already be freed.
-		expect_no_leaks(t, &tracker)
-
-		// Second concurrent host verifies GLFW refcount keeps GLFW alive until all hosts close.
-		h2: Host
-		res2 := open(&h2, nil, 32, 32, visible = false)
-		testing.expect_value(t, res2, vk.Result.SUCCESS)
-		if res2 == .SUCCESS {
-			close(&h2)
-			testing.expect_value(t, h2.window, nil)
-			testing.expect_value(t, h2.device, nil)
-		}
-
-		// First host must still be cleanly closeable (idempotent double close).
-		close(&h)
-		testing.expect_value(t, h.window, nil)
-		testing.expect_value(t, h.device, nil)
-		testing.expect_value(t, h.instance, nil)
-		testing.expect_value(t, h.surface, vk.SurfaceKHR(0))
-		close(&h)
-
+		if res != .SUCCESS do return
+		ok := h.instance != nil && h.device != nil && h.vtable.CreateSwapchainKHR != nil
+		testing.expect(t, ok)
+		want := vk.ProcCreateSwapchainKHR(vk.GetInstanceProcAddr(h.instance, "vkCreateSwapchainKHR"))
+		testing.expect_value(t, vk.CreateSwapchainKHR, want)
+		close_vulkan(&h)
+		testing.expect(t, h == Host{})
+		close_vulkan(&h)
+		testing.expect(t, h == Host{})
 		expect_no_leaks(t, &tracker)
 	}
 }

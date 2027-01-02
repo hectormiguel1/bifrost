@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 736" role="img" aria-labelledby="title desc">
+  <title id="title">Package layering and dependency boundaries</title>
+  <desc id="desc">The bifrost facade re-exports the pure CPU core. A wire boundary of scene quads separates the core from the GPU renderers, and an OS boundary separates renderers from window hosts. Every import points down the figure.</desc>
+  <style>
+    :root {
+      --bg: #101929;
+      --panel: #162236;
+      --box: #273851;
+      --line: #2c3c57;
+      --text: #eef4ff;
+      --text-muted: #b2bfd7;
+      --arrow: #7285a5;
+      --cyan: #77dafa;
+      --mint: #62dfbd;
+      --purple: #b7a3ff;
+      --amber: #ffb66f;
+      --coral: #f26d6d;
+    }
+    text {font-family: 'DejaVu Sans', sans-serif;}
+    .code {font-family: 'DejaVu Sans Mono', monospace;}
+  </style>
+  <rect width="1080" height="736" rx="16" fill="var(--bg)"/>
+
+  <text x="540" y="40" text-anchor="middle" font-size="24" font-weight="bold" fill="var(--text)">Package layering and dependency boundaries</text>
+
+  <!-- Layer 1: Root Facade -->
+  <rect x="32" y="58" width="1016" height="84" rx="10" fill="var(--panel)" stroke="var(--line)"/>
+  <text x="540" y="80" text-anchor="middle" font-size="14" font-weight="bold" fill="var(--cyan)">ROOT FACADE<tspan font-size="12.5" font-weight="normal" fill="var(--text-muted)"> · re-exports only</tspan></text>
+  <rect x="220" y="88" width="640" height="44" rx="10" fill="var(--box)"/>
+  <text x="540" y="105" text-anchor="middle" font-size="16" fill="var(--text)"><tspan class="code" font-weight="bold" fill="var(--cyan)">bifrost</tspan><tspan class="code" font-size="13" fill="var(--text-muted)">.odin</tspan></text>
+  <text x="540" y="124" text-anchor="middle" font-size="12" fill="var(--text-muted)">re-exports view · flow · drawing · interaction · animation · hash</text>
+  <path d="M540 143v12m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2.5"/>
+
+  <!-- Layer 2: Pure CPU Core -->
+  <rect x="32" y="156" width="1016" height="240" rx="10" fill="var(--panel)" stroke="var(--line)"/>
+  <text x="540" y="178" text-anchor="middle" font-size="14" font-weight="bold" fill="var(--mint)">PURE CPU CORE<tspan font-size="12.5" font-weight="normal" fill="var(--text-muted)"> · zero GPU or OS window imports</tspan></text>
+
+  <g text-anchor="middle">
+    <rect x="48" y="190" width="234" height="52" rx="10" fill="var(--box)"/>
+    <text x="165" y="209" class="code" font-size="15" font-weight="bold" fill="var(--mint)">view</text>
+    <text x="165" y="228" font-size="11.5" fill="var(--text-muted)">tree · cache · updates · paint</text>
+    <rect x="298" y="190" width="234" height="52" rx="10" fill="var(--box)"/>
+    <text x="415" y="209" class="code" font-size="15" font-weight="bold" fill="var(--mint)">flow</text>
+    <text x="415" y="228" font-size="11.5" fill="var(--text-muted)">list · grid · variable_list</text>
+    <rect x="548" y="190" width="234" height="52" rx="10" fill="var(--box)"/>
+    <text x="665" y="209" class="code" font-size="15" font-weight="bold" fill="var(--mint)">drawing</text>
+    <text x="665" y="228" font-size="11.5" fill="var(--text-muted)">lines · curves · gradients</text>
+    <rect x="798" y="190" width="234" height="52" rx="10" fill="var(--box)"/>
+    <text x="915" y="209" class="code" font-size="15" font-weight="bold" fill="var(--mint)">interaction</text>
+    <text x="915" y="228" font-size="11.5" fill="var(--text-muted)">focus · drag · semantics</text>
+  </g>
+  <path d="M165 244v13m-6 -7l6 7 6 -7M415 244v13m-6 -7l6 7 6 -7M665 244v13m-6 -7l6 7 6 -7M915 244v13m-6 -7l6 7 6 -7" fill="none" stroke="var(--arrow)" stroke-width="2"/>
+
+  <g text-anchor="middle">
+    <rect x="66" y="260" width="148" height="52" rx="10" fill="var(--box)"/>
+    <text x="140" y="279" class="code" font-size="13.5" font-weight="bold" fill="var(--mint)">layout</text>
+    <text x="140" y="298" font-size="11" fill="var(--text-muted)">zero imports</text>
+    <rect x="226" y="260" width="148" height="52" rx="10" fill="var(--box)"/>
+    <text x="300" y="279" class="code" font-size="13.5" font-weight="bold" fill="var(--mint)">input</text>
+    <text x="300" y="298" font-size="11" fill="var(--text-muted)">hit · dispatch</text>
+    <rect x="386" y="260" width="148" height="52" rx="10" fill="var(--box)"/>
+    <text x="460" y="279" class="code" font-size="13.5" font-weight="bold" fill="var(--mint)">edit</text>
+    <text x="460" y="298" font-size="11" fill="var(--text-muted)">UTF-8 line edit</text>
+    <rect x="546" y="260" width="148" height="52" rx="10" fill="var(--box)"/>
+    <text x="620" y="279" class="code" font-size="13.5" font-weight="bold" fill="var(--mint)">text</text>
+    <text x="620" y="298" font-size="11" fill="var(--text-muted)">stb atlas + CJK</text>
+    <rect x="706" y="260" width="148" height="52" rx="10" fill="var(--box)"/>
+    <text x="780" y="279" class="code" font-size="13.5" font-weight="bold" fill="var(--mint)">animation</text>
+    <text x="780" y="298" font-size="11" fill="var(--text-muted)">Tween · Motion</text>
+    <rect x="866" y="260" width="148" height="52" rx="10" fill="var(--box)"/>
+    <text x="940" y="279" class="code" font-size="13.5" font-weight="bold" fill="var(--mint)">hash</text>
+    <text x="940" y="298" font-size="11" fill="var(--text-muted)">FNV keys</text>
+  </g>
+
+  <rect x="48" y="324" width="984" height="56" rx="10" fill="var(--box)" stroke="var(--mint)" stroke-width="1.5"/>
+  <text x="540" y="346" text-anchor="middle" class="code" font-size="16" font-weight="bold" fill="var(--mint)">ui.finish → []scene.Quad · 92 B · ABI v1</text>
+  <text x="540" y="367" text-anchor="middle" font-size="12" fill="var(--text-muted)">the only wire renderers read · glyphs ride an R8 atlas</text>
+
+  <!-- Boundary: wire & renderer -->
+  <path d="M32 412H1048" stroke="var(--arrow)" stroke-width="1.5" stroke-dasharray="8 6"/>
+  <rect x="110" y="397" width="860" height="30" rx="8" fill="var(--bg)"/>
+  <text x="540" y="416" text-anchor="middle" font-size="13.5" font-weight="bold" fill="var(--coral)">WIRE AND RENDERER BOUNDARY:<tspan font-size="12.5" font-weight="normal" fill="var(--text-muted)"> Renderers import ../scene only (never view, layout, or hosts)</tspan></text>
+
+  <!-- Layer 3: GPU Renderers -->
+  <rect x="32" y="428" width="1016" height="114" rx="10" fill="var(--panel)" stroke="var(--line)"/>
+  <text x="540" y="448" text-anchor="middle" font-size="14" font-weight="bold" fill="var(--purple)">GPU RENDERERS<tspan font-size="12.5" font-weight="normal" fill="var(--text-muted)"> · import scene only</tspan></text>
+  <g text-anchor="middle">
+    <rect x="48" y="456" width="234" height="70" rx="10" fill="var(--box)"/>
+    <text x="165" y="476" class="code" font-size="15" font-weight="bold" fill="var(--purple)">gpu</text>
+    <text x="165" y="496" font-size="11.5" fill="var(--text-muted)">Vulkan recording</text>
+    <text x="165" y="513" class="code" font-size="11.5" fill="var(--purple)">gpu.record</text>
+    <rect x="298" y="456" width="234" height="70" rx="10" fill="var(--box)"/>
+    <text x="415" y="476" class="code" font-size="15" font-weight="bold" fill="var(--purple)">present</text>
+    <text x="415" y="496" font-size="11.5" fill="var(--text-muted)">swapchain + pacing</text>
+    <text x="415" y="513" class="code" font-size="11.5" fill="var(--purple)">present.begin/end</text>
+    <rect x="548" y="456" width="234" height="70" rx="10" fill="var(--box)"/>
+    <text x="665" y="476" class="code" font-size="15" font-weight="bold" fill="var(--purple)">webgpu</text>
+    <text x="665" y="496" font-size="11.5" fill="var(--text-muted)">upload.odin + renderer.mjs</text>
+    <text x="665" y="513" class="code" font-size="11.5" fill="var(--purple)">WebGL 2 fallback</text>
+    <rect x="798" y="456" width="234" height="70" rx="10" fill="var(--box)"/>
+    <text x="915" y="476" class="code" font-size="15" font-weight="bold" fill="var(--purple)">metal</text>
+    <text x="915" y="496" font-size="11.5" fill="var(--text-muted)">experimental macOS MSL</text>
+    <text x="915" y="513" class="code" font-size="11.5" fill="var(--purple)">metal.draw</text>
+  </g>
+
+  <!-- Boundary: host & OS interop -->
+  <path d="M32 558H1048" stroke="var(--arrow)" stroke-width="1.5" stroke-dasharray="8 6"/>
+  <rect x="170" y="543" width="740" height="30" rx="8" fill="var(--bg)"/>
+  <text x="540" y="562" text-anchor="middle" font-size="13.5" font-weight="bold" fill="var(--coral)">HOST AND OS INTEROP BOUNDARY:<tspan font-size="12.5" font-weight="normal" fill="var(--text-muted)"> Window systems, event loops, COM/Vulkan bridges</tspan></text>
+
+  <!-- Layer 4: Window Hosts & Interop -->
+  <rect x="32" y="574" width="1016" height="114" rx="10" fill="var(--panel)" stroke="var(--line)"/>
+  <text x="540" y="594" text-anchor="middle" font-size="14" font-weight="bold" fill="var(--amber)">WINDOW HOSTS &amp; INTEROP<tspan font-size="12.5" font-weight="normal" fill="var(--text-muted)"> · own windows, loops, bridges</tspan></text>
+  <g text-anchor="middle">
+    <rect x="48" y="602" width="234" height="70" rx="10" fill="var(--box)"/>
+    <text x="165" y="622" class="code" font-size="15" font-weight="bold" fill="var(--amber)">host</text>
+    <text x="165" y="642" font-size="11.5" fill="var(--text-muted)">GLFW + Vulkan instance/device</text>
+    <text x="165" y="659" font-size="11.5" fill="var(--text-muted)">refcounted handles</text>
+    <rect x="298" y="602" width="234" height="70" rx="10" fill="var(--box)"/>
+    <text x="415" y="622" font-size="15" fill="var(--text)"><tspan class="code" font-weight="bold" fill="var(--amber)">desktop</tspan><tspan class="code" font-size="12" fill="var(--text-muted)"> · desktop/keys</tspan></text>
+    <text x="415" y="642" font-size="11.5" fill="var(--text-muted)">GLFW loop · render thread</text>
+    <text x="415" y="659" font-size="11.5" fill="var(--text-muted)">3-slot mailbox handoff</text>
+    <rect x="548" y="602" width="234" height="70" rx="10" fill="var(--box)"/>
+    <text x="665" y="622" class="code" font-size="15" font-weight="bold" fill="var(--amber)">desktop/sdl</text>
+    <text x="665" y="642" font-size="11.5" fill="var(--text-muted)">SDL3 .Client title bar</text>
+    <text x="665" y="659" font-size="11.5" fill="var(--text-muted)">Wayland/X11 fullscreen</text>
+    <rect x="798" y="602" width="234" height="70" rx="10" fill="var(--box)"/>
+    <text x="915" y="622" font-size="15" fill="var(--text)"><tspan class="code" font-weight="bold" fill="var(--amber)">dxvk</tspan><tspan class="code" font-size="12" fill="var(--text-muted)"> · d3d9</tspan></text>
+    <text x="915" y="642" font-size="11.5" fill="var(--text-muted)">COM interop · shared VkDevice</text>
+    <text x="915" y="659" font-size="11.5" fill="var(--text-muted)">zero-copy <tspan class="code" fill="var(--amber)">Sample</tspan></text>
+  </g>
+
+  <text x="540" y="712" text-anchor="middle" font-size="12" fill="var(--text-muted)">every import points down this figure · nothing in the core imports a renderer or a host</text>
+</svg>

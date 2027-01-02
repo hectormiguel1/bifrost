@@ -2,7 +2,9 @@
 package viewer
 
 import "core:fmt"
-import "vendor:glfw"
+import "core:c"
+import "core:time"
+import s "vendor:sdl3"
 import vk "vendor:vulkan"
 import ui "../.."
 import "../../desktop"
@@ -91,14 +93,15 @@ view :: proc(root: ui.Element, user: rawptr) {
 
 // A successful draw hands the image to Vulkan until the matching release.
 run :: proc(
-	window: glfw.WindowHandle, destination: present.Handles, image: vk.DescriptorImageInfo,
+	window: ^s.Window, destination: present.Handles, image: vk.DescriptorImageInfo,
 	source: string, user: rawptr, draw: proc(rawptr, f32, f32) -> vk.Result,
 	release: proc(rawptr) -> vk.Result = nil, frame_limit := 0,
+	decorations := desktop.Decorations.System, fullscreen_shortcut := false,
 ) -> vk.Result {
 	app: desktop.App
 	root := ui.Style{bg = ui.rgb(0x0a101b), padding = ui.all(24), gap = 18, align = .Stretch, font_size = 18}
 	images := [?]vk.DescriptorImageInfo{image}
-	desktop.attach(&app, window, destination, root, images[:]) or_return
+	desktop.attach(&app, window, destination, root, images[:], decorations, fullscreen_shortcut) or_return
 	defer desktop.close(&app)
 	when BENCH_OFFSCREEN {
 		target: offscreen.Target
@@ -108,48 +111,53 @@ run :: proc(
 		font := &app.ui.font
 		gpu.init(&app.renderer, h, target.pass, font.pixels, font.width, font.height, images = images[:]) or_return
 	}
-	glfw.SetWindowSizeLimits(window, 520, 400, glfw.DONT_CARE, glfw.DONT_CARE)
+	_ = s.SetWindowMinimumSize(window, 520, 400)
 	state := State{source = source}
-	last := glfw.GetTime()
+	last := time.tick_now()
 	frames := 0
 	samples := make([]Timing, BENCH_FRAMES)
 	defer delete(samples)
-	for !glfw.WindowShouldClose(window) {
-		when BENCH_FRAMES > 0 { start := glfw.GetTime() }
-		if state.paused && !app.ui.dirty && len(app.events) == 0 && frame_limit == 0 {
-			glfw.WaitEvents()
+	for !app.ui.close_requested {
+		when BENCH_FRAMES > 0 { start := time.tick_now() }
+		if state.paused && !app.ui.dirty && !app.input_pending && frame_limit == 0 {
+			_ = desktop.wait(&app, -1)
 		} else {
-			glfw.PollEvents()
+			_ = desktop.wait(&app, 0)
 		}
-		if glfw.WindowShouldClose(window) || glfw.GetKey(window, glfw.KEY_ESCAPE) == glfw.PRESS do break
-		w, h := glfw.GetWindowSize(window)
-		fw, fh := glfw.GetFramebufferSize(window)
-		if min(w, h, fw, fh) <= 0 {
-			glfw.WaitEventsTimeout(0.05)
+		keys := s.GetKeyboardState(nil)
+		if app.ui.close_requested || (keys != nil && keys[s.Scancode.ESCAPE]) do break
+		w, h, fw, fh: c.int
+		if !s.GetWindowSize(window, &w, &h) || !s.GetWindowSizeInPixels(window, &fw, &fh) || .MINIMIZED in s.GetWindowFlags(window) || min(w, h, fw, fh) <= 0 {
+			_ = desktop.wait(&app, 0.05)
 			continue
 		}
-		now := glfw.GetTime()
-		if !state.paused do state.angle += f32(min(now - last, 0.1)) * 0.72
+		now := time.tick_now()
+		if !state.paused do state.angle += f32(min(time.duration_seconds(time.tick_diff(last, now)), 0.1)) * 0.72
 		last = now
 		// The panel fills the space left by padding, two gaps and two bars.
 		aspect := max(1, f32(w) - 48) / max(1, f32(h) - 164)
 		draw(user, state.angle, aspect) or_return
-		when BENCH_FRAMES > 0 { produced := glfw.GetTime() }
+		when BENCH_FRAMES > 0 { produced := time.tick_now() }
 		old_angle := state.angle
 		when BENCH_OFFSCREEN {
 			result := compose(&app, &target, &state)
 		} else {
 			result := desktop.frame(&app, view, &state)
 		}
-		when BENCH_FRAMES > 0 { presented := glfw.GetTime() }
+		when BENCH_FRAMES > 0 { presented := time.tick_now() }
 		if release != nil do release(user) or_return
 		if old_angle != state.angle do ui.notify(&app.ui)
 		#partial switch result {
 		case .SUCCESS, .SUBOPTIMAL_KHR:
 			when BENCH_FRAMES > 0 {
 				if frames >= WARMUP {
-					end := glfw.GetTime()
-					samples[frames - WARMUP] = {end - start, produced - now, presented - produced, end - presented}
+					end := time.tick_now()
+					samples[frames - WARMUP] = {
+						time.duration_seconds(time.tick_diff(start, end)),
+						time.duration_seconds(time.tick_diff(now, produced)),
+						time.duration_seconds(time.tick_diff(produced, presented)),
+						time.duration_seconds(time.tick_diff(presented, end)),
+					}
 				}
 				if frames + 1 == WARMUP + BENCH_FRAMES {
 					extent := vk.Extent2D{u32(fw), u32(fh)}
@@ -162,7 +170,7 @@ run :: proc(
 			if frame_limit > 1 && frames == 1 {
 				// Exercise rebinding after submission and a resize in the hidden smoke run.
 				desktop.set_image(&app, 1, image) or_return
-				glfw.SetWindowSize(window, 720, 540)
+				_ = s.SetWindowSize(window, 720, 540)
 			}
 			if frame_limit > 0 && frames >= frame_limit {
 				fmt.println("Presented", frames, "frames using", source)
@@ -171,7 +179,7 @@ run :: proc(
 		case .ERROR_OUT_OF_DATE_KHR:
 		case .TIMEOUT, .NOT_READY:
 			ui.notify(&app.ui)
-			glfw.WaitEventsTimeout(0.016)
+			_ = desktop.wait(&app, 0.016)
 		case:
 			return result
 		}

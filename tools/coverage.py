@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-IGNORE = {".git", ".support", "build", "tools", "docs", "examples", ".github"}
+IGNORE = {".git", ".support", "build", "tools", "docs", "examples", ".github", "graphs", "graphify-out", "metal", "webgpu"}
 
 
 def check_dxvk_override():
@@ -31,7 +31,7 @@ def dxvk_available():
     return (BUILD / "libdxvk_d3d9.so.0").is_file()
 
 
-def measure(unit, hints=False):
+def measure(unit):
     BUILD.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=BUILD) as folder:
         tree = Path(folder) / "src"
@@ -41,10 +41,10 @@ def measure(unit, hints=False):
             if name in IGNORE or os.path.islink(os.path.join(folder, name))])
         files = []
         for path in sorted(tree.rglob("*.odin")):
-            if path.name.endswith("_test.odin") or path.relative_to(tree).parts[0] == "tests":
+            if path.name.endswith("_test.odin") or path.relative_to(tree).parts[0] in ("tests", "vendor"):
                 continue
-            # Retain unreferenced procedures. Overload groups have no body and reject @(require).
-            source, count = re.subn(r"^(\w+\s*::\s*proc\b)(?!\s*\{)", r"@(require) \1",
+            # Retain unreferenced procedures. Bodyless procs (overload groups, type aliases) reject @(require).
+            source, count = re.subn(r"^(\w+\s*::\s*proc\b)(?=\s*(?:\"[^\"]*\"\s*)?\((?:(?!\n\s*\n|\n\w+\s*::)[\s\S])*?\)(?:(?!\n\s*\n|\n\w+\s*::)[\s\S])*?\{)", r"@(require) \1",
                                     path.read_text(), flags=re.MULTILINE)
             if count:
                 files.append(str(path.relative_to(tree)))
@@ -56,7 +56,7 @@ def measure(unit, hints=False):
             build_lib = str(BUILD)
             old_ld = os.environ.get("LD_LIBRARY_PATH", "")
             os.environ["LD_LIBRARY_PATH"] = build_lib + (":" + old_ld if old_ld else "")
-            os.environ.setdefault("DXVK_WSI_DRIVER", "GLFW")
+            os.environ["DXVK_WSI_DRIVER"] = "SDL3"
             os.environ.setdefault("DXVK_LOG_PATH", "none")
             os.environ.setdefault("DXVK_SHADER_CACHE_PATH", build_lib)
         defs = [
@@ -65,12 +65,11 @@ def measure(unit, hints=False):
             f"-define:BIFROST_WSI={str(live).lower()}",
             f"-define:BIFROST_GPU={str(live).lower()}",
             f"-define:BIFROST_D3D9_LIVE={str(live and dxvk_available()).lower()}",
-            # The VISIBLE-restored probe maps a window. Only verify.sh turns it on, on a display it owns.
-            f"-define:BIFROST_D3D9_VISIBLE_HINTS={str(live and hints).lower()}",
         ]
         if live and os.uname().sysname == "Linux":
             defs.append("-define:BIFROST_X11=true")
-        subprocess.run([os.environ.get("ODIN", "odin"), "build", "tests",
+            os.environ["SDL_VIDEODRIVER"] = "x11"
+        subprocess.run([os.environ.get("ODIN", "odin"), "build", "tests", "-collection:shared=vendor",
                         "-build-mode:test", "-all-packages", "-debug", "-o:none",
                         "-thread-count:2", *defs,
                         "-out:" + str(binary)], cwd=tree, check=True)
@@ -87,8 +86,6 @@ def measure(unit, hints=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--unit", action="store_true", help="Exclude live GPU and window tests")
-    parser.add_argument("--visible-hints", action="store_true",
-                        help="Run the VISIBLE-restored probe; only on a display the caller owns")
     args = parser.parse_args()
     check_dxvk_override()
-    measure(args.unit, args.visible_hints)
+    measure(args.unit)

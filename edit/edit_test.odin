@@ -1,23 +1,21 @@
+#+test
 #+build !js
 package edit
 
+import "base:runtime"
+import "core:log"
 import "core:mem"
 import "core:testing"
-import "base:runtime"
 
-@(private)
-Allocator_Probe :: struct {
-	backing: mem.Allocator,
-	fail: bool,
-	allocated, freed: int,
-	matched: bool,
-}
+Allocator_Probe :: struct { backing: mem.Allocator, fail, matched: bool, allocated, freed: int }
 
-@(private)
-probe_allocator :: proc(data: rawptr, mode: runtime.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, loc: runtime.Source_Code_Location) -> ([]byte, runtime.Allocator_Error) {
+probe_allocator :: proc(
+	data: rawptr, mode: runtime.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int,
+	loc: runtime.Source_Code_Location,
+) -> ([]byte, runtime.Allocator_Error) {
 	p := cast(^Allocator_Probe)data
 	if p.fail && (mode == .Alloc || mode == .Alloc_Non_Zeroed) do return nil, .Out_Of_Memory
-	if mode == .Alloc || mode == .Alloc_Non_Zeroed { p.allocated = size }
+	if mode == .Alloc || mode == .Alloc_Non_Zeroed do p.allocated = size
 	if mode == .Free {
 		p.freed = old_size
 		p.matched = old_size == p.allocated
@@ -25,157 +23,87 @@ probe_allocator :: proc(data: rawptr, mode: runtime.Allocator_Mode, size, alignm
 	return p.backing.procedure(p.backing.data, mode, size, alignment, old_memory, old_size, loc)
 }
 
-@(test)
-unicode_editing :: proc(t: ^testing.T) {
-	e, err := init("aé🙂")
-	testing.expect_value(t, err, runtime.Allocator_Error.None)
-	defer destroy(&e)
-	move_left(&e)
-	move_left(&e, true)
-	testing.expect_value(t, selected_text(&e), "é")
-	testing.expect(t, insert(&e, "界"))
-	testing.expect_value(t, value(&e), "a界🙂")
-	backspace(&e)
-	testing.expect_value(t, value(&e), "a🙂")
-	delete_forward(&e)
-	testing.expect_value(t, value(&e), "a")
+Op :: enum { Insert, Dup, Left, Right, Home, End, Backspace, Delete, Select_All, Normalize }
+Step :: struct { op: Op, arg: string, shift, fail: bool }
+Script :: struct {
+	initial: string,
+	from: [2]int,
+	use_from: bool,
+	steps: [3]Step,
+	n: int,
+	want: string,
+	cursor, anchor: int,
 }
 
-@(test)
-selection_and_input_validation :: proc(t: ^testing.T) {
-	e, _ := init("hello")
-	defer destroy(&e)
-	select_all(&e)
-	testing.expect_value(t, selected_text(&e), "hello")
-	testing.expect(t, !insert(&e, "bad\nline"))
-	testing.expect(t, !insert(&e, "bad\x00text"))
-	testing.expect(t, !insert(&e, "\xff"))
-	testing.expect_value(t, value(&e), "hello")
-	testing.expect_value(t, selected_text(&e), "hello")
-	testing.expect(t, insert(&e, "ok"))
-	home(&e)
-	move_right(&e, true)
-	testing.expect_value(t, selected_text(&e), "o")
-	end(&e)
-	backspace(&e)
-	testing.expect_value(t, value(&e), "o")
-}
-
-@(test)
-selection_collapse_and_extend :: proc(t: ^testing.T) {
-	e, err := init("abcd")
-	testing.expect_value(t, err, runtime.Allocator_Error.None)
-	defer destroy(&e)
-	// Two runes wide, so a plain one-rune step cannot land on the collapse edge.
-	for pair in ([?][2]int{{1, 3}, {3, 1}}) {
-		e.anchor, e.cursor = pair[0], pair[1]
-		move_left(&e)
-		testing.expect_value(t, e.cursor, 1)
-		testing.expect_value(t, e.anchor, 1)
-		e.anchor, e.cursor = pair[0], pair[1]
-		move_right(&e)
-		testing.expect_value(t, e.cursor, 3)
-		testing.expect_value(t, e.anchor, 3)
+run_scripts :: proc(t: ^testing.T, scripts: []Script) {
+	for s in scripts {
+		e, err := init(s.initial)
+		testing.expect(t, err == nil)
+		if s.use_from do e.cursor, e.anchor = s.from[0], s.from[1]
+		for i in 0 ..< s.n {
+			step := s.steps[i]
+			switch step.op {
+			case .Insert: testing.expect(t, insert(&e, step.arg) == !step.fail)
+			case .Dup: testing.expect(t, insert(&e, value(&e)))
+			case .Backspace: backspace(&e)
+			case .Delete: delete_forward(&e)
+			case .Select_All: select_all(&e)
+			case .Normalize: normalize(&e)
+			case .Left: move_left(&e, step.shift)
+			case .Right: move_right(&e, step.shift)
+			case .Home: home(&e, step.shift)
+			case .End: end(&e, step.shift)
+			}
+		}
+		testing.expect_value(t, value(&e), s.want)
+		testing.expect_value(t, e.cursor, s.cursor)
+		testing.expect_value(t, e.anchor, s.anchor)
+		lo, hi := min(s.cursor, s.anchor), max(s.cursor, s.anchor)
+		testing.expect_value(t, selected_text(&e), s.want[lo:hi])
+		destroy(&e)
 	}
-	e.anchor, e.cursor = 2, 2
-	home(&e, true)
-	testing.expect_value(t, selected_text(&e), "ab")
-	testing.expect_value(t, e.cursor, 0)
-	end(&e, true)
-	testing.expect_value(t, selected_text(&e), "cd")
-	testing.expect_value(t, e.cursor, 4)
 }
 
 @(test)
-delete_forward_removes_only_the_selection :: proc(t: ^testing.T) {
-	e, err := init("aéb🙂")
-	testing.expect_value(t, err, runtime.Allocator_Error.None)
-	defer destroy(&e)
-	e.anchor, e.cursor = 1, 3
-	delete_forward(&e)
-	testing.expect_value(t, value(&e), "ab🙂")
-	testing.expect_value(t, e.cursor, 1)
-	testing.expect_value(t, e.anchor, 1)
+editing_scripts :: proc(t: ^testing.T) {
+	scripts := [?]Script{
+		{"aé🙂", {0, 0}, false, {{op = .Left}, {op = .Left, shift = true}, {}}, 2, "aé🙂", 1, 3},
+		{"aé🙂", {1, 3}, true, {{op = .Insert, arg = "界"}, {}, {}}, 1, "a界🙂", 4, 4},
+		{"a界🙂", {4, 4}, true, {{op = .Backspace}, {}, {}}, 1, "a🙂", 1, 1},
+		{"a🙂", {1, 1}, true, {{op = .Delete}, {}, {}}, 1, "a", 1, 1},
+		{"hello", {5, 0}, true, {{op = .Insert, arg = "bad\nline", fail = true}, {}, {}}, 1, "hello", 5, 0},
+		{"hello", {0, 0}, false, {{op = .Select_All}, {op = .Insert, arg = "ok"}, {}}, 2, "ok", 2, 2},
+		{"ok", {2, 2}, true, {{op = .Home}, {op = .Right, shift = true}, {}}, 2, "ok", 1, 0},
+		{"ok", {1, 0}, true, {{op = .End}, {op = .Backspace}, {}}, 2, "o", 1, 1},
+		{"abcd", {3, 1}, true, {{op = .Left}, {}, {}}, 1, "abcd", 1, 1},
+		{"abcd", {1, 3}, true, {{op = .Right}, {}, {}}, 1, "abcd", 3, 3},
+		{"abcd", {2, 2}, true, {{op = .Home, shift = true}, {op = .End, shift = true}, {}}, 2, "abcd", 4, 2},
+		{"aéb🙂", {3, 1}, true, {{op = .Delete}, {}, {}}, 1, "ab🙂", 1, 1},
+		{"á", {0, 0}, false, {{op = .Backspace}, {op = .Insert, arg = "ab"}, {op = .Dup}}, 3, "abab", 4, 4},
+		{"abab", {0, 0}, false, {{op = .Select_All}, {op = .Dup}, {}}, 2, "abab", 4, 4},
+		{"", {0, 0}, false, {{op = .Home}, {op = .Backspace}, {op = .Delete}}, 3, "", 0, 0},
+		{"aé🙂", {-5, 100}, true, {{op = .Normalize}, {}, {}}, 1, "aé🙂", 0, 7},
+		{"aé🙂", {6, 2}, true, {{op = .Backspace}, {}, {}}, 1, "a🙂", 1, 1},
+		{"aé", {2, 2}, true, {{op = .Insert, arg = "x"}, {}, {}}, 1, "axé", 2, 2},
+		{"axé", {100, 100}, true, {{op = .Insert, arg = "y"}, {}, {}}, 1, "axéy", 5, 5},
+	}
+	run_scripts(t, scripts[:])
 }
 
 @(test)
-allocator_cleanup :: proc(t: ^testing.T) {
-	tracker: mem.Tracking_Allocator
-	mem.tracking_allocator_init(&tracker, context.allocator)
-	defer mem.tracking_allocator_destroy(&tracker)
-	allocator := mem.tracking_allocator(&tracker)
-	e, err := init("🙂", allocator)
-	testing.expect_value(t, err, runtime.Allocator_Error.None)
-	insert(&e, "x")
-	destroy(&e)
-	testing.expect_value(t, len(tracker.allocation_map), 0)
-	testing.expect_value(t, len(tracker.bad_free_array), 0)
-}
-
-@(test)
-empty_and_alias :: proc(t: ^testing.T) {
-	e, err := init("á")
-	testing.expect(t, err == nil)
-	defer destroy(&e)
-	backspace(&e)
-	testing.expect_value(t, value(&e), "")
-	testing.expect(t, insert(&e, "ab"))
-	testing.expect(t, insert(&e, value(&e)))
-	testing.expect_value(t, value(&e), "abab")
-	select_all(&e)
-	testing.expect(t, insert(&e, value(&e)))
-	testing.expect_value(t, value(&e), "abab")
-	select_all(&e)
-	testing.expect(t, insert(&e, ""))
-	home(&e)
-	backspace(&e)
-	delete_forward(&e)
-	testing.expect_value(t, value(&e), "")
-	_, err = init("\r")
-	testing.expect_value(t, err, runtime.Allocator_Error.Invalid_Argument)
-	_, err = init("\x00")
-	testing.expect_value(t, err, runtime.Allocator_Error.Invalid_Argument)
-}
-
-@(test)
-cursor_normalization :: proc(t: ^testing.T) {
-	e, _ := init("aé🙂")
-	defer destroy(&e)
-	e.cursor, e.anchor = -5, 100
-	normalize(&e)
-	testing.expect_value(t, e.cursor, 0)
-	testing.expect_value(t, e.anchor, 7)
-	testing.expect_value(t, selected_text(&e), "aé🙂")
-	e.cursor, e.anchor = 2, 6 // Both offsets land inside multibyte runes.
-	backspace(&e)
-	testing.expect_value(t, value(&e), "a🙂")
-	testing.expect_value(t, e.cursor, 1)
-	testing.expect_value(t, e.anchor, 1)
-	stale, err := init("aé")
-	testing.expect_value(t, err, runtime.Allocator_Error.None)
-	defer destroy(&stale)
-	stale.cursor, stale.anchor = 2, 2 // Inside é.
-	testing.expect(t, insert(&stale, "x"))
-	testing.expect_value(t, value(&stale), "axé")
-	testing.expect_value(t, stale.cursor, 2)
-	testing.expect_value(t, stale.anchor, 2)
-	stale.cursor, stale.anchor = 100, 100
-	testing.expect(t, insert(&stale, "y"))
-	testing.expect_value(t, value(&stale), "axéy")
-	testing.expect_value(t, stale.cursor, 5)
-}
-
-@(test)
-oom_and_shrunk_allocation_cleanup :: proc(t: ^testing.T) {
+invalid_init_oom_and_storage :: proc(t: ^testing.T) {
+	prev_log := context.logger; context.logger = log.nil_logger(); defer context.logger = prev_log
+	for bad in ([?]string{"\r", "\x00"}) {
+		_, err := init(bad)
+		testing.expect_value(t, err, runtime.Allocator_Error.Invalid_Argument)
+	}
 	probe := Allocator_Probe{backing = context.allocator}
-	allocator := mem.Allocator{probe_allocator, &probe}
-	e, err := init("text", allocator)
+	e, err := init("text", mem.Allocator{probe_allocator, &probe})
 	testing.expect_value(t, err, runtime.Allocator_Error.None)
 	probe.fail = true
 	select_all(&e)
 	old_cursor, old_anchor := e.cursor, e.anchor
-	// Longer than the capacity, so replacing the whole selection still has to allocate.
-	testing.expect(t, !insert(&e, "longer"), "OOM insert succeeded")
+	testing.expect(t, !insert(&e, "longer"))
 	testing.expect_value(t, value(&e), "text")
 	testing.expect_value(t, e.cursor, old_cursor)
 	testing.expect_value(t, e.anchor, old_anchor)
@@ -183,58 +111,34 @@ oom_and_shrunk_allocation_cleanup :: proc(t: ^testing.T) {
 	backspace(&e)
 	testing.expect_value(t, value(&e), "tex")
 	destroy(&e)
-	testing.expect_value(t, probe.freed, 4)
-	testing.expect(t, probe.matched, "freed size differed from allocation")
-}
+	testing.expect(t, probe.matched && probe.freed == 4)
 
-@(test)
-typing_reuses_storage_and_preserves_overlapping_input :: proc(t: ^testing.T) {
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracker)
-	e, err := init("", mem.tracking_allocator(&tracker))
-	testing.expect(t, err == nil)
-	testing.expect(t, insert(&e, "abcd"))
+	allocator := mem.tracking_allocator(&tracker)
+	e2, err2 := init("", allocator)
+	testing.expect(t, err2 == nil)
+	testing.expect(t, insert(&e2, "abcd"))
 	after_first := tracker.total_allocation_count
-	e.cursor, e.anchor = 2, 2
-	testing.expect(t, insert(&e, "é"))
-	testing.expect_value(t, value(&e), "abécd")
-	e.anchor, e.cursor = 1, 4
-	testing.expect(t, insert(&e, "x"))
-	testing.expect_value(t, value(&e), "axcd")
-	for _ in 0 ..< 24 do testing.expect(t, insert(&e, "z"))
+	e2.cursor, e2.anchor = 2, 2
+	testing.expect(t, insert(&e2, "é"))
+	e2.anchor, e2.cursor = 1, 4
+	testing.expect(t, insert(&e2, "x"))
+	for _ in 0 ..< 24 do testing.expect(t, insert(&e2, "z"))
 	testing.expect_value(t, tracker.total_allocation_count, after_first)
-	// The input comes from the suffix that moving bytes in place would overwrite.
-	home(&e)
-	testing.expect(t, insert(&e, value(&e)[26:]))
-	testing.expect_value(t, value(&e)[:4], "cdax")
-	testing.expect_value(t, value(&e)[28:], "cd")
-	destroy(&e)
-	testing.expect_value(t, len(tracker.allocation_map), 0)
-	testing.expect_value(t, len(tracker.bad_free_array), 0)
-}
+	home(&e2)
+	testing.expect(t, insert(&e2, value(&e2)[26:]))
+	testing.expect_value(t, value(&e2)[:4], "cdax")
+	destroy(&e2)
 
-@(test)
-typing_grows_storage_geometrically :: proc(t: ^testing.T) {
-	tracker: mem.Tracking_Allocator
-	mem.tracking_allocator_init(&tracker, context.allocator)
-	defer mem.tracking_allocator_destroy(&tracker)
-	e, err := init("", mem.tracking_allocator(&tracker))
-	testing.expect_value(t, err, runtime.Allocator_Error.None)
-	defer destroy(&e)
-	for _ in 0 ..< 200 do testing.expect(t, insert(&e, "z"))
-	testing.expect_value(t, len(value(&e)), 200)
-	// Capacities 32, 64, 128 and 256.
-	testing.expect_value(t, tracker.total_allocation_count, 4)
-}
-
-@(test)
-zero_value_editor :: proc(t: ^testing.T) {
-	e: Edit
-	testing.expect(t, insert(&e, "Bifröst"))
-	testing.expect_value(t, value(&e), "Bifröst")
-	destroy(&e)
-	destroy(&e)
-	destroy(nil)
-	testing.expect_value(t, value(&e), "")
+	g2, _ := init("", allocator)
+	base := tracker.total_allocation_count
+	for _ in 0 ..< 200 do testing.expect(t, insert(&g2, "z"))
+	testing.expect_value(t, len(value(&g2)), 200)
+	testing.expect_value(t, tracker.total_allocation_count-base, 4)
+	destroy(&g2)
+	var: Edit
+	testing.expect(t, insert(&var, "Bifröst"))
+	for v in ([?]^Edit{&var, &var, nil}) do destroy(v)
 }

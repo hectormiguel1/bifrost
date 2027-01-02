@@ -4,6 +4,8 @@ package view
 
 import "base:intrinsics"
 import "base:runtime"
+import "core:hash"
+import "core:log"
 import "core:strings"
 
 @(private)
@@ -69,6 +71,7 @@ keep :: proc(ui: ^UI, id: u64, $T: typeid, drop: proc(rawptr) = nil) -> (state: 
 	ptr, err := new(T, ui.allocator)
 	assert(err == nil, "keep: out of memory")
 	ui.states[id] = {typeid_of(T), ptr, drop, ui.frame_gen, ui.allocator}
+	log.debugf("kept state created: id=%d type=%v", id, typeid_of(T))
 	return ptr, true
 }
 
@@ -93,6 +96,7 @@ keep_drop :: proc(ui: ^UI, id: u64) {
 	if !ok do return
 	// Remove first: drop may call keep_drop, even for this id.
 	delete_key(&ui.states, id)
+	log.debugf("kept state dropped: id=%d type=%v", id, e.type)
 	if e.drop != nil do e.drop(e.ptr)
 	free(e.ptr, e.allocator)
 }
@@ -123,8 +127,7 @@ sweep :: proc(ui: ^UI, all := false) {
 sub :: proc(id: u64, part: $P, index: u64 = 0) -> u64 where intrinsics.type_is_integer(P) || intrinsics.type_is_enum(P) || intrinsics.type_is_string(P) {
 	p: u64
 	when intrinsics.type_is_string(P) {
-		p = 0xcbf29ce484222325 // FNV-1a
-		for b in transmute([]u8)string(part) do p = (p ~ u64(b)) * 0x100000001b3
+		p = hash.fnv64a(transmute([]u8)string(part))
 	} else {
 		p = u64(part)
 	}

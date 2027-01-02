@@ -43,6 +43,7 @@ masked_field :: view.masked_field
 bounds :: view.bounds
 Canvas :: view.Canvas
 quad :: view.quad
+canvas_text :: view.canvas_text
 component :: view.component
 Clipboard :: view.Clipboard
 focus :: view.focus

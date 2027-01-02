@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Bifröst system architecture, ownership, rendering and verification reference.">
+<title>Bifröst architecture wiki</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect x='1' y='2' width='24' height='3.4' rx='1.7' fill='%23f26d6d'/%3E%3Crect x='1' y='6.6' width='24' height='3.4' rx='1.7' fill='%23f5a524'/%3E%3Crect x='1' y='11' width='24' height='3.4' rx='1.7' fill='%234ade80'/%3E%3Crect x='1' y='15.4' width='24' height='3.4' rx='1.7' fill='%2360a5fa'/%3E%3Crect x='1' y='19.8' width='24' height='3.4' rx='1.7' fill='%23a78bfa'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../site/site.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../">
+    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false">
+      <rect x="1" y="2" width="24" height="3.4" rx="1.7" fill="#f26d6d"/>
+      <rect x="1" y="6.6" width="24" height="3.4" rx="1.7" fill="#f5a524"/>
+      <rect x="1" y="11" width="24" height="3.4" rx="1.7" fill="#4ade80"/>
+      <rect x="1" y="15.4" width="24" height="3.4" rx="1.7" fill="#60a5fa"/>
+      <rect x="1" y="19.8" width="24" height="3.4" rx="1.7" fill="#a78bfa"/>
+    </svg>
+    <span>Bifröst</span>
+  </a>
+  <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="sidebar" aria-label="Toggle navigation">Wiki index</button>
+  <nav class="topnav" aria-label="Primary">
+    <a href="../">Playground</a>
+    <a href="../guide/">Docs</a>
+    <a href="../wiki/" aria-current="page">Wiki</a>
+    <a href="../api/">API</a>
+    <a href="https://hectormiguel1.github.io/bifrost-ui/">Widget gallery ↗</a>
+    <a href="https://github.com/hectormiguel1/bifrost/tree/next">Source</a>
+  </nav>
+</header>
+<div class="doc-layout">
+  <aside class="sidebar" id="sidebar"><nav class="toc" aria-label="Wiki sections">
+    <div class="toc-group"><div class="toc-title">System</div><ul>
+      <li><a href="#architecture">Architecture and package boundaries</a></li>
+      <li><a href="#frame-pipeline">Frame pipeline</a></li>
+      <li><a href="#caching">Caching and layout reuse</a></li>
+      <li><a href="#threading">Threading and mailbox</a></li>
+      <li><a href="#ownership">Ownership and teardown</a></li>
+      <li><a href="#quad-abi">Quad ABI</a></li>
+    </ul></div>
+    <div class="toc-group"><div class="toc-title">Integration</div><ul>
+      <li><a href="#renderers">Renderer comparison</a></li>
+      <li><a href="#dxvk-interop">DXVK interop</a></li>
+      <li><a href="#sdl-chrome">SDL chrome</a></li>
+    </ul></div>
+    <div class="toc-group"><div class="toc-title">Operations</div><ul>
+      <li><a href="#verification">Verification</a></li>
+      <li><a href="#limits">Limits and troubleshooting</a></li>
+    </ul></div>
+  </nav></aside>
+  <main class="doc-main"><article class="prose">
+    <header class="page-head">
+      <p class="eyebrow">Engineering wiki · Architecture &amp; boundaries</p>
+      <h1>Bifröst architecture wiki</h1>
+      <p class="lead">Bifröst builds a CPU-owned UI tree and ordered quad stream. Hosts translate input and manage windows. Renderers consume the stream under explicit resource and synchronization rules.</p>
+      <nav class="quick-links" aria-label="Related references"><a href="../">Playground</a><a href="../guide/">Usage Docs</a><a href="../api/">API Reference</a></nav>
+    </header>
+
+    <section id="architecture">
+      <h2>System overview and package boundaries</h2>
+      <p>The dependency direction runs from layout and UI construction toward integration. CPU packages do not import GPU or window-system libraries. Renderers read <code>scene.Quad</code>; hosts join event loops, presentation and platform handles at the outside edge.</p>
+      <figure class="diagram-card"><img src="../figures/architecture.svg" alt="Bifröst view and host flow from model through quad draw list to renderer and presentation" data-zoom loading="lazy"><figcaption>View construction, draw list and host paths. <a class="diagram-open" href="../figures/architecture.svg" target="_blank" rel="noopener">Open SVG ↗</a></figcaption></figure>
+      <figure class="diagram-card"><img src="../figures/boundaries-packages.svg" alt="Package dependency layers and allowed directions" data-zoom loading="lazy"><figcaption>Package dependency boundaries. <a class="diagram-open" href="../figures/boundaries-packages.svg" target="_blank" rel="noopener">Open SVG ↗</a></figcaption></figure>
+      <ul><li><code>layout</code> has zero imports.</li><li>The CPU core packages <code>view</code>, <code>flow</code>, <code>drawing</code>, <code>interaction</code>, <code>input</code>, <code>edit</code>, <code>text</code>, <code>animation</code>, <code>hash</code> and <code>scene</code> import no GPU or OS windowing libraries.</li><li>GPU renderers <code>gpu</code>, <code>present</code>, <code>webgpu</code> and <code>metal</code> depend on <code>scene</code> for draw data.</li><li><code>host</code>, <code>desktop</code>, <code>desktop/keys</code>, <code>desktop/sdl</code>, <code>dxvk</code> and <code>d3d9</code> connect operating-system loops, Vulkan handles or COM interfaces.</li></ul>
+      <div class="table-wrap"><table><thead><tr><th>Package</th><th>Layer</th><th>Dependencies</th><th>Owns</th><th>API</th></tr></thead><tbody>
+        <tr><td><code>layout</code></td><td>Geometry</td><td>None</td><td>Rectangles and layout rules</td><td><a href="../api/#layout">layout</a></td></tr>
+        <tr><td><code>view</code> / root</td><td>UI core</td><td>layout, flow, input, text, scene</td><td>UI tree, component cache, font atlas</td><td><a href="../api/#view">view</a></td></tr>
+        <tr><td><code>flow</code>, <code>drawing</code></td><td>CPU layout and paint</td><td>layout, scene</td><td>Layout traversal and paint output</td><td><a href="../api/#flow">flow</a></td></tr>
+        <tr><td><code>interaction</code>, <code>input</code>, <code>edit</code></td><td>CPU input</td><td>view types, text and layout</td><td>Focus, capture, events and editor state</td><td><a href="../api/#interaction">interaction</a></td></tr>
+        <tr><td><code>text</code>, <code>animation</code>, <code>hash</code></td><td>CPU services</td><td>Core Odin packages; text uses scene data</td><td>Glyph data, animation and keys</td><td><a href="../api/#text">text</a></td></tr>
+        <tr><td><code>scene</code></td><td>Wire data</td><td>layout</td><td>Quad format and clipping helpers</td><td><a href="../api/#scene">scene</a></td></tr>
+        <tr><td><code>gpu</code></td><td>Vulkan renderer</td><td>scene, Vulkan bindings</td><td>Buffers, descriptors and pipelines</td><td><a href="../api/#gpu">gpu</a></td></tr>
+        <tr><td><code>present</code></td><td>Vulkan presentation</td><td>GPU and Vulkan bindings</td><td>Swapchain and submission resources</td><td><a href="../api/#present">present</a></td></tr>
+        <tr><td><code>webgpu</code>, <code>metal</code></td><td>Browser and macOS renderers</td><td>scene ABI; platform GPU API</td><td>Renderer-owned atlas and pipeline resources</td><td><a href="../api/#webgpu">webgpu</a></td></tr>
+        <tr><td><code>host</code>, <code>desktop</code></td><td>Window and loop</td><td>view, gpu, present, GLFW</td><td>Host-created resources or attached callbacks</td><td><a href="../api/#desktop">desktop</a></td></tr>
+        <tr><td><code>desktop/sdl</code>, <code>desktop/keys</code></td><td>SDL integration</td><td>desktop, SDL3</td><td>SDL window and event integration</td><td><a href="../api/#desktop-sdl">desktop/sdl</a></td></tr>
+        <tr><td><code>dxvk</code>, <code>d3d9</code></td><td>Interop</td><td>Vulkan, COM and DXVK</td><td>Interop references and sampled views</td><td><a href="../api/#dxvk">dxvk</a></td></tr>
+      </tbody></table></div>
+    </section>
+
+    <section id="frame-pipeline">
+      <h2>Frame pipeline and <code>ui.Phase</code> state machine</h2>
+      <p><code>begin</code> increments <code>frame_generation</code>, enters <code>.Build</code>, drains accepted updates and opens the new tree. Dispatch normally targets the last completed tree. <code>finish_checked</code> lays out, paints, sweeps dropped cache state, then returns to <code>.Idle</code>.</p>
+      <figure class="diagram-card"><img src="../figures/frame.svg" alt="Frame events, UI build, layout, paint and renderer submission flow" data-zoom loading="lazy"><figcaption>One frame through the host and renderer. <a class="diagram-open" href="../figures/frame.svg" target="_blank" rel="noopener">Open SVG ↗</a></figcaption></figure>
+      <figure class="diagram-card"><img src="../figures/boundaries-phases.svg" alt="UI phase state machine with guarded dispatch and finish transitions" data-zoom loading="lazy"><figcaption>Phase transitions and rejected reentrant calls. <a class="diagram-open" href="../figures/boundaries-phases.svg" target="_blank" rel="noopener">Open SVG ↗</a></figcaption></figure>
+      <div class="table-wrap"><table><thead><tr><th>Current phase</th><th>Operation</th><th>Result</th></tr></thead><tbody>
+        <tr><td><code>.Idle</code></td><td><code>begin</code></td><td>Increment generation, enter <code>.Build</code>, drain queue.</td></tr>
+        <tr><td><code>.Build</code></td><td>Build view, then <code>finish_checked</code></td><td>Enter paint work; dispatch calls are suppressed.</td></tr>
+        <tr><td><code>.Paint</code></td><td>Layout, paint, dropped-state sweep</td><td>Return quads and restore <code>.Idle</code>, including failure.</td></tr>
+        <tr><td><code>.Idle</code></td><td><code>dispatch</code></td><td>Enter <code>.Dispatch</code>, run actions, restore idle.</td></tr>
+        <tr><td><code>.Dispatch</code></td><td>Nested dispatch</td><td>Ignored to prevent reentrancy.</td></tr>
+        <tr><td>Any phase at teardown</td><td><code>destroy</code></td><td>Enter <code>.Destroy</code>, discard queued owned payloads, release UI state.</td></tr>
+      </tbody></table></div>
+      <p><code>begin</code>, <code>finish_checked</code>, <code>dispatch</code> and <code>destroy</code> require the UI owner thread. Check <code>is_ui_thread</code> before crossing an integration boundary. Never destroy from a callback. The owner may abandon an unfinished frame during teardown.</p>
+      <p>If draw-order storage, input targets or quad storage cannot grow, <code>finish_checked</code> returns <code>nil, false</code> and invalidates the failed tree. Callback side effects already ran. When caller output fills, finish continues in UI-owned storage and returns the complete quad list on success. On failure the caller may have a written prefix, but must consume only the returned slice. <code>finish</code> returns nil on failure.</p>
+    </section>
+
+    <section id="caching">
+      <h2>Retained component cache, layout reuse and keep sweep</h2>
+      <p><code>mount</code> and <code>component</code> use one component cache map. A mounted widget supplies identity and a model hash. A component call supplies an explicit nonzero ID, builder, model pointer and key. Builders emit children under the parent without adding a layout box or input target.</p>
+      <p>Component IDs are independent of interactive control IDs. Generated IDs reserve high-bit prefix <code>0xb1f1</code>. Keep each model at a stable address. A copied widget copies its ID, so initialize a new widget for each placement.</p>
+      <div class="table-wrap"><table><thead><tr><th>Rebuild reason</th><th>Cause</th></tr></thead><tbody>
+        <tr><td><code>.Update</code></td><td>Explicit update, dirty mark or invalidation.</td></tr><tr><td><code>.Identity</code></td><td>First mount or changed key, model address/type, builder or hash procedure.</td></tr><tr><td><code>.Style_Viewport</code></td><td>Viewport, pixel ratio, foreground, font size or disabled state changed.</td></tr><tr><td><code>.Input</code></td><td>A queried hover, press or focus value changed.</td></tr><tr><td><code>.Non_Cacheable</code></td><td>Dynamic output or unavailable cache storage.</td></tr>
+      </tbody></table></div>
+      <p>Reads through <code>hovered</code>, <code>pressed</code>, <code>focused</code> and <code>captured</code> become cache dependencies. Direct reads from <code>ui.state</code> bypass that tracking. Layout snapshots in <code>view/layout_cache.odin</code> can reuse bounds when viewport, tree structure, layout styles and relevant text measurements match. Layout reuse does not skip per-frame scroll application, hit-target refresh or paint.</p>
+      <p>At <code>finish</code>, the keep sweep drops state not visited by the completed tree. This allows removed rows and controls to release retained data. Invalidation keeps focus but clears hover and capture; callers must clear their own held camera input or drag state because the matching release can be suppressed.</p>
+      <h3>Cache traps</h3>
+      <ul><li>Frame allocator use makes builder output non-cacheable because its storage expires at the next <code>begin</code>.</li><li><code>keep</code>, <code>notify</code> and <code>released_from</code> require behavior that cannot be replayed as a static cached subtree.</li><li>A non-model <code>Style.user</code> pointer makes output non-cacheable.</li><li>Moving child structs inside a growing dynamic array invalidates cached pointers. Allocate rows stably or change the parent key when child identity changes.</li><li>Builders may be skipped. Keep side effects in handlers, not builders that drain work queues.</li><li>Keys must include all model and external data read by the builder. Equal keys promise equivalent output.</li></ul>
+    </section>
+
+    <section id="threading">
+      <h2>Thread boundaries, update queue and three-slot mailbox</h2>
+      <figure class="diagram-card"><img src="../figures/boundaries-threads.svg" alt="Main UI thread, worker update queue and render thread connected by a three-slot mailbox" data-zoom loading="lazy"><figcaption>Thread ownership and frame transfer. <a class="diagram-open" href="../figures/boundaries-threads.svg" target="_blank" rel="noopener">Open SVG ↗</a></figcaption></figure>
+      <p>The main thread owns the UI, model callbacks, window and input dispatch. Workers may copy a mounted <code>ui.Target</code> while on the UI thread, then submit updates. The target is a generation-aware handle, not permission to dereference a model from a worker. Join senders before UI destruction.</p>
+      <p>The shared MPSC update queue holds 64 pending changes. <code>set_state</code> returns <code>.Applied</code> or <code>.Stale</code> for immediate UI-thread work, <code>.Queued</code> when accepted for later, and <code>.Full</code> or <code>.Failed</code> on refusal. <code>set_state_owned</code> transfers ownership only on accepted results. Its callback receives <code>.Applied</code>, <code>.Stale</code> or <code>.Discard</code> exactly once on the UI thread.</p>
+      <p>The render thread reads published packets and owns renderer work. <code>desktop/mailbox.odin</code> rotates three slots: producer write, pending middle and consumer read. A new packet replaces an unread middle packet, so intermediate frames may be skipped. Atlas bytes and generation travel as a protected snapshot. The mailbox caps draw lists at <code>MAX_QUADS = 1 &lt;&lt; 20</code>.</p>
+      <div class="table-wrap"><table><thead><tr><th>Status</th><th>Meaning</th></tr></thead><tbody><tr><td><code>built</code></td><td>UI tree and draw list completed.</td></tr><tr><td><code>published</code></td><td>Packet entered the mailbox.</td></tr><tr><td><code>submitted</code></td><td>Renderer queued work for presentation. It does not mean the display showed it.</td></tr></tbody></table></div>
+      <p><code>Render_Hooks</code> provide <code>poll</code> for work collection, <code>close</code> for final hook cleanup, <code>render_notify</code> to wake the UI loop for worker results, <code>render_wake</code> to wake render polling, <code>render_set_image</code> to replace an image from a render hook, <code>render_redraw</code> to replay the last draw list, and <code>render_handles</code> to access render-side handles. The render loop retries after 16 ms on timeout or not-ready results.</p>
+    </section>
+
+    <section id="ownership">
+      <h2>Ownership boundaries and teardown order</h2>
+      <figure class="diagram-card"><img src="../figures/boundaries-ownership.svg" alt="Owned and borrowed resources across Bifröst integration tiers" data-zoom loading="lazy"><figcaption>Ownership transfer at each integration tier. <a class="diagram-open" href="../figures/boundaries-ownership.svg" target="_blank" rel="noopener">Open SVG ↗</a></figcaption></figure>
+      <div class="table-wrap"><table><thead><tr><th>Integration tier</th><th>Bifröst owns</th><th>Caller keeps alive</th></tr></thead><tbody>
+        <tr><td><code>desktop.run</code></td><td>GLFW window, Vulkan host/device, surface, presenter and renderer.</td><td>Model and callback data through loop completion.</td></tr>
+        <tr><td><code>sdl.run</code></td><td>SDL window and host resources created by the call.</td><td>Model and external objects passed to the view.</td></tr>
+        <tr><td><code>desktop.attach</code></td><td>Installed callbacks, UI, presenter and renderer.</td><td>Window, device, surface, image slice, queue callback data and dispatch table.</td></tr>
+        <tr><td><code>present.init</code> plus <code>gpu.init</code></td><td>Swapchain and renderer allocations.</td><td>Instance, device, queue, surface, pass and borrowed descriptors.</td></tr>
+        <tr><td><code>gpu.record</code></td><td>Renderer buffers and pipeline objects.</td><td>Command buffer, pass, slot fence, images and submission.</td></tr>
+        <tr><td>Custom renderer</td><td>UI tree, font atlas and quad storage.</td><td>Consume returned quads before next begin, destroy or output-buffer reuse.</td></tr>
+      </tbody></table></div>
+      <p>Keep <code>app</code>, SDL <code>Window</code>, <code>Widget(T)</code>, <code>Scroll</code>, borrowed <code>images</code> slice and <code>vk.Device_VTable</code> at stable addresses for their documented borrowers. The UI owns copied label text, not model memory. External image views and samplers stay alive until their last GPU reader retires.</p>
+      <ol><li>Stop workers that can call wake, notify or update APIs. Join every sender.</li><li>Stop producing frames and let render work finish. Threaded close pumps the main event loop while submitted work retires.</li><li>Retire GPU readers, then release samples and textures. For DXVK, close samples before D3D9 reset or device close.</li><li>Call <code>desktop.close</code> or destroy presenter and renderer. The render hook <code>close</code> runs after swapchain retirement and queue idle, before renderer destruction.</li><li>Release borrowed Vulkan resources and destroy the window only after Bifröst disconnects callbacks and returns.</li></ol>
+      <p>Attach failures roll back toolkit resources and leave caller-owned handles with the caller. A failed checked finish invalidates the tree and skips submission. If recording fails after swapchain acquisition, destroy the presenter to abandon that frame. Never call close while holding its shared queue lock.</p>
+    </section>
+
+    <section id="quad-abi">
+      <h2>Quad ABI v1 wire contract and shader dispatch</h2>
+      <figure class="diagram-card"><img src="../figures/boundaries-quad-abi.svg" alt="The 92-byte Quad record with shader dispatch selected by UV, image and border fields" data-zoom loading="lazy"><figcaption>Quad fields and shader interpretation. <a class="diagram-open" href="../figures/boundaries-quad-abi.svg" target="_blank" rel="noopener">Open SVG ↗</a></figcaption></figure>
+      <p><code>scene.Quad</code> is ABI version <code>QUAD_ABI_VERSION = 1</code>, 92 bytes, aligned to 4 bytes. Fields are packed in declaration order. Compile-time assertions in <code>scene/scene.odin</code> check size, alignment and every offset. <code>scene/abi_test.odin</code> pins a byte fixture independently.</p>
+      <div class="table-wrap"><table><thead><tr><th>Offset</th><th>Bytes</th><th>Field</th><th>Wire meaning</th></tr></thead><tbody>
+        <tr><td>0</td><td>16</td><td><code>bounds</code></td><td>x, y, width, height in logical pixels</td></tr><tr><td>16</td><td>16</td><td><code>clip</code></td><td>Clip rectangle in logical pixels</td></tr><tr><td>32</td><td>16</td><td><code>color</code></td><td>Straight-alpha sRGB fill</td></tr><tr><td>48</td><td>16</td><td><code>border_color</code></td><td>Straight-alpha sRGB border</td></tr><tr><td>64</td><td>4</td><td><code>radius</code></td><td>Corner radius</td></tr><tr><td>68</td><td>4</td><td><code>border_width</code></td><td>Positive border width or negative blur radius</td></tr><tr><td>72</td><td>16</td><td><code>uv</code></td><td>Normalized atlas or image rectangle</td></tr><tr><td>88</td><td>4</td><td><code>image</code></td><td>Zero for solid/glyph, one-based external image index</td></tr>
+      </tbody></table></div>
+      <div class="table-wrap"><table><thead><tr><th>Dispatch</th><th>Condition</th><th>Shader work</th></tr></thead><tbody><tr><td>Solid and border</td><td>Image zero, UV all zero</td><td>Rounded fill and optional border.</td></tr><tr><td>Glyph</td><td>Image zero, atlas UVs</td><td>Sample R8 coverage and compensate stroke across backends.</td></tr><tr><td>External image</td><td>Image index 1 or greater</td><td>Sample the matching image with straight-alpha sRGB input.</td></tr><tr><td>Backdrop blur</td><td>Negative <code>border_width</code></td><td>Sample image with a 5×5 tent kernel; radius is capped at 8 logical pixels.</td></tr></tbody></table></div>
+      <p>Paint order is back to front. Blur reads the bound image, so the source must be ready before the quad draws. Keep ABI changes synchronized across Vulkan, WebGPU, Metal, browser bridge and external consumers. A layout or semantic change requires an ABI version decision.</p>
+    </section>
+
+    <section id="renderers">
+      <h2>Multi-backend renderer comparison</h2>
+      <p>All backends consume the same 92-byte quad meaning, but ownership and feature coverage differ. The playground bridge intentionally exposes fewer features than the direct WebGPU renderer.</p>
+      <div class="table-wrap"><table><thead><tr><th>Capability</th><th>Vulkan <code>gpu</code></th><th>WebGPU module</th><th>Experimental Metal</th><th>Playground bridge</th><th>WebGL 2 fallback</th></tr></thead><tbody>
+        <tr><td>Samples</td><td>Single sample render pass</td><td>Existing render pass</td><td>Single sample only</td><td>Canvas draw</td><td>Canvas draw</td></tr>
+        <tr><td>Color targets / sRGB</td><td>UNORM or sRGB selection</td><td>Caller target format</td><td>BGRA8/RGBA8 UNORM and sRGB</td><td>Canvas color space</td><td>Canvas color space</td></tr>
+        <tr><td>Glyph atlas</td><td>R8 atlas; replace after all readers retire</td><td>R8; replacement texture after bound draw</td><td>Atlas buffer updated by generation</td><td>Built in bridge upload</td><td>Atlas texture owned by fallback</td></tr>
+        <tr><td>External images</td><td>Borrowed descriptors, 1-based IDs</td><td>Borrowed views, 1-based IDs</td><td>Borrowed same-device textures</td><td>No</td><td>No</td></tr>
+        <tr><td>Backdrop blur</td><td>Yes</td><td>Yes</td><td>Yes</td><td>No</td><td>No</td></tr>
+        <tr><td>Viewport uniforms</td><td>Per record parameters</td><td>Immutable uniform per record</td><td>Logical viewport argument</td><td>Canvas dimensions</td><td>Canvas dimensions</td></tr>
+        <tr><td>Ownership and synchronization</td><td>1 to 1024 stream slots; wait for slot fences and every atlas reader before update</td><td>Renderer owns atlas and uniforms; submit before overwriting vertex buffers</td><td>Host owns encoder and device; wait before reusing uploads</td><td>Bridge owns quad buffer and open path owns canvas device/context</td><td>Fallback owns shaders, VAO, buffers and atlas texture</td></tr>
+      </tbody></table></div>
+      <p>WebGPU atlas textures are immutable once a draw binds them. An update allocates a replacement texture, even at the same size, when earlier commands may still read the old one. Vulkan <code>update_atlas</code> requires all readers across stream slots to retire. Metal compiles embedded MSL at runtime and accepts only the four documented single-sample formats. Browser presentation and WebGL fallback need live browser checks; Metal runtime needs a Mac.</p>
+    </section>
+
+    <section id="dxvk-interop">
+      <h2>DXVK and D3D9 / D3D11 zero-copy boundary</h2>
+      <figure class="diagram-card"><img src="../figures/boundaries-dxvk.svg" alt="D3D9 render target shared through DXVK Vulkan device and sampled by Bifröst" data-zoom loading="lazy"><figcaption>Shared VkImage handoff and presentation. <a class="diagram-open" href="../figures/boundaries-dxvk.svg" target="_blank" rel="noopener">Open SVG ↗</a></figcaption></figure>
+      <p>The D3D9 and Vulkan sides must use one logical <code>VkDevice</code>. Obtain it from <code>ID3D9VkInteropDevice</code>. Two device handles on the same physical GPU do not share the image. A hidden 1×1 window satisfies D3D9 device creation; skip D3D9 <code>Present</code>. The visible Vulkan presenter submits once.</p>
+      <p>Before <code>Direct3DCreate9</code>, the package prepends <code>dxvk.enableMemoryDefrag = False</code> to process <code>DXVK_CONFIG</code>, unless a global entry before the first section already sets it. Later sections can override it. Windows rejects a newly assembled config of 260 UTF-8 bytes or more. For externally created devices, set the option before creation.</p>
+      <p>Linux's dual-backend static archive is <code>libdxvk_d3d9_sdl3.a</code>. The shared <code>libdxvk_d3d9.so.0</code> remains loaded for process lifetime because unloading leaves a libstdc++ emergency-pool allocation that LeakSanitizer reports. The older <code>libdxvk_d3d9.a</code> cannot use the SDL3 WSI path.</p>
+      <p>After D3D drawing, call <code>begin_sample</code> to flush and transition the image for Vulkan. Submit the UI, release the queue lock, then call <code>end_sample</code> to restore DXVK's layout and flush. Keep D3D draws and both handoff calls on one thread per device or under an application device lock. <code>dxvk.lock</code> protects Vulkan queue operations only. Never hold it across presenter <code>present.end</code>, which takes the same lock.</p>
+      <p>Before D3D9 <code>Reset</code>, rebind or close the UI image, wait for UI submissions, close every sample and texture, then reset. Reopen resources after success. D3D11 reverses the transfer through <code>IDXGIVkInteropSurface</code>, allowing Vulkan UI writes into a D3D11 texture.</p>
+    </section>
+
+    <section id="sdl-chrome">
+      <h2>SDL3 client chrome, hit testing and fullscreen</h2>
+      <p>Client decorations reserve a 36 logical-pixel title bar and set a 176 × 72 minimum window size. The default content root begins below the bar. The UI viewport and pointer coordinates still cover the whole window. If SDL hit testing fails, the host asks for a system frame; if that setup fails, window creation fails.</p>
+      <p>SDL and the window manager perform native drag and edge resize. Double-clicking an empty title-bar area toggles maximize. X11 uses SDL hit-test events. Wayland observes the pointer on SDL's display and waits for compositor move completion. That observer requires <code>libwayland-client.so.0</code>, <code>wl_proxy_marshal_array_flags</code> and a supported seat at version 5 or newer. The maximize button works when the observer is unavailable.</p>
+      <p>Set <code>manual_bar = true</code> when overlays use window-relative anchors. Start the overlay stack at the full root, call <code>title_bar</code> once in the base layer, then subtract its returned height from page content. In this mode, <code>options.root</code> does not style the outer root. Set <code>w.scale</code> before create or pump; values at or below zero select 1. Scaling applies to title bar, content and input while framebuffer size stays in native pixels.</p>
+      <p><code>fullscreen = true</code> starts at display resolution and hides the system frame. <code>fullscreen_shortcut = true</code> enables F11. Modified shortcuts such as Ctrl+F11 remain available to the view. Use resize callbacks to observe the window manager's applied fullscreen state.</p>
+    </section>
+
+    <section id="verification">
+      <h2>Performance, verification gates and source graphs</h2>
+      <figure class="diagram-card"><img src="../figures/cpu.svg" alt="CPU performance measurements for layout and UI workloads" data-zoom loading="lazy"><figcaption>CPU timings stop before GPU submission. <a class="diagram-open" href="../figures/cpu.svg" target="_blank" rel="noopener">Open SVG ↗</a></figcaption></figure>
+      <p>Linux release verification requires both unit and full coverage gates at 80%, with no leaks or invalid frees. Development checks use <code>-vet -strict-style</code> and allocator tracking through <code>ODIN_TEST_FAIL_ON_BAD_MEMORY=true</code>. The combined release command belongs to the coordinator; workers use <code>odin check</code>.</p>
+      <p><code>tools/verify.sh</code> isolates display tests with Xvfb or nested KWin and selects the Vulkan ICD through <code>BIFROST_GPU_ICD</code>. Its LeakSanitizer exit wrapper wraps <code>runtime::exit</code> and checks a sentinel exit code 23 so test process exits still pass through leak reporting.</p>
+      <ul><li><code>tools/check-platforms.sh</code> checks supported platform packages.</li><li><code>tests/webgpu/</code> runs Node and Dawn draw, image, blur and readback tests.</li><li><code>tests/metal/</code> runs the macOS offscreen renderer test and requires a Metal-capable Mac for runtime coverage.</li><li><code>odin run tools/api_docs -out:build/api-docs</code> rebuilds <code>docs/site/api-data-*.js</code> from the Odin AST (<code>core:odin/parser</code>) and <code>webgpu/renderer.mjs</code>, preserving curated descriptions. Add <code>-- --check</code> to exit non-zero when the published API reference drifts from source.</li><li>The offline <a href="https://github.com/hectormiguel1/bifrost/tree/next/graphs">source and semantic graph snapshots</a> expose indexed symbols and source-backed relationships. They are snapshots, not live indexes.</li></ul>
+      <p>The published CPU measurements cover layout and paint work. They do not measure GPU time, GPU memory, WebGPU rendering or Metal performance.</p>
+    </section>
+
+    <section id="limits">
+      <h2>Known limits, troubleshooting and roadmap</h2>
+      <div class="table-wrap"><table><thead><tr><th>Symptom or hazard</th><th>Cause</th><th>Action</th></tr></thead><tbody>
+        <tr><td><code>set_image</code> fails on threaded app</td><td>Synchronous replacement is unsafe while render thread owns submission.</td><td>Call <code>render_set_image</code> from a render hook.</td></tr>
+        <tr><td>Partial output after failed <code>finish_checked</code></td><td>Caller buffer may contain a prefix before UI-owned fallback also fails.</td><td>Use only the returned slice; false means discard it.</td></tr>
+        <tr><td>Deadlock during DXVK present</td><td><code>dxvk.lock</code> remains held while <code>present.end</code> takes the queue lock.</td><td>Unlock before presenter begin/end calls.</td></tr>
+        <tr><td>Cached child points at wrong model</td><td>Growing array moved a child struct and invalidated its address.</td><td>Use stable child allocations or change parent identity.</td></tr>
+        <tr><td><code>d3d9.close</code> refuses</td><td>Live target still borrows the device.</td><td>Destroy every target before closing the device.</td></tr>
+        <tr><td>Editor caret skips user-perceived characters</td><td><code>edit.Edit</code> steps UTF-8 runes, not grapheme clusters.</td><td>Use current rune behavior with care; grapheme-safe editing is a roadmap item.</td></tr>
+        <tr><td>Text looks wrong for joined or mixed-direction scripts</td><td>Text uses glyph advances without shaping or bidi runs.</td><td>Shaping, bidi, cluster-aware caret movement and fallback policy remain planned.</td></tr>
+      </tbody></table></div>
+      <p>Text offsets are UTF-8 byte positions, while editor navigation currently advances by rune. Grapheme clusters, shaping, bidirectional runs, platform IME composition and deterministic font fallback need implementation and platform tests. Accessibility has a semantic visitor, but screen-reader support requires owned snapshots, native adapters and verification with platform tooling. Do not claim native accessibility support from the visitor alone.</p>
+      <p>For failures, check the owning boundary first: UI owner thread for tree operations, stable borrowed address for integrations, completed GPU readers before replacing shared resources, and explicit teardown order before device reset or close.</p>
+    </section>
+  </article></main>
+</div>
+<footer class="footer">
+  <nav class="licenses" aria-label="Licenses"><a href="../ODIN-LICENSE">ODIN-LICENSE</a><a href="../Bifrost-LICENSE.txt">Bifrost-LICENSE.txt</a><a href="../LiberationSans-LICENSE.txt">LiberationSans-LICENSE.txt</a></nav>
+  <nav aria-label="Site links"><a href="../">Playground</a><a href="../guide/">Docs</a><a href="../wiki/">Wiki</a><a href="../api/">API</a></nav>
+</footer>
+<script type="module" src="../site/site.js"></script>
+</body>
+</html>

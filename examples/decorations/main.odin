@@ -3,7 +3,7 @@ package main
 import "core:fmt"
 import "core:os"
 import ui "../.."
-import desktop "../../desktop/sdl"
+import desktop "../../desktop"
 
 increment :: proc(user: rawptr, id: u64) {
 	count := cast(^int)user

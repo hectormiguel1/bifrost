@@ -1,3 +1,4 @@
+#+test
 #+build !js
 package view
 
@@ -5,13 +6,6 @@ import "core:testing"
 import "../edit"
 import "../scene"
 import "../text"
-
-@(private)
-bold_ui :: proc(t: ^testing.T) -> UI {
-	ui: UI
-	if !testing.expect(t, init(&ui), "UI init") { testing.fail_now(t) }
-	return ui
-}
 
 @(private)
 glyph_quads :: proc(quads: []scene.Quad) -> (n: int, right: f32, first: [4]f32) {
@@ -25,145 +19,56 @@ glyph_quads :: proc(quads: []scene.Quad) -> (n: int, right: f32, first: [4]f32) 
 }
 
 @(test)
-bold_label_intrinsic_matches_measure :: proc(t: ^testing.T) {
-	ui := bold_ui(t)
+bold_label_and_field :: proc(t: ^testing.T) {
+	ui := init_ui(t)
 	defer destroy(&ui)
 	value := "Hello WWW"
+	rw, _ := text.measure(&ui.font, value, 16)
+	bw, _ := text.measure(&ui.font, value, 16, true)
 	root := begin(&ui, 400, 100)
-	reg := label(root, value, Style{font_size = 16})
-	bld := label(root, value, Style{font_size = 16, bold = true})
+	reg, bld := label(root, value, {font_size = 16}), label(root, value, {font_size = 16, bold = true})
+	c := label(div(root, {bold = true, font_size = 16}), value, {font_size = 16})
 	finish(&ui)
-	rw, _ := text.measure(&ui.font, value, 16)
-	bw, _ := text.measure(&ui.font, value, 16, true)
-	testing.expect_value(t, ui.nodes[reg.index].intrinsic.w, rw)
-	testing.expect_value(t, ui.nodes[bld.index].intrinsic.w, bw)
-	testing.expect(t, bw > rw, "bold label must be wider than regular")
-}
-
-@(test)
-bold_glyph_quads_fit_measured_width_with_own_uvs :: proc(t: ^testing.T) {
-	ui := bold_ui(t)
-	defer destroy(&ui)
-	value := "Hello WWW"
-	bw, _ := text.measure(&ui.font, value, 16, true)
-	rw, _ := text.measure(&ui.font, value, 16)
-	root := begin(&ui, 400, 100)
-	label(root, value, Style{font_size = 16, bold = true, fg = rgb(0xffffff)})
-	bold_quads := finish(&ui)
-	n, right, bold_uv := glyph_quads(bold_quads)
-	testing.expect_value(t, n, len(value) - 1) // one space has no ink
-	// Ink boxes may overhang their advance by a fraction of a pixel (last 'W' here: ~0.5 px).
-	testing.expect(t, right <= bw + 1, "bold glyphs overflow measured width")
-	testing.expect(t, right >= bw - 1, "bold glyphs stop short of measured width")
-	testing.expect(t, right > rw, "bold glyphs use regular extent")
-	root = begin(&ui, 400, 100)
-	label(root, "H", Style{font_size = 16, fg = rgb(0xffffff)})
+	testing.expect(t, ui.nodes[reg.index].intrinsic.w == rw && ui.nodes[bld.index].intrinsic.w == bw, "bold width")
+	testing.expect(t, bw > rw && !ui.items[c.index].style.bold && ui.nodes[c.index].intrinsic.w == rw, "no inherit")
+	label(begin(&ui, 400, 100), value, {font_size = 16, bold = true, fg = rgb(0xffffff)})
+	n, right, bold_uv := glyph_quads(finish(&ui))
+	testing.expect(t, n == len(value) - 1 && right <= bw + 1 && right >= bw - 1 && right > rw, "bold extent")
+	label(begin(&ui, 400, 100), "H", {font_size = 16, fg = rgb(0xffffff)})
 	_, _, reg_uv := glyph_quads(finish(&ui))
-	testing.expect(t, reg_uv != bold_uv, "bold glyph reuses regular UVs")
-}
-
-@(test)
-bold_does_not_inherit_to_child :: proc(t: ^testing.T) {
-	ui := bold_ui(t)
-	defer destroy(&ui)
-	value := "Hello WWW"
-	rw, _ := text.measure(&ui.font, value, 16)
-	root := begin(&ui, 400, 100)
-	p := div(root, Style{bold = true, font_size = 16})
-	c := label(p, value, Style{font_size = 16})
-	finish(&ui)
-	testing.expect(t, !ui.items[c.index].style.bold, "child inherited bold")
-	testing.expect_value(t, ui.nodes[c.index].intrinsic.w, rw)
-}
-
-@(test)
-bold_field_click_uses_bold_advances :: proc(t: ^testing.T) {
-	ui := bold_ui(t)
-	defer destroy(&ui)
-	// Bold 'i' advances more than regular 'i', so the same pointer x lands on a different index.
-	e, _ := edit.init("iiii")
-	defer edit.destroy(&e)
-	root := begin(&ui, 150, 40)
-	field(root, 4, &e, Style{width = 120, height = 32, bold = true})
-	finish(&ui)
-	// Field content starts at x = 10 (default padding); aim just past two bold 'i' advances.
-	bw, _ := text.measure(&ui.font, "ii", 16, true)
-	dispatch(&ui, Event{kind = .Down, x = 10 + bw + 0.1, y = 16})
-	testing.expect_value(t, e.cursor, 2)
-}
-
-@(test)
-bold_field_caret_and_selection_use_bold_metrics :: proc(t: ^testing.T) {
-	ui := bold_ui(t)
-	defer destroy(&ui)
-	e, _ := edit.init("iiii")
-	defer edit.destroy(&e)
-	root := begin(&ui, 150, 40)
-	field(root, 4, &e, Style{width = 120, height = 32, bold = true})
-	finish(&ui)
-	focus(&ui, 4)
-	e.anchor, e.cursor = 0, 2
-	root = begin(&ui, 150, 40)
-	field(root, 4, &e, Style{width = 120, height = 32, bold = true})
-	quads := finish(&ui)
-	bw, _ := text.measure(&ui.font, "ii", 16, true)
-	rw, _ := text.measure(&ui.font, "ii", 16)
-	testing.expect(t, abs(bw - rw) > 1, "test needs bold and regular to differ")
-	sel, caret: scene.Quad
-	found_sel, found_caret := false, false
-	for q in quads {
-		if q.color == rgba(0x6ca4ff77) {
-			sel, found_sel = q, true
-		}
-		if q.uv == {} && q.bounds.w == 1.5 {
-			caret, found_caret = q, true
-		}
+	testing.expect(t, reg_uv != bold_uv, "bold UV distinct")
+	iiw, _ := text.measure(&ui.font, "ii", 16, true)
+	s := Style{width = 120, height = 32, bold = true}
+	for tc in ([?]struct{value: string, x: f32, want: int}{
+		{"iiii", 10 + iiw + 0.1, 2}, {"iiiiiiiiiiiiiiiiiiiiiiiiiiiiii", 30, 10},
+	}) {
+		e, _ := edit.init(tc.value)
+		defer edit.destroy(&e)
+		field_frame(&ui, 4, &e, s)
+		dispatch(&ui, {kind = .Down, x = tc.x, y = 16})
+		testing.expect_value(t, e.cursor, tc.want)
 	}
-	if !testing.expect(t, found_sel && found_caret, "selection and caret quads") do return
-	testing.expect(t, abs(sel.bounds.x - 10) < 1e-3 && abs(sel.bounds.w - bw) < 1e-3, "selection not bold width")
-	testing.expect(t, abs(caret.bounds.x - (10 + bw)) < 1e-3, "caret not at bold offset")
-}
-
-@(test)
-bold_field_scrolled_click_uses_bold_caret_offset :: proc(t: ^testing.T) {
-	ui := bold_ui(t)
-	defer destroy(&ui)
-	// Thirty bold 'i' (3.98 px each, 119.4 px) overflow the 100 px content box, so the
-	// caret's bold width sets the scroll offset (20.9 px). Regular 'i' (3.18 px) would not scroll at all.
-	e, _ := edit.init("iiiiiiiiiiiiiiiiiiiiiiiiiiiiii")
-	defer edit.destroy(&e)
-	root := begin(&ui, 150, 40)
-	field(root, 4, &e, Style{width = 120, height = 32, bold = true})
-	finish(&ui)
-	dispatch(&ui, Event{kind = .Down, x = 30, y = 16})
-	testing.expect_value(t, e.cursor, 10)
-}
-
-@(test)
-bold_field_selection_with_anchor_uses_bold_metrics :: proc(t: ^testing.T) {
-	ui := bold_ui(t)
-	defer destroy(&ui)
-	e, _ := edit.init("iiiiiiii")
-	defer edit.destroy(&e)
-	root := begin(&ui, 150, 40)
-	field(root, 4, &e, Style{width = 120, height = 32, bold = true})
-	finish(&ui)
-	focus(&ui, 4)
-	// Nonzero anchor: both ends are measured, so a regular-width anchor shifts the selection.
-	e.anchor, e.cursor = 5, 2
-	root = begin(&ui, 150, 40)
-	field(root, 4, &e, Style{width = 120, height = 32, bold = true})
-	quads := finish(&ui)
-	start, _ := text.measure(&ui.font, "ii", 16, true)
-	width, _ := text.measure(&ui.font, "iii", 16, true)
-	sel: scene.Quad
-	found := false
-	for q in quads {
-		if q.color == rgba(0x6ca4ff77) {
-			sel, found = q, true
+	for tc in ([?]struct{value: string, anchor, cursor: int, caret: bool}{
+		{"iiii", 0, 2, true}, {"iiiiiiii", 5, 2, false},
+	}) {
+		e, _ := edit.init(tc.value)
+		defer edit.destroy(&e)
+		field_frame(&ui, 4, &e, s)
+		focus(&ui, 4)
+		e.anchor, e.cursor = tc.anchor, tc.cursor
+		lo, hi := min(tc.anchor, tc.cursor), max(tc.anchor, tc.cursor)
+		xw, _ := text.measure(&ui.font, tc.value[:lo], 16, true)
+		ww, _ := text.measure(&ui.font, tc.value[lo:hi], 16, true)
+		sel, caret: scene.Quad
+		found_sel, found_caret := false, false
+		for q in field_frame(&ui, 4, &e, s) {
+			if q.color == rgba(0x6ca4ff77) do sel, found_sel = q, true
+			if q.uv == {} && q.bounds.w == 1.5 do caret, found_caret = q, true
 		}
+		if !testing.expect(t, found_sel, "selection quad") do continue
+		testing.expect(t, abs(sel.bounds.x - (10 + xw)) < 1e-3 && abs(sel.bounds.w - ww) < 1e-3, "selection")
+		if !tc.caret do continue
+		iw, _ := text.measure(&ui.font, "ii", 16)
+		testing.expect(t, abs(ww - iw) > 1 && found_caret && abs(caret.bounds.x - (10 + xw + ww)) < 1e-3, "caret")
 	}
-	if !testing.expect(t, found, "selection quad") do return
-	testing.expect(t, abs(sel.bounds.x - (10 + start)) < 1e-3, "selection start not bold offset")
-	testing.expect(t, abs(sel.bounds.w - width) < 1e-3, "selection width not bold width")
 }

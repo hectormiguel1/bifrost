@@ -1,9 +1,10 @@
 package collection
 
+import "core:c"
 import "core:fmt"
 import ui "../.."
 import "../../desktop"
-import "vendor:glfw"
+import s "vendor:sdl3"
 
 view_root :: proc(root: ui.Element, data: rawptr) {
 	panel(root, cast(^Demo)data)
@@ -24,23 +25,24 @@ main :: proc() {
 		desktop.close(&app)
 	}
 	retries := 0
-	for !glfw.WindowShouldClose(app.window) && !app.ui.close_requested {
-		if app.ui.dirty || ui.pending_updates(&app.ui) || len(app.events) > 0 {
-			glfw.PollEvents()
+	for !app.ui.close_requested {
+		if app.ui.dirty || ui.pending_updates(&app.ui) || app.input_pending {
+			_ = desktop.wait(&app, 0)
 		} else if len(d.jobs) > 0 {
-			glfw.WaitEventsTimeout(0.016)
+			_ = desktop.wait(&app, 0.016)
 		} else {
-			glfw.WaitEvents()
+			_ = desktop.wait(&app, -1)
 		}
+		if app.ui.close_requested do break
 		free_all(context.temp_allocator)
 		poll_jobs(&d, &app.ui)
 		ui.flush_updates(&app.ui)
-		w, h := glfw.GetFramebufferSize(app.window)
-		if w <= 0 || h <= 0 {
-			glfw.WaitEvents()
+		w, h: c.int
+		if !s.GetWindowSizeInPixels(app.window, &w, &h) || w <= 0 || h <= 0 || .MINIMIZED in s.GetWindowFlags(app.window) {
+			_ = desktop.wait(&app, -1)
 			continue
 		}
-		if !app.ui.dirty && len(app.events) == 0 do continue
+		if !app.ui.dirty && !app.input_pending do continue
 		e := desktop.frame(&app, view_root, &d)
 		#partial switch e {
 		case .SUCCESS, .SUBOPTIMAL_KHR:
@@ -50,7 +52,7 @@ main :: proc() {
 			retries += 1
 			if retries > 60 do panic(fmt.tprintf("Frame unavailable %v", e))
 			ui.notify(&app.ui)
-			glfw.WaitEventsTimeout(0.016)
+			_ = desktop.wait(&app, 0.016)
 		case:
 			panic(fmt.tprintf("Frame failed %v", e))
 		}

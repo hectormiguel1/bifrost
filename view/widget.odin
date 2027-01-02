@@ -1,5 +1,6 @@
 package view
 
+@(require) import "core:log"
 import "core:sync"
 
 // Embed as "using widget: Widget(My_Model)". Initialize once per mounted
@@ -38,6 +39,7 @@ mount :: proc(parent: Element, model: ^$T, $build: proc(Element, ^T)) {
 	if c == nil || c.call.model != model || c.call.type != typeid_of(T) || c.mount_id != w.target.mount_id || w.target.ui != parent.ui {
 		w.target = {parent.ui, w.id, next_widget_id()}
 		w.set_state = change_model
+		log.debugf("widget mounted: id=%d mount_id=%d type=%v", w.id, w.target.mount_id, typeid_of(T))
 	}
 	component(parent, w.id, build, model, widget_hash)
 	if live := parent.ui.components[w.id]; live != nil do live.mount_id = w.target.mount_id

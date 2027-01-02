@@ -9,5 +9,6 @@
 <!-- Include the commands, results and any gaps. -->
 
 - [ ] I reviewed and tested the full patch, including generated code, and can explain the changes.
+- [ ] `tools/check-warnings.sh` passes with no compiler warnings.
 
 [Contributing to Bifröst](https://github.com/hectormiguel1/bifrost/blob/next/CONTRIBUTING.md)

@@ -32,8 +32,11 @@ Use the [matching Odin SDK](README.md#quick-start). Set `ODIN` to choose a compi
 
 ```sh
 odin test layout -vet -strict-style
+tools/check-warnings.sh
 tools/verify.sh unit
 ```
+
+`tools/check-warnings.sh` type-checks every package and its tests for each target, with and without the live test defines. Any compiler warning fails it. It also covers new packages you haven't added to Git yet.
 
 For [WebGPU changes](tests/webgpu/README.md), check the draw list, offscreen pixels and browser example. For playground changes, run `tools/playground.sh build` and `node tests/webgpu/playground.mjs`. Commit the matching browser assets under `docs/` with the sources. GitHub Pages serves this directory from `next`.
 

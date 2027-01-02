@@ -1,19 +1,33 @@
+#+test
 package present_wsi
 
 @(require) import "../../host"
 @(require) import present ".."
 @(require) import "core:mem"
 @(require) import "core:testing"
+@(require) import sdl "vendor:sdl3"
 @(require) import vk "vendor:vulkan"
 
 when #config(BIFROST_WSI, false) {
+	sdl_surface :: proc(window: rawptr, instance: vk.Instance, out: ^vk.SurfaceKHR) -> bool {
+		return sdl.Vulkan_CreateSurface(cast(^sdl.Window)window, instance, nil, out)
+	}
+
 	@(test)
 	hidden_window :: proc(t: ^testing.T) {
 		window: host.Host
-		result := host.open(&window, "Bifröst presenter test", 96, 64, false)
-		testing.expect_value(t, result, vk.Result.SUCCESS)
-		if result != .SUCCESS do return
-		defer host.close(&window)
+		if !testing.expect(t, sdl.InitSubSystem({.VIDEO})) do return
+		defer sdl.QuitSubSystem({.VIDEO})
+		win := sdl.CreateWindow("Bifröst presenter test", 96, 64, {.VULKAN, .HIDDEN})
+		if !testing.expect(t, win != nil) do return
+		defer sdl.DestroyWindow(win)
+		count: u32
+		exts := sdl.Vulkan_GetInstanceExtensions(&count)
+		if !testing.expect(t, exts != nil) do return
+		loader := rawptr(sdl.Vulkan_GetVkGetInstanceProcAddr())
+		result := host.open_vulkan(&window, "Bifröst presenter test", loader, exts[:count], win, sdl_surface)
+		if !testing.expect_value(t, result, vk.Result.SUCCESS) do return
+		defer host.close_vulkan(&window)
 
 		h := host.present_handles(&window)
 		tracker: mem.Tracking_Allocator
@@ -27,19 +41,15 @@ when #config(BIFROST_WSI, false) {
 				context.allocator = mem.tracking_allocator(&tracker)
 				result = present.init(&p, h, 96, 64)
 			}
-			testing.expect_value(t, result, vk.Result.SUCCESS)
-			if result != .SUCCESS do return
+			if !testing.expect_value(t, result, vk.Result.SUCCESS) do return
 
 			for frame in 0 ..< 12 {
 				cmd: vk.CommandBuffer
 				cmd, result = present.begin(&p)
-				testing.expect_value(t, result, vk.Result.SUCCESS)
-				if result != .SUCCESS do return
+				if !testing.expect_value(t, result, vk.Result.SUCCESS) do return
 				testing.expect(t, cmd != nil)
-
 				result = present.end(&p)
-				testing.expect(t, result == .SUCCESS || result == .SUBOPTIMAL_KHR)
-				if result != .SUCCESS && result != .SUBOPTIMAL_KHR do return
+				if !testing.expect(t, result == .SUCCESS || result == .SUBOPTIMAL_KHR) do return
 				if h.present_wait do testing.expect_value(t, p.present_id, u64(frame + 1))
 			}
 			present.destroy(&p)

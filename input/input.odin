@@ -1,6 +1,7 @@
 // Platform-independent pointer capture, hit testing and keyboard focus.
 package input
 
+import "core:log"
 import "../layout"
 import "../scene"
 
@@ -82,14 +83,21 @@ key_target :: proc(s: ^State, targets: []Target) -> u64 {
 
 // Call after relayout, even when the mouse is stationary.
 reconcile :: proc(s: ^State, targets: []Target) {
-	if find(targets, s.pressed) < 0 {
+	if s.pressed != 0 && find(targets, s.pressed) < 0 {
+		log.debugf("input reconcile cleared pressed id=%d", s.pressed)
 		s.pressed = 0
 	}
-	if i := find(targets, s.aux); i < 0 || !targets[i].aux {
-		s.aux = 0
+	if s.aux != 0 {
+		if i := find(targets, s.aux); i < 0 || !targets[i].aux {
+			log.debugf("input reconcile cleared aux id=%d", s.aux)
+			s.aux = 0
+		}
 	}
-	if i := find(targets, s.focused); i < 0 || !targets[i].focusable {
-		s.focused = 0
+	if s.focused != 0 {
+		if i := find(targets, s.focused); i < 0 || !targets[i].focusable {
+			log.debugf("input reconcile cleared focused id=%d", s.focused)
+			s.focused = 0
+		}
 	}
 	s.hovered = hit(targets, s.x, s.y) if s.inside else 0
 }

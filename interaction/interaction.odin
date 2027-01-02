@@ -1,5 +1,6 @@
 package interaction
 
+import "core:log"
 import "../input"
 import "../view"
 
@@ -18,6 +19,7 @@ drag_start :: proc(drag: ^Drag($T), ui: ^view.UI, source: u64, payload: T) -> bo
 	if drag == nil || ui == nil || source == 0 || !view.captured(ui, source) do return false
 	drag.source, drag.target, drag.payload = source, 0, payload
 	drag.active, drag.dropped = true, false
+	log.debugf("drag started: source=%d", source)
 	return true
 }
 
@@ -28,10 +30,12 @@ drag_finish :: proc(drag: ^Drag($T), ui: ^view.UI) -> bool {
 	defer drag.active = false
 	if view.released_from(ui) != drag.source {
 		drag.target, drag.dropped = 0, false
+		log.debugf("drag cancelled: source=%d released_from=%d", drag.source, view.released_from(ui))
 		return false
 	}
 	drag.target = hit_test(ui, ui.state.x, ui.state.y)
 	drag.dropped = drag.target != 0
+	log.debugf("drag finished: source=%d target=%d dropped=%v", drag.source, drag.target, drag.dropped)
 	return drag.dropped
 }
 
@@ -52,33 +56,34 @@ hit_test :: proc(ui: ^view.UI, x, y: f32) -> u64 {
 // means the whole tree. The sequence wraps in either direction.
 focus_next :: proc(ui: ^view.UI, scope_id: u64, backwards := false) -> u64 {
 	if ui == nil || !ui.font.ready || ui.building || ui.stale do return 0
-	scope := 0
-	if scope_id != 0 {
-		ok: bool
-		scope, ok = ui.indices[scope_id]
-		if !ok do return 0
-	}
-	count, current := 0, -1
+	scope, ok := scope_index(ui, scope_id)
+	if !ok do return 0
+	// One pass: first and last eligible, plus the eligible neighbors of the focused target.
+	first, last, prev, next: u64
+	found := false
 	for t in ui.targets {
-		i := ui.indices[t.id]
-		if !t.focusable || t.disabled || !inside_scope(ui, i, scope) do continue
-		if t.id == ui.state.focused do current = count
-		count += 1
-	}
-	if count == 0 do return 0
-	if current < 0 { current = 0 if backwards else count - 1 }
-	want := (current + (count - 1 if backwards else 1)) % count
-	seen := 0
-	for t in ui.targets {
-		i := ui.indices[t.id]
-		if !t.focusable || t.disabled || !inside_scope(ui, i, scope) do continue
-		if seen == want {
-			view.focus(ui, t.id)
-			return t.id
+		if !t.focusable || t.disabled || !inside_scope(ui, ui.indices[t.id], scope) do continue
+		if first == 0 do first = t.id
+		last = t.id
+		if t.id == ui.state.focused {
+			found = true
+		} else if !found {
+			prev = t.id
+		} else if next == 0 {
+			next = t.id
 		}
-		seen += 1
 	}
-	return 0
+	target: u64
+	switch {
+	case !found: target = last if backwards else first
+	case backwards: target = prev if prev != 0 else last
+	case: target = next if next != 0 else first
+	}
+	if target != 0 {
+		log.debugf("focus_next moved: target=%d backwards=%v", target, backwards)
+		view.focus(ui, target)
+	}
+	return target
 }
 
 // Move focus to the nearest focusable descendant of scope_id in direction.
@@ -87,13 +92,8 @@ focus_direction :: proc(ui: ^view.UI, scope_id: u64, direction: input.Key) -> u6
 	if ui == nil || !ui.font.ready || ui.building || ui.stale do return 0
 	from, ok := ui.indices[ui.state.focused]
 	if !ok do return 0
-	scope := 0
-	if scope_id != 0 {
-		scope_ok: bool
-		scope, scope_ok = ui.indices[scope_id]
-		if !scope_ok do return 0
-	}
-	if !inside_scope(ui, from, scope) do return 0
+	scope, scope_ok := scope_index(ui, scope_id)
+	if !scope_ok || !inside_scope(ui, from, scope) do return 0
 	a := ui.nodes[from].bounds
 	ax, ay := a.x + a.w / 2, a.y + a.h / 2
 	best, best_score := u64(0), max(f32)
@@ -105,17 +105,36 @@ focus_direction :: proc(ui: ^view.UI, scope_id: u64, direction: input.Key) -> u6
 		dx, dy := bx - ax, by - ay
 		primary, secondary: f32
 		#partial switch direction {
-		case .Left:  if dx >= 0 do continue; primary, secondary = -dx, abs(dy)
-		case .Right: if dx <= 0 do continue; primary, secondary = dx, abs(dy)
-		case .Up:    if dy >= 0 do continue; primary, secondary = -dy, abs(dx)
-		case .Down:  if dy <= 0 do continue; primary, secondary = dy, abs(dx)
+		case .Left:
+			if dx >= 0 do continue
+			primary, secondary = -dx, abs(dy)
+		case .Right:
+			if dx <= 0 do continue
+			primary, secondary = dx, abs(dy)
+		case .Up:
+			if dy >= 0 do continue
+			primary, secondary = -dy, abs(dx)
+		case .Down:
+			if dy <= 0 do continue
+			primary, secondary = dy, abs(dx)
 		case: return 0
 		}
 		score := primary + secondary * 2
 		if score < best_score { best, best_score = t.id, score }
 	}
-	if best != 0 do view.focus(ui, best)
+	if best != 0 {
+		log.debugf("focus_direction moved: target=%d dir=%v", best, direction)
+		view.focus(ui, best)
+	}
 	return best
+}
+
+// Resolve scope_id to its node index. Zero scopes the whole tree; ok is false for an unknown ID.
+@(private)
+scope_index :: proc(ui: ^view.UI, scope_id: u64) -> (scope: int, ok: bool) {
+	if scope_id == 0 do return 0, true
+	scope, ok = ui.indices[scope_id]
+	return
 }
 
 @(private)

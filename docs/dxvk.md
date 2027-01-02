@@ -10,21 +10,21 @@ Install Git, g++ with its static `libstdc++` and `libgcc` archives, GNU binutils
 
 ```sh
 tools/build-dxvk.sh
-odin run examples/d3d9 -o:speed -out:build/d3d9
+odin run examples/d3d9 -collection:shared=vendor -o:speed -out:build/d3d9
 ```
 
-The helper writes `build/libdxvk_d3d9_sdl3.a` with both GLFW and SDL3 backends, keeps the shared `build/libdxvk_d3d9.so.0`, and copies DXVK's license to `build/DXVK-LICENSE.txt`. Only that static archive enables `d3d9.SDL3_WSI` on Linux. Older `build/libdxvk_d3d9.a` archives still link statically, but `open_sdl` refuses with them. With either archive, the app can run without the DXVK shared library. Without an archive, `d3d9` loads `libdxvk_d3d9.so.0` by name, so put `build/` on `LD_LIBRARY_PATH`.
+The helper writes `build/libdxvk_d3d9_sdl3.a` with both GLFW and SDL3 backends, keeps the shared `build/libdxvk_d3d9.so.0`, and copies DXVK's license to `build/DXVK-LICENSE.txt`. On Linux, `d3d9.SDL3_WSI` is false only when the legacy `build/libdxvk_d3d9.a` archive is linked. The SDL3 archive and the shared library both take SDL3 WSI. With the legacy archive, the app still links statically, but `d3d9.open` refuses. Either static archive lets the app run without the DXVK shared library. Without an archive, `d3d9` loads `libdxvk_d3d9.so.0` by name, so put `build/` on `LD_LIBRARY_PATH`.
 
-Pair the opener with its driver. `d3d9.open` uses `GLFW` and `d3d9.open_sdl` uses `SDL3`. If `DXVK_WSI_DRIVER` is unset or empty, each opener sets it for the process. A failed open restores the previous value. A successful open leaves the choice in place after close. An explicit, conflicting driver makes the open fail. Start SDL video before `open_sdl`, or it refuses. The device then owns a hidden 1×1 SDL window. After the last target is destroyed, `close` destroys that window and releases the video reference acquired by `open_sdl`. Do not change the variable while a device is live. A self-built DXVK needs both native backends for the SDL3 path, and the GLFW path needs the same shared GLFW library as the app.
+Pair each opener with its driver. `d3d9.open` uses `SDL3`, and `d3d9_glfw.open` in `d3d9/glfw` uses `GLFW`. `d3d9.open_with` takes the driver name for a custom WSI backend. If `DXVK_WSI_DRIVER` is unset or empty, each opener sets it for the process. A failed open restores the previous value. A successful open leaves the choice in place after close. An explicit, conflicting driver makes the open fail. Start SDL video before `open`, or it refuses. The device then owns a hidden 1×1 SDL window. After the last target is destroyed, `close` destroys that window and releases the video reference acquired by `open`. Do not change the variable while a device is live. A self-built DXVK needs both native backends for the SDL3 path, and the GLFW path needs the same shared GLFW library as the app.
 
 ## Windows and Wine
 
-Use a Windows developer prompt with the Odin SDK and Vulkan driver installed. Extract the matching architecture's files from the [DXVK release](https://github.com/doitsujin/dxvk/releases/tag/v3.2.1). For D3D9, put just that release's `d3d9.dll` beside the executable. Keep system DLLs untouched.
+Use a Windows developer prompt with the Odin SDK and Vulkan driver installed. Extract the matching architecture's files from the [DXVK release](https://github.com/doitsujin/dxvk/releases/tag/v3.2.1). For D3D9, put just that release's `d3d9.dll` beside the executable. Keep system DLLs untouched. The viewer opens an SDL3 window, so make `SDL3.lib` available to the linker and copy `SDL3.dll` beside the executable too.
 
 ```powershell
 New-Item -ItemType Directory -Force build/d3d9
 Copy-Item ./dxvk-3.2.1/x64/d3d9.dll build/d3d9/
-odin build examples/d3d9 -vet -strict-style -o:speed -out:build/d3d9/viewer.exe
+odin build examples/d3d9 -collection:shared=vendor -vet -strict-style -o:speed -out:build/d3d9/viewer.exe
 ./build/d3d9/viewer.exe
 ```
 
@@ -32,7 +32,7 @@ For a 32-bit client, use the x86 SDK libraries and the `x32` DLL. Under Wine, ru
 
 ## Reusable `d3d9` package
 
-For the GLFW path, initialize GLFW on the main thread with `host.acquire_glfw`. Call `d3d9.open` on that thread and pair it with `d3d9.close` before `host.release_glfw`. For the SDL3 path, follow the [Linux setup](#linux-with-dxvk-native) and use `d3d9.open_sdl` on the SDL main thread. In both cases, the device owns the hidden window and backbuffer. `d3d9.open` resets GLFW window hints to defaults after it creates its window. On Linux, a dynamically loaded `libdxvk_d3d9.so.0` stays loaded for the process lifetime, because unloading it leaves a libstdc++ emergency-pool allocation that LeakSanitizer reports. Windows unloads the DLL on close.
+For the GLFW path, import `d3d9/glfw` and initialize GLFW on the main thread with `host_glfw.acquire_glfw` from `host/glfw`. Call `d3d9_glfw.open` on that thread and pair it with `d3d9.close` before `host_glfw.release_glfw`. For the SDL3 path, follow the [Linux setup](#linux-with-dxvk-native) and call `d3d9.open` on the SDL main thread. In both cases, the device owns the hidden window and backbuffer. `d3d9_glfw.open` resets GLFW window hints to defaults after it creates its window. On Linux, a dynamically loaded `libdxvk_d3d9.so.0` stays loaded for the process lifetime, because unloading it leaves a libstdc++ emergency-pool allocation that LeakSanitizer reports. Windows unloads the DLL on close.
 
 Create targets with `target_init` and bracket each scene with `begin` and `end`. Targets borrow their device. Destroy every target with `target_destroy` before closing the device. With live targets, `close` returns false and releases nothing. Check `Device.error` or `Target.error` when a call fails. The depth format is D24S8 with D16 as a fallback when the adapter rejects D24S8.
 
@@ -59,7 +59,7 @@ Use the device exported by [ID3D9VkInteropDevice](https://github.com/doitsujin/d
 1. Call `dxvk.open_d3d9(&device, d3d9_device)` with a live in-process `IDirect3DDevice9` or `IDirect3DDevice9Ex`. Check the returned HRESULT. Use `dxvk.open` for a D3D11 device. Keep the structs at stable addresses.
 2. Resolve Vulkan procedures through the same Vulkan loader as the client. Load a `vk.Device_VTable` for `device.device`. To let Bifröst present, create the window surface on `device.instance`. The graphics queue family must support that surface and the device must have the swapchain extension enabled.
 3. Choose a single-sample, sampled 2D texture with RGBA8 or BGRA8 UNORM format. The example uses `D3DUSAGE_RENDERTARGET`, `D3DFMT_A8R8G8B8` and `D3DPOOL_DEFAULT`. Call `dxvk.open_sample(&sample, &device, &api, texture)`. The first mip and layer are exposed directly.
-4. Call `desktop.attach` with the GLFW window, `dxvk.present_handles(&device, &api, surface, resolve)`, a root `bifrost.Style`, and `images := [?]vk.DescriptorImageInfo{sample.image}` passed as `images[:]`. Keep the slice alive and use `ui.image(root, 1, style)` where the client output should appear. For an engine-owned renderer use `dxvk.gpu_handles(&device, &api, memory)` with `gpu.init`.
+4. Call `desktop.attach` with the SDL3 window, `dxvk.present_handles(&device, &api, surface, resolve)`, a root `bifrost.Style`, and `images := [?]vk.DescriptorImageInfo{sample.image}` passed as `images[:]`. Keep the slice alive and use `ui.image(root, 1, style)` where the client output should appear. For an engine-owned renderer use `dxvk.gpu_handles(&device, &api, memory)` with `gpu.init`.
 5. Each frame, finish the client's D3D draws. Call `dxvk.begin_sample` before Vulkan uses the image. After the UI submission and queue unlock call `dxvk.end_sample`, including when the frame requests a swapchain rebuild. D3D can then use the image again.
 
 ```odin

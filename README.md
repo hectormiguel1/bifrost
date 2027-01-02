@@ -10,20 +10,22 @@ Bifröst is a declarative UI toolkit for Odin. The same view can run on differen
 
 ## Quick start
 
-To try Bifröst without installing anything, open the [playground](https://hectormiguel1.github.io/bifrost/). To build locally, use Odin [709b1cf](https://github.com/odin-lang/Odin/tree/709b1cf510c95f4890976aae2f57e06e2efde230) with its matching SDK. Choose an example for your renderer.
+To try Bifröst without installing anything, open the [playground](https://hectormiguel1.github.io/bifrost/). To build locally, use Odin [dev-2026-12a](https://github.com/odin-lang/Odin/releases/tag/dev-2026-12a) with its matching SDK. Choose an example for your renderer.
 
 | Example | What you need |
 | --- | --- |
-| [Desktop counter](examples/counter/) | GLFW 3 and Vulkan. On macOS this path uses a Vulkan loader and MoltenVK. |
-| [Native Mac counter](examples/metal/) | A Metal-capable Mac and GLFW 3. This experimental example runs without Vulkan or MoltenVK. |
+| [Desktop counter](examples/counter/) | SDL3 and Vulkan. On macOS this path uses a Vulkan loader and MoltenVK. |
+| [Native Mac counter](examples/metal/) | A Metal-capable Mac and SDL3. This experimental example runs without Vulkan or MoltenVK. |
 | [Browser counter](examples/web/) | A WebGPU browser and a local or HTTPS server. Follow the [browser instructions](docs/renderers.md#run-the-counter). |
 
 ```sh
-git clone --branch next https://github.com/hectormiguel1/bifrost.git
+git clone --branch next --recurse-submodules https://github.com/hectormiguel1/bifrost.git
 cd bifrost
 mkdir -p build/tmp
 export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"
 ```
+
+Existing clones: run `git submodule update --init` once.
 
 ### Metal and WebGPU counters
 
@@ -34,10 +36,10 @@ Both examples use the same [counter view](examples/counter_view/). Click **Add o
 
 ### Vulkan desktop counter
 
-The walkthrough below uses the GLFW host and adds a meter to the counter.
+The walkthrough below uses the SDL3 desktop host and adds a meter to the counter.
 
 ```sh
-odin run examples/counter -o:speed -out:build/counter
+odin run examples/counter -collection:shared=vendor -o:speed -out:build/counter
 ```
 
 Click **Increment**, then press Enter a few times. The label changes, but the button keeps focus because its ID belongs to the counter and stays the same.
@@ -93,6 +95,8 @@ main :: proc() {
 ```
 
 The [counter](examples/counter/main.odin) lives two directories below the repository root. If your app and `bifrost` are siblings, use `import ui "../bifrost"` and `import "../bifrost/desktop"`.
+
+Bifröst imports HOCON as `shared:hocon`, so keep HOCON beside Bifröst in one `shared` folder and build with `-collection:shared=<that folder>`; add it with `git submodule add https://github.com/hectormiguel1/odin-hocon.git shared/hocon`. A program that already has HOCON there needs nothing more.
 
 ## Packages
 
@@ -153,9 +157,9 @@ Hash the state that selects the target, such as `panel.open`. Leave the tween ou
 
 ## Choosing a window host
 
-`desktop.run` opens a GLFW window with system decorations. Both `desktop` and `desktop/sdl` use Vulkan. To present directly with Metal, use the [Mac example's window and frame loop](examples/metal/main.odin). For a built-in client-drawn title bar, use the [SDL3 host](desktop/sdl/README.md) with `decorations = .Client`. SDL handles dragging and resizing on Windows, macOS, X11 and Wayland.
+`desktop.run` opens an SDL3 window with system decorations. Both `desktop` and `desktop/glfw` use Vulkan. To present directly with Metal, use the [Mac example's window and frame loop](examples/metal/main.odin). For a client-drawn title bar, pass `decorations = .Client` and see [client-side decorations](desktop/README.md#client-side-decorations). SDL handles dragging and resizing on Windows, macOS, X11 and Wayland. To use GLFW instead, import the opt-in [`desktop/glfw`](desktop/glfw/README.md) package.
 
-If you already have a GLFW window and a Vulkan surface, [attach Bifröst](docs/embedding.md#borrow-a-surface) to them. If your engine owns the render pass, [record the UI](docs/embedding.md#record-in-an-existing-pass) after the scene. A custom renderer can read the [quad list](docs/architecture.md#custom-renderer) directly.
+If you already have a window and a Vulkan surface, [attach Bifröst](docs/embedding.md#borrow-a-surface) to them. If your engine owns the render pass, [record the UI](docs/embedding.md#record-in-an-existing-pass) after the scene. A custom renderer can read the [quad list](docs/architecture.md#custom-renderer) directly.
 
 For an editor that needs to handle input while the GPU finishes a frame, see [threaded rendering](desktop/README.md).
 
@@ -166,14 +170,14 @@ For an editor that needs to handle input while the GPU finishes a frame, see [th
 | [Metal counter](examples/metal/main.odin) | Try the experimental native macOS renderer with **Add one**. |
 | [WebGPU counter](docs/renderers.md#run-the-counter) | Run the same view in a browser with WebAssembly. |
 | [Engine playground](examples/playground/) | Inspect live layout, animation, rendering, caching and list virtualization. |
-| [Client-side decorations](desktop/sdl/README.md) | Drag the title bar, resize from the edges, or press F11 to enter and leave fullscreen. Requires SDL3. |
+| [Client-side decorations](desktop/README.md#client-side-decorations) | Drag the title bar, resize from the edges, or press F11 to enter and leave fullscreen. Runs on the default SDL3 host. |
 | [Color studio](examples/studio/main.odin) | Pick a swatch, move a slider and copy the resulting hex color. |
 | [Vulkan viewer](examples/viewport/main.odin) | Drag the model or focus the viewport and press Left or Right. The model and controls share a graphics queue. |
 | [D3D9 viewer](examples/d3d9/main.odin) | Render the same geometry through DXVK and sample the resulting Vulkan image in the UI. |
 
 ```sh
-odin run examples/studio -o:speed -out:build/studio
-odin run examples/viewport -o:speed -out:build/viewport
+odin run examples/studio -collection:shared=vendor -o:speed -out:build/studio
+odin run examples/viewport -collection:shared=vendor -o:speed -out:build/viewport
 ```
 
 ![D3D9 viewer with a blue icosphere and Bifröst controls in one Vulkan window](docs/d3d9.png)
@@ -184,13 +188,13 @@ The D3D9 viewer needs [DXVK 3.x setup](docs/dxvk.md). The model stays on the GPU
 
 | Target | Renderer | Dependencies for the example |
 | --- | --- | --- |
-| Linux x86-64 | Vulkan | GLFW 3, Vulkan loader and driver |
-| Windows x86 and x86-64 | Vulkan | Windows SDK, Odin's GLFW library and a Vulkan driver |
-| macOS Intel and Apple Silicon | Vulkan | Xcode command line tools, GLFW 3, Vulkan loader and MoltenVK |
-| macOS Intel and Apple Silicon | Metal (experimental) | Xcode command line tools, GLFW 3 and a Metal device |
+| Linux x86-64 | Vulkan | SDL3, Vulkan loader and driver |
+| Windows x86 and x86-64 | Vulkan | Windows SDK, SDL3 with `SDL3.lib` and `SDL3.dll`, and a Vulkan driver |
+| macOS Intel and Apple Silicon | Vulkan | Xcode command line tools, SDL3, Vulkan loader and MoltenVK |
+| macOS Intel and Apple Silicon | Metal (experimental) | Xcode command line tools, SDL3 and a Metal device |
 | Browser | WebAssembly and WebGPU | The hosted playground also runs on WebGL 2. The standalone counter requires WebGPU. |
 
-The [decorations example](desktop/sdl/README.md) uses SDL3 for its window. Switching window libraries keeps Vulkan as the renderer.
+SDL3 is the default window host. The opt-in [GLFW package](desktop/glfw/README.md) uses the same Vulkan renderer.
 
 If the linker can't find the stb archives, build them from the SDK's `vendor/stb/src` directory. Run `sh build_stb.sh unix` on Linux, `sh build_stb.sh darwin` on macOS or `build.bat` in a Windows developer prompt.
 

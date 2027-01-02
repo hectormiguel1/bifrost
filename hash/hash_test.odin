@@ -1,3 +1,4 @@
+#+test
 #+build !js
 package component_hash
 

@@ -1,5 +1,6 @@
 package view
 
+import "core:log"
 import "../edit"
 import "../input"
 import "../layout"
@@ -131,6 +132,7 @@ emit :: proc(ui: ^UI, quad: scene.Quad) {
 	if i == len(ui.output) {
 		was_owned := len(ui.storage) > 0
 		if non_zero_resize(&ui.storage, max(cap(ui.storage), 8, 2*i)) != nil {
+			log.errorf("quad storage allocation failed at count=%d", i)
 			ui.allocation_failed = true
 			return
 		}
@@ -176,12 +178,11 @@ emit_backdrop :: proc(ui: ^UI, i: int, bounds, item_clip: Rect) {
 // Failed order, hit target or quad allocation invalidates input. Discard any writes to output.
 finish_checked :: proc(ui: ^UI, output: []scene.Quad = nil) -> (quads: []scene.Quad, ok: bool) {
 	assert(ui != nil && ui.font.ready && is_ui_thread(ui), "finish_checked must run on an initialized UI owner thread")
-	assert(ui.phase == .Build && ui.building && ui.updates.in_frame, "finish_checked requires build phase")
+	assert(ui.phase == .Build && ui.building, "finish_checked requires build phase")
 	ui.building = false
 	ui.phase = .Paint
 	defer {
 		ui.phase = .Idle
-		ui.updates.in_frame = false
 		ui.output = nil
 	}
 	ui.output = output
@@ -230,10 +231,14 @@ finish_checked :: proc(ui: ^UI, output: []scene.Quad = nil) -> (quads: []scene.Q
 			if ui.allocation_failed do break
 		}
 	}
+	if ok && !ui.allocation_failed && !ui.stale && ui.on_paint_end != nil {
+		ui.on_paint_end({ui, ui.viewport, ui.viewport}, ui.on_paint_end_user)
+	}
 	sweep(ui)
 	sweep_components(ui)
 	if len(ui.storage) > 0 do non_zero_resize(&ui.storage, len(ui.quads))
 	if !ok || ui.allocation_failed {
+		log.warnf("finish_checked failed: arrange_ok=%v alloc_failed=%v; invalidating UI", ok, ui.allocation_failed)
 		invalidate(ui)
 		ui.quads = nil
 		clear(&ui.order)

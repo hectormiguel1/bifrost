@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Breaking: SDL3 replaces GLFW as the default window system, and GLFW moves to opt-in packages.
+
+- Bifröst builds with Odin [dev-2026-12a](https://github.com/odin-lang/Odin/releases/tag/dev-2026-12a). That release changes the `odin` calling convention, so rebuild any object or library an older compiler produced before you link it.
+- SDL3 is the default window system in `desktop`, `d3d9` and all examples. SDL builds no longer require or link `libglfw`.
+- Merged `desktop/sdl` into `desktop` and removed `desktop/sdl`. `desktop.open`, `desktop.run`, `desktop.attach`, `desktop.attach_threaded`, `desktop.pump`, `desktop.frame`, `desktop.wait` and the client-side decoration helpers live in `desktop`.
+- `host` holds Vulkan objects only: `open_vulkan`, `close_vulkan` and `present_handles`.
+- `d3d9.open` uses SDL3 on Linux and Windows, and `d3d9.open_sdl` is removed. `d3d9.open_with` supports custom WSI backends.
+- Moved GLFW support into opt-in packages: `host/glfw` (`package host_glfw`), `desktop/glfw` (`package desktop_glfw`) and `d3d9/glfw` (`package d3d9_glfw`).
+- Migration: change `bifrost/desktop/sdl` imports to `bifrost/desktop`. Change `d3d9.open_sdl` calls to `d3d9.open`. Callers that stay on GLFW import `bifrost/host/glfw`, `bifrost/desktop/glfw` and `bifrost/d3d9/glfw`.
+- Added `tools/check-warnings.sh`, which fails on any Odin compiler warning on every target, and runs it in `tools/verify.sh`.
+- Added the `BIFROST_HUD=1` debug HUD with `bifrost.conf` options for frame stats, frame graph, tree, process, rebuilds, bounds and inspect, plus `bifrost.canvas_text` and `UI.on_paint_end`.
+- `desktop` imports HOCON as `shared:hocon`, so programs that build it need `-collection:shared=<folder>` with HOCON beside Bifröst; see the [README](README.md#vulkan-desktop-counter).
+
 ## 0.2.0 · 2026-12-30
 
 - Added `finish_checked`, `phase`, `frame_generation`, `is_ui_thread` and `desktop.frame_status` to detect failed frames and inspect UI and presentation progress.
@@ -25,7 +40,7 @@
 
 - [Widget models](docs/views.md#mount-a-widget-model) can own their IDs and supply a typed hash. Use `widget` to initialize an instance and `mount` to reuse its subtree. For existing models with explicit IDs, use [`component`](docs/views.md#reuse-a-component).
 - `set_state` schedules a rebuild even when the model hash stays the same. Nested components can update independently. Bifröst reuses layout bounds when the layout inputs match.
-- The [SDL3 host](desktop/sdl/README.md) supports client-side title bars, resizing and window controls. Start in fullscreen or toggle it at runtime. Press F11 in the [decorations example](examples/decorations/main.odin) to try it.
+- The [SDL3 host](desktop/README.md#client-side-decorations) supports client-side title bars, resizing and window controls. Start in fullscreen or toggle it at runtime. Press F11 in the [decorations example](examples/decorations/main.odin) to try it.
 - The Vulkan host uses [present IDs and bounded waits](docs/embedding.md#frame-pacing) for frame pacing on supported devices. Borrowed devices require explicit opt-in.
 
 ## 0.1.2 · 2026-12-27

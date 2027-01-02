@@ -33,7 +33,7 @@ The model and widget builders stay on the CPU. `ui.finish` hands the host an ord
 
 | Host | Renderer entry point | Example |
 | --- | --- | --- |
-| GLFW or SDL3 desktop | Vulkan via `desktop` or `desktop/sdl` | [Desktop counter](../examples/counter/) |
+| SDL3 or GLFW desktop | Vulkan via `desktop` (SDL3) or `desktop/glfw` | [Desktop counter](../examples/counter/) |
 | Browser canvas | [WebGPU](renderers.md#embed-a-view) | [Wasm counter](../examples/web/) |
 | Native macOS window | [Experimental Metal](renderers.md#experimental-metal-on-macos) | [Metal counter](../examples/metal/) |
 
@@ -41,9 +41,9 @@ The browser and Metal examples share [one counter model and view](../examples/co
 
 ### Standalone application
 
-[desktop.run](../examples/counter/main.odin) opens a GLFW window. For a client-drawn title bar and native drag and resize gestures, use the [SDL3 host](../desktop/sdl/README.md). Both hosts call your view with its model and submit the resulting draw list to Vulkan. The [presenter](../present/present.odin) manages the swapchain, acquires images and submits frames.
+[desktop.run](../examples/counter/main.odin) opens an SDL3 window. For a client-drawn title bar and native drag and resize gestures, set `decorations = .Client` (see [client-side decorations](../desktop/README.md#client-side-decorations)). The desktop hosts call your view with its model and submit the resulting draw list to Vulkan. The [presenter](../present/present.odin) manages the swapchain, acquires images and submits frames.
 
-If your application already owns a GLFW window, [desktop.attach](embedding.md#borrow-a-surface) borrows the window, surface and Vulkan handles.
+If your application already owns an SDL3 window, [desktop.attach](embedding.md#borrow-a-surface) borrows the window, surface and Vulkan handles. `desktop/glfw` does the same for a GLFW window.
 
 For views that need to process input while the graphics queue waits, [threaded rendering](../desktop/README.md) hands completed draw lists to a render thread through a three-slot mailbox. Callbacks and the model stay on the UI thread.
 

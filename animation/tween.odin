@@ -1,5 +1,6 @@
 package animation
 
+import "core:log"
 import "core:math"
 import "core:time"
 
@@ -21,6 +22,7 @@ tween_at :: proc(
 	duration := 200 * time.Millisecond, curve := Curve.Ease_Out_Cubic,
 ) -> (value: f32, active: bool) {
 	if math.is_nan(target) || math.is_inf(target) {
+		log.warnf("tween target non-finite (%v); resetting state", target)
 		state^ = {}
 		return target, false
 	}

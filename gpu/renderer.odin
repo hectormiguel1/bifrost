@@ -3,6 +3,7 @@
 package gpu
 
 import "../scene"
+import "core:log"
 import "core:mem"
 import vk "vendor:vulkan"
 
@@ -83,10 +84,14 @@ init :: proc(
 	   len(pixels) > 128 * 1024 * 1024 ||
 	   h.memory.memoryTypeCount > vk.MAX_MEMORY_TYPES ||
 	   u64(len(images)) >= u64(max(u32)) {
+		log.warnf("gpu.init rejected: invalid parameters (atlas=%dx%d pixels=%d slots=%d images=%d)", width, height, len(pixels), slots, len(images))
 		return .ERROR_INITIALIZATION_FAILED
 	}
-	for image in images {
-		if !valid_image(image) do return .ERROR_INITIALIZATION_FAILED
+	for image, i in images {
+		if !valid_image(image) {
+			log.warnf("gpu.init rejected: invalid image descriptor at index %d", i)
+			return .ERROR_INITIALIZATION_FAILED
+		}
 	}
 	r.handles = h
 	r.allocator = allocator
@@ -94,7 +99,10 @@ init :: proc(
 		destroy(r)
 	}
 	streams, err := mem.make([]Buffer, slots, allocator)
-	if err != nil do return .ERROR_OUT_OF_HOST_MEMORY
+	if err != nil {
+		log.errorf("gpu.init failed: stream slice allocation failed (slots=%d)", slots)
+		return .ERROR_OUT_OF_HOST_MEMORY
+	}
 	r.streams = streams
 	r.frame.atlas = {i32(width), i32(height)}
 	r.frame.srgb = u32(srgb)
@@ -103,13 +111,15 @@ init :: proc(
 	mem.copy(r.atlas.mapped, raw_data(pixels), len(pixels))
 	create_descriptors(r, images) or_return
 	create_pipeline(r, pass) or_return
-	if len(images) > 0 do return create_pipeline(r, pass, true)
+	if len(images) > 0 do create_pipeline(r, pass, true) or_return
+	log.infof("gpu renderer initialized: atlas=%dx%d slots=%d srgb=%v images=%d", width, height, slots, srgb, len(images))
 	return .SUCCESS
 }
 
 // Wait for recordings using this renderer before destroying it. Safe on zero values.
 destroy :: proc(r: ^Renderer) {
 	if r == nil || r.handles.api == nil do return
+	log.debugf("destroying gpu renderer: slots=%d images=%d", len(r.streams), len(r.images))
 	d, a := r.handles.device, r.handles.api
 	if r.image_pipeline != 0 do a.DestroyPipeline(d, r.image_pipeline, nil)
 	if r.image_layout != 0 do a.DestroyPipelineLayout(d, r.image_layout, nil)
@@ -161,7 +171,10 @@ create_buffer :: proc(
 		usage = usage,
 	}
 	temp: Buffer
-	a.CreateBuffer(d, &info, nil, &temp.buffer) or_return
+	if r := a.CreateBuffer(d, &info, nil, &temp.buffer); r != .SUCCESS {
+		log.errorf("vkCreateBuffer failed: %v (size=%d usage=%v)", r, size, usage)
+		return r
+	}
 	defer if result != .SUCCESS {
 		destroy_buffer(h, &temp)
 	}
@@ -169,8 +182,14 @@ create_buffer :: proc(
 	a.GetBufferMemoryRequirements(d, temp.buffer, &req)
 	HOST :: vk.MemoryPropertyFlags{.HOST_VISIBLE, .HOST_COHERENT}
 	fallback, found := memory_type(h, req.memoryTypeBits, HOST)
-	if !found do return .ERROR_FEATURE_NOT_PRESENT
+	if !found {
+		log.errorf("no host-visible coherent memory type for buffer (bits=0x%x size=%d)", req.memoryTypeBits, req.size)
+		return .ERROR_FEATURE_NOT_PRESENT
+	}
 	index := memory_type(h, req.memoryTypeBits, HOST + preferred) or_else fallback
+	if preferred != {} && index == fallback {
+		log.debugf("no memory type with preferred flags %v; using fallback type %d", preferred, fallback)
+	}
 	alloc := vk.MemoryAllocateInfo {
 		sType           = .MEMORY_ALLOCATE_INFO,
 		allocationSize  = req.size,
@@ -178,12 +197,22 @@ create_buffer :: proc(
 	}
 	result = a.AllocateMemory(d, &alloc, nil, &temp.memory)
 	if result != .SUCCESS && index != fallback {
+		log.warnf("vkAllocateMemory failed on preferred type %d (%v); retrying fallback type %d", index, result, fallback)
 		alloc.memoryTypeIndex = fallback
 		result = a.AllocateMemory(d, &alloc, nil, &temp.memory)
 	}
-	if result != .SUCCESS do return
-	a.BindBufferMemory(d, temp.buffer, temp.memory, 0) or_return
-	a.MapMemory(d, temp.memory, 0, req.size, {}, &temp.mapped) or_return
+	if result != .SUCCESS {
+		log.errorf("vkAllocateMemory failed: %v (size=%d type=%d)", result, req.size, alloc.memoryTypeIndex)
+		return
+	}
+	if r := a.BindBufferMemory(d, temp.buffer, temp.memory, 0); r != .SUCCESS {
+		log.errorf("vkBindBufferMemory failed: %v", r)
+		return r
+	}
+	if r := a.MapMemory(d, temp.memory, 0, req.size, {}, &temp.mapped); r != .SUCCESS {
+		log.errorf("vkMapMemory failed: %v", r)
+		return r
+	}
 	temp.capacity = size
 	destroy_buffer(h, b)
 	b^ = temp
@@ -203,7 +232,10 @@ create_descriptors :: proc(r: ^Renderer, images: []vk.DescriptorImageInfo) -> vk
 		bindingCount = 1,
 		pBindings    = &binding,
 	}
-	a.CreateDescriptorSetLayout(d, &layout, nil, &r.set_layout) or_return
+	if r := a.CreateDescriptorSetLayout(d, &layout, nil, &r.set_layout); r != .SUCCESS {
+		log.errorf("vkCreateDescriptorSetLayout(atlas) failed: %v", r)
+		return r
+	}
 	sizes := [?]vk.DescriptorPoolSize {
 		{type = .STORAGE_BUFFER, descriptorCount = 1},
 		{type = .COMBINED_IMAGE_SAMPLER, descriptorCount = u32(len(images))},
@@ -214,14 +246,20 @@ create_descriptors :: proc(r: ^Renderer, images: []vk.DescriptorImageInfo) -> vk
 		poolSizeCount = 2 if len(images) > 0 else 1,
 		pPoolSizes    = &sizes[0],
 	}
-	a.CreateDescriptorPool(d, &pool, nil, &r.pool) or_return
+	if r := a.CreateDescriptorPool(d, &pool, nil, &r.pool); r != .SUCCESS {
+		log.errorf("vkCreateDescriptorPool failed: %v", r)
+		return r
+	}
 	alloc := vk.DescriptorSetAllocateInfo {
 		sType              = .DESCRIPTOR_SET_ALLOCATE_INFO,
 		descriptorPool     = r.pool,
 		descriptorSetCount = 1,
 		pSetLayouts        = &r.set_layout,
 	}
-	a.AllocateDescriptorSets(d, &alloc, &r.set) or_return
+	if r := a.AllocateDescriptorSets(d, &alloc, &r.set); r != .SUCCESS {
+		log.errorf("vkAllocateDescriptorSets(atlas) failed: %v", r)
+		return r
+	}
 	info := vk.DescriptorBufferInfo {
 		buffer = r.atlas.buffer,
 		range  = vk.DeviceSize(r.atlas.capacity),
@@ -236,15 +274,25 @@ create_descriptors :: proc(r: ^Renderer, images: []vk.DescriptorImageInfo) -> vk
 	a.UpdateDescriptorSets(d, 1, &write, 0, nil)
 	if len(images) == 0 do return .SUCCESS
 	binding.descriptorType = .COMBINED_IMAGE_SAMPLER
-	a.CreateDescriptorSetLayout(d, &layout, nil, &r.image_set_layout) or_return
+	if r := a.CreateDescriptorSetLayout(d, &layout, nil, &r.image_set_layout); r != .SUCCESS {
+		log.errorf("vkCreateDescriptorSetLayout(image) failed: %v", r)
+		return r
+	}
 	sets, err := mem.make([]vk.DescriptorSet, len(images), r.allocator)
-	if err != nil do return .ERROR_OUT_OF_HOST_MEMORY
+	if err != nil {
+		log.errorf("image descriptor set slice allocation failed: count=%d", len(images))
+		return .ERROR_OUT_OF_HOST_MEMORY
+	}
 	r.images = sets
 	alloc.pSetLayouts = &r.image_set_layout
 	for image, i in images {
-		a.AllocateDescriptorSets(d, &alloc, &sets[i]) or_return
+		if r := a.AllocateDescriptorSets(d, &alloc, &sets[i]); r != .SUCCESS {
+			log.errorf("vkAllocateDescriptorSets(image) failed: %v (index=%d)", r, i)
+			return r
+		}
 		set_image(r, u32(i + 1), image) or_return
 	}
+	log.debugf("descriptor sets created: images=%d", len(images))
 	return .SUCCESS
 }
 
@@ -255,9 +303,11 @@ create_descriptors :: proc(r: ^Renderer, images: []vk.DescriptorImageInfo) -> vk
 // another thread writes pixels.
 update_atlas :: proc(r: ^Renderer, pixels: []u8) -> vk.Result {
 	if r == nil || r.atlas.mapped == nil || len(pixels) != int(r.frame.atlas.x) * int(r.frame.atlas.y) {
+		log.warnf("gpu.update_atlas rejected: pixels=%d", len(pixels))
 		return .ERROR_INITIALIZATION_FAILED
 	}
 	mem.copy(r.atlas.mapped, raw_data(pixels), len(pixels))
+	log.debugf("atlas updated: %d bytes", len(pixels))
 	return .SUCCESS
 }
 
@@ -273,6 +323,7 @@ valid_image :: proc(image: vk.DescriptorImageInfo) -> bool {
 // this descriptor before updating it. The caller owns both images.
 set_image :: proc(r: ^Renderer, index: u32, image: vk.DescriptorImageInfo) -> vk.Result {
 	if r == nil || index == 0 || index > u32(len(r.images)) || !valid_image(image) {
+		log.warnf("gpu.set_image rejected: index=%d layout=%v", index, image.imageLayout)
 		return .ERROR_INITIALIZATION_FAILED
 	}
 	info := image
@@ -284,6 +335,7 @@ set_image :: proc(r: ^Renderer, index: u32, image: vk.DescriptorImageInfo) -> vk
 		pImageInfo      = &info,
 	}
 	r.handles.api.UpdateDescriptorSets(r.handles.device, 1, &write, 0, nil)
+	log.debugf("image binding updated: index=%d layout=%v", index, image.imageLayout)
 	return .SUCCESS
 }
 
@@ -304,14 +356,18 @@ map_stream :: proc(
 	   minimum < 1 ||
 	   minimum > max(int) / size_of(scene.Quad) ||
 	   u64(minimum) > u64(max(u32)) {
+		log.warnf("gpu.map_stream rejected: slot=%d minimum=%d", slot, minimum)
 		return nil, .ERROR_INITIALIZATION_FAILED
 	}
 	b := &r.streams[slot]
 	size := minimum * size_of(scene.Quad)
 	if size > b.capacity {
 		growth := 2 * min(b.capacity, max(int) / 2)
+		old_capacity := b.capacity
+		new_capacity := max(size, 4096, growth)
 		// record reads mapped quads back, so prefer cached memory.
-		create_buffer(r.handles, b, max(size, 4096, growth), {.VERTEX_BUFFER}, {.HOST_CACHED}) or_return
+		create_buffer(r.handles, b, new_capacity, {.VERTEX_BUFFER}, {.HOST_CACHED}) or_return
+		log.debugf("vertex stream grown: slot=%d old=%d new=%d bytes", slot, old_capacity, b.capacity)
 	}
 	return ([^]scene.Quad)(b.mapped)[:b.capacity / size_of(scene.Quad)], .SUCCESS
 }
@@ -335,13 +391,17 @@ record :: proc(
 	   !(0 < width && width <= max(f32) && 0 < height && height <= max(f32)) ||
 	   len(quads) > max(int) / size_of(scene.Quad) ||
 	   u64(len(quads)) > u64(max(u32)) {
+		log.warnf("gpu.record rejected: slot=%d extent=%dx%d viewport=%gx%g quads=%d", slot, extent.width, extent.height, width, height, len(quads))
 		return .ERROR_INITIALIZATION_FAILED
 	}
 	if len(quads) == 0 do return .SUCCESS
 	// Reuse validation to detect frames with no external images.
 	image_bits: u32
 	for &q in quads {
-		if q.image > u32(len(r.images)) do return .ERROR_INITIALIZATION_FAILED
+		if q.image > u32(len(r.images)) {
+			log.warnf("gpu.record rejected: quad image index %d exceeds %d", q.image, len(r.images))
+			return .ERROR_INITIALIZATION_FAILED
+		}
 		image_bits |= q.image
 	}
 	mapped := map_stream(r, len(quads), slot) or_return

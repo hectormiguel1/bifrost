@@ -1,0 +1,1074 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Developer guide for Bifröst: views, widgets, updates, lists, input, animation, window hosts, Vulkan embedding, renderers, DXVK and benchmarks.">
+<title>Bifröst documentation</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect x='1' y='2' width='24' height='3.4' rx='1.7' fill='%23f26d6d'/%3E%3Crect x='1' y='6.6' width='24' height='3.4' rx='1.7' fill='%23f5a524'/%3E%3Crect x='1' y='11' width='24' height='3.4' rx='1.7' fill='%234ade80'/%3E%3Crect x='1' y='15.4' width='24' height='3.4' rx='1.7' fill='%2360a5fa'/%3E%3Crect x='1' y='19.8' width='24' height='3.4' rx='1.7' fill='%23a78bfa'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../site/site.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../">
+    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false">
+      <rect x="1" y="2" width="24" height="3.4" rx="1.7" fill="#f26d6d"/>
+      <rect x="1" y="6.6" width="24" height="3.4" rx="1.7" fill="#f5a524"/>
+      <rect x="1" y="11" width="24" height="3.4" rx="1.7" fill="#4ade80"/>
+      <rect x="1" y="15.4" width="24" height="3.4" rx="1.7" fill="#60a5fa"/>
+      <rect x="1" y="19.8" width="24" height="3.4" rx="1.7" fill="#a78bfa"/>
+    </svg>
+    <span>Bifröst</span>
+  </a>
+  <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="sidebar" aria-label="Toggle navigation">Contents</button>
+  <nav class="topnav" aria-label="Primary">
+    <a href="../">Playground</a>
+    <a href="../guide/" aria-current="page">Docs</a>
+    <a href="../wiki/">Wiki</a>
+    <a href="../api/">API</a>
+    <a href="https://hectormiguel1.github.io/bifrost-ui/">Widget gallery ↗</a>
+    <a href="https://github.com/hectormiguel1/bifrost/tree/next">Source</a>
+  </nav>
+</header>
+
+<div class="doc-layout">
+  <aside class="sidebar" id="sidebar">
+    <nav class="toc" aria-label="Documentation sections">
+      <div class="toc-group">
+        <p class="toc-title">Start</p>
+        <ul>
+          <li><a href="#quickstart">Quick start and toolchain</a></li>
+        </ul>
+      </div>
+      <div class="toc-group">
+        <p class="toc-title">Views and state</p>
+        <ul>
+          <li><a href="#views">Writing views and layout</a></li>
+          <li><a href="#widgets">Mounted widgets and caching</a></li>
+          <li><a href="#updates">State updates and worker threads</a></li>
+        </ul>
+      </div>
+      <div class="toc-group">
+        <p class="toc-title">Interaction and drawing</p>
+        <ul>
+          <li><a href="#lists">Lists, grids, drawing and blur</a></li>
+          <li><a href="#input">Input, focus and text</a></li>
+          <li><a href="#animation">Animation and motion</a></li>
+        </ul>
+      </div>
+      <div class="toc-group">
+        <p class="toc-title">Hosts and renderers</p>
+        <ul>
+          <li><a href="#hosts">Desktop window hosts</a></li>
+          <li><a href="#embedding">Embedding in a Vulkan engine</a></li>
+          <li><a href="#renderers">Browser and macOS Metal</a></li>
+          <li><a href="#dxvk">D3D9 and D3D11 with DXVK</a></li>
+        </ul>
+      </div>
+      <div class="toc-group">
+        <p class="toc-title">Reference</p>
+        <ul>
+          <li><a href="#performance">Benchmarks and performance</a></li>
+        </ul>
+      </div>
+    </nav>
+  </aside>
+
+  <main class="doc-main">
+    <article class="prose">
+      <header class="page-head">
+        <p class="eyebrow">Developer guide · Odin 2026-12</p>
+        <h1>Bifröst documentation</h1>
+        <p class="lead">Bifröst is a declarative UI toolkit for Odin. One view procedure drives every host. This guide covers the build setup, the view and update rules, the threading contract, the window hosts, the Vulkan and D3D9 integrations, the browser and Metal renderers, and the benchmark commands. Each section states the rules that cause bugs when they are ignored.</p>
+        <div class="quick-links">
+          <a href="../">Playground</a>
+          <a href="../wiki/">Architecture Wiki</a>
+          <a href="../api/">API Reference</a>
+        </div>
+      </header>
+
+      <section id="quickstart">
+        <h2>Quick start and toolchain</h2>
+        <p>Build Bifröst with Odin <a href="https://github.com/odin-lang/Odin/releases/tag/dev-2026-12a"><code>dev-2026-12a</code></a> and its matching SDK. Bifröst tracks that compiler release, so use the same release for the SDK, the <code>vendor:</code> packages and the examples.</p>
+
+        <h3>Clone and set the scratch directory</h3>
+        <p>Point Odin's temporary files into <code>build/</code>. This keeps compiler intermediates inside the checkout and off the system temporary directory.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">git clone --branch next --recurse-submodules https://github.com/hectormiguel1/bifrost.git
+cd bifrost
+mkdir -p build/tmp
+export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"</code></pre></div>
+
+        <h3>Choose an example for your renderer</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Example</th><th>What you need</th></tr></thead>
+          <tbody>
+            <tr><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/examples/counter">Desktop counter</a></td><td>GLFW 3 and Vulkan. On macOS this path uses a Vulkan loader and MoltenVK.</td></tr>
+            <tr><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/examples/metal">Native Mac counter</a></td><td>A Metal-capable Mac and GLFW 3. This experimental example runs without Vulkan or MoltenVK.</td></tr>
+            <tr><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/examples/web">Browser counter</a></td><td>A WebGPU browser and a local or HTTPS server. See <a href="#renderers">Browser and macOS Metal</a>.</td></tr>
+          </tbody>
+        </table></div>
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">odin run examples/counter -collection:shared=vendor -o:speed -out:build/counter     # Desktop counter, Vulkan
+odin run examples/metal -out:build/metal-counter        # Native macOS Metal, experimental
+tools/build-web.sh                                      # Browser counter, output in build/web</code></pre></div>
+
+        <h3>Platform dependencies</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Target</th><th>Renderer</th><th>Dependencies for the example</th></tr></thead>
+          <tbody>
+            <tr><td>Linux x86-64</td><td>Vulkan</td><td>GLFW 3, Vulkan loader and driver</td></tr>
+            <tr><td>Windows x86 and x86-64</td><td>Vulkan</td><td>Windows SDK, Odin's GLFW library and a Vulkan driver</td></tr>
+            <tr><td>macOS Intel and Apple Silicon</td><td>Vulkan</td><td>Xcode command line tools, GLFW 3, Vulkan loader and MoltenVK</td></tr>
+            <tr><td>macOS Intel and Apple Silicon</td><td>Metal (experimental)</td><td>Xcode command line tools, GLFW 3 and a Metal device</td></tr>
+            <tr><td>Browser</td><td>WebAssembly and WebGPU</td><td>The hosted playground also runs on WebGL 2. The standalone counter requires WebGPU.</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>Build the stb archives</h3>
+        <p>If the linker cannot find the stb archives, build them from the SDK's <code>vendor/stb/src</code> directory. Run the script for your platform.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">cd "$ODIN_ROOT/vendor/stb/src"
+sh build_stb.sh unix      # Linux
+sh build_stb.sh darwin    # macOS</code></pre></div>
+        <p>On Windows, run <code>build.bat</code> in a Windows developer prompt from the same directory.</p>
+
+        <h3>Walk through the desktop counter</h3>
+        <p>The counter lives at <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/counter/main.odin">examples/counter/main.odin</a>. The view builds a label, a button and a meter driven by a tween. The counter's <code>using widget</code> field gives it an identity. <code>increment</code> calls <code>set_state</code>, which updates <code>count</code> and marks the counter for a rebuild.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">package main
+
+import "core:fmt"
+import "core:os"
+import ui "../.."
+import "../../desktop"
+
+Counter :: struct {
+	using widget: ui.Widget(Counter),
+	count:        int,
+	meter:        ui.Tween,
+}
+
+increment :: proc(user: rawptr, id: u64) {
+	c := cast(^Counter)user
+	c->set_state(proc(self: ^Counter) { self.count += 1 })
+}
+
+counter_body :: proc(parent: ui.Element, c: ^Counter) {
+	ui.label(parent, fmt.tprintf("Count   %d", c.count), {font_size = 30})
+	ui.button(parent, c.id, "Increment", {
+		bg = ui.rgb(0x4761dd), hover = ui.rgb(0x5874ef), radius = 8,
+		on_click = increment, user = c,
+	})
+}
+
+view :: proc(root: ui.Element, model: rawptr) {
+	c := cast(^Counter)model
+	ui.mount(root, c, counter_body)
+	track := ui.div(root, {width = 180, height = 4, bg = ui.rgb(0x293346)})
+	width := ui.animate(root.ui, &amp;c.meter, f32(c.count%11)*18)
+	if width > 0 {
+		ui.div(track, {width = width, height = 4, bg = ui.rgb(0x87acff)})
+	}
+}
+
+main :: proc() {
+	counter := Counter{widget = ui.stateful(Counter)}
+	result := desktop.run({
+		title = "Bifröst  /  Counter", width = 420, height = 260,
+		root = {bg = ui.rgb(0x141b28), align = .Center, justify = .Center, gap = 20},
+	}, view, &amp;counter)
+	if result != .SUCCESS {
+		fmt.eprintln("Could not run Bifröst", result)
+		os.exit(1)
+	}
+}</code></pre></div>
+        <p>Click <strong>Increment</strong>, then press Enter a few times. The label changes, but the button keeps focus because its ID belongs to the counter and stays the same. Each click moves the meter by 18 units, and the tween changes course from its current width when a click lands mid-transition.</p>
+        <p>If your app and <code>bifrost</code> are sibling directories, import them as <code>import ui "../bifrost"</code> and <code>import "../bifrost/desktop"</code>. Bifröst imports HOCON as <code>shared:hocon</code>, so keep HOCON beside Bifröst in one <code>shared</code> folder and build with <code>-collection:shared=&lt;that folder&gt;</code>. A program that already has HOCON there needs nothing more.</p>
+
+        <h3>Packages</h3>
+        <p>The root package exports the view API and its helpers. You can import any subpackage directly. For example, <code>import flow "../bifrost/flow"</code> lets you call <code>flow.grid</code> with the same <code>ui.Element</code> that <code>ui.grid</code> takes.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Package</th><th>Contents</th></tr></thead>
+          <tbody>
+            <tr><td><code>view</code></td><td>Elements, widget state, input dispatch, layout and painting</td></tr>
+            <tr><td><code>flow</code></td><td>Wrapping grids and virtual lists with fixed or variable row heights</td></tr>
+            <tr><td><code>drawing</code></td><td>Lines, curves, fills, gradients and shadows</td></tr>
+            <tr><td><code>interaction</code></td><td>Focus navigation, drag and drop, and the semantic tree visitor</td></tr>
+            <tr><td><code>animation</code></td><td>Tweens, playback controls and spring motion</td></tr>
+            <tr><td><code>hash</code></td><td>Component keys for model values</td></tr>
+            <tr><td><code>scene</code></td><td>The ordered quad list shared by renderers</td></tr>
+            <tr><td><code>gpu</code> and <code>present</code></td><td>Vulkan recording and swapchain presentation</td></tr>
+            <tr><td><code>webgpu</code></td><td>WebGPU uploads and the JavaScript renderer</td></tr>
+            <tr><td><code>metal</code></td><td>Experimental macOS pipelines, uploads and draw encoding</td></tr>
+          </tbody>
+        </table></div>
+        <p class="see-also">API: <a href="../api/#pkg-view">view</a>, <a href="../api/#pkg-flow">flow</a>, <a href="../api/#pkg-scene">scene</a>. Wiki: <a href="../wiki/#frame-pipeline">frame pipeline</a>.</p>
+      </section>
+
+      <section id="views">
+        <h2>Writing views, flex layout and element lifetimes</h2>
+        <p>A view builds the screen from your model. A button you build now can receive a click long after the view returns. The storage for each value must stay valid for as long as the UI can still read it, so choose storage by lifetime.</p>
+
+        <h3>Element and storage lifetimes</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Value</th><th>Keep it valid until</th></tr></thead>
+          <tbody>
+            <tr><td><code>ui.Element</code></td><td>End of this frame. Build fresh elements in every view.</td></tr>
+            <tr><td>Label text</td><td><code>ui.finish</code> has measured and painted it.</td></tr>
+            <tr><td><code>ui.frame_new</code>, <code>frame_slice</code>, <code>frame_string</code> and <code>frame_allocator</code> storage</td><td>The next <code>begin</code> or <code>destroy</code>. Callbacks can read this storage between frames.</td></tr>
+            <tr><td>A <code>field</code> editor or <code>Style.user</code></td><td>The next <code>begin</code> or <code>destroy</code>, unless you invalidate the tree and the current callback has returned.</td></tr>
+            <tr><td>A <code>Style.scroll</code> target, such as a list's <code>ui.Scroll</code></td><td>Your model, for as long as the element is built. It must outlive each frame that uses it.</td></tr>
+            <tr><td>Model and pointers stored in the desktop root style</td><td><code>desktop.close</code> returns.</td></tr>
+            <tr><td>Quads from <code>finish</code> or <code>finish_checked</code></td><td>The next <code>begin</code>, destruction or reuse of the supplied output buffer, whichever comes first.</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>Update the screen from the UI thread</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Situation on the UI thread</th><th>Call</th></tr></thead>
+          <tbody>
+            <tr><td>Update a mounted widget</td><td><code>counter->set_state(change)</code> applies the change and schedules its builder.</td></tr>
+            <tr><td>A hash input changed outside an input handler</td><td><code>ui.notify(&amp;app.ui)</code> requests a frame.</td></tr>
+            <tr><td>One widget must rebuild although its hash is unchanged</td><td><code>ui.set_state(&amp;app.ui, widget.id)</code> forces its builder to run on the next visit.</td></tr>
+            <tr><td>A callback frees data the current tree uses</td><td><code>ui.invalidate(&amp;app.ui)</code> stops further input to that tree and drops cached builds at the start of the next frame.</td></tr>
+          </tbody>
+        </table></div>
+        <p>Use <code>ui.notify</code> when another frame is enough. Use <code>ui.invalidate</code> when the old tree can no longer handle input safely. A delete button can mark the row for removal, invalidate the tree and let the next view release the row. Invalidation suppresses later actions in the same input batch. It keeps focus and clears hover and capture. Clear any application-owned drag or held key at the same time, because its release event may never reach you.</p>
+
+        <h3>Check the frame result</h3>
+        <p><code>ui.finish_checked</code> reports a failed frame. The output buffer is optional, and <code>ok</code> is true for an empty frame.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">draw_output :: proc(app: ^desktop.App, output: []scene.Quad) -> []scene.Quad {
+	quads, ok := ui.finish_checked(&amp;app.ui, output)
+	if !ok {
+		// The tree is invalid and quads is nil. Rebuild the view before handling new actions.
+		return nil
+	}
+	// The caller consumes quads before the next ui.begin or any reuse of output.
+	return quads
+}</code></pre></div>
+        <p>If draw order, input targets or quad storage cannot grow, the call returns <code>nil, false</code> and invalidates the tree. Callback side effects stay in place, and other allocations can still fail outside this check. The output buffer can hold a prefix of the draw list after a failure, so consume only the returned quads. <code>ui.finish</code> returns nil on failure.</p>
+
+        <h3>Phases and thread ownership</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Phase</th><th>Entered by</th></tr></thead>
+          <tbody>
+            <tr><td><code>.Idle</code></td><td>Between calls. <code>finish_checked</code> restores it on every return, including failure.</td></tr>
+            <tr><td><code>.Dispatch</code></td><td><code>ui.dispatch</code>.</td></tr>
+            <tr><td><code>.Build</code></td><td><code>ui.begin</code>, which enters this phase before it drains queued updates.</td></tr>
+            <tr><td><code>.Paint</code></td><td><code>ui.finish_checked</code>, which runs layout, paint and cleanup of dropped state.</td></tr>
+            <tr><td><code>.Destroy</code></td><td><code>ui.destroy</code>.</td></tr>
+          </tbody>
+        </table></div>
+        <p>Read the phase with <code>ui.phase(&amp;app.ui)</code>, the generation with <code>ui.frame_generation(&amp;app.ui)</code>, and the owner check with <code>ui.is_ui_thread(&amp;app.ui)</code>. <code>begin</code>, <code>finish_checked</code>, <code>dispatch</code> and <code>destroy</code> require the UI owner thread. <code>dispatch</code> ignores calls during <code>.Build</code>, <code>.Paint</code>, <code>.Destroy</code> and a nested <code>.Dispatch</code>.</p>
+        <p>Never destroy the UI from a callback. A paint callback must not call <code>ui.begin</code> or <code>ui.dispatch</code>. Updates applied during the initial drain can change other mounted models synchronously. Calls made during tree construction or paint queue for a later drain. The owner can abandon an unfinished frame at teardown.</p>
+
+        <h3>Size and align with flex layout</h3>
+        <p>A container lays out its children as a column by default. Width and height include padding. Zero means automatic size. The root fills the viewport. <code>grow</code> distributes spare space, and <code>shrink</code> lets a child compress. <code>align</code> works across the row or column, and <code>justify</code> works along it.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">ready_view :: proc(ctx: ^ui.UI, w, h, pixel_ratio: f32) {
+	root := ui.begin(ctx, w, h, {
+		padding = ui.all(16), align = .Center, justify = .Center, gap = 20,
+	}, pixel_ratio)
+	ui.label(root, "Ready", {font_size = 30})
+}</code></pre></div>
+
+        <figure class="diagram-card">
+          <img src="../figures/frame.svg" alt="Dispatch input against the last finished tree, build the view, lay it out and paint it, then record Vulkan commands. The new tree handles the next event batch." data-zoom loading="lazy">
+          <figcaption>Each frame dispatches input against the last finished tree, builds the view, lays out and paints it, then records Vulkan commands.</figcaption>
+        </figure>
+        <p class="see-also">API: <a href="../api/#pkg-view">view</a>. Wiki: <a href="../wiki/#frame-pipeline">frame pipeline</a>, <a href="../wiki/#ownership">ownership</a>.</p>
+      </section>
+
+      <section id="widgets">
+        <h2>Mounted widgets and component caching</h2>
+        <p>A mounted widget owns its identity. Bifröst caches the output of its builder and runs the builder again only for one of the rebuild reasons listed below. Cached output saves work such as text formatting and measurement, at the cost of memory for the saved elements and text.</p>
+
+        <h3>Give a model an identity</h3>
+        <p>Embed <code>ui.Widget(T)</code> in the model under the name <code>widget</code>. The key procedure hashes the fields that change the view. Leave the widget metadata out of the hash.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">Counter :: struct {
+	using widget: ui.Widget(Counter),
+	count:        int,
+}
+
+counter_hash :: proc(self: ^Counter) -> u64 {
+	return ui.hash_bits(&amp;self.count)
+}
+
+counter_body :: proc(parent: ui.Element, self: ^Counter) {
+	ui.label(parent, fmt.tprintf("Count   %d", self.count))
+}
+
+view :: proc(root: ui.Element, model: rawptr) {
+	ui.mount(root, cast(^Counter)model, counter_body)
+}
+
+// Needs import "core:os" and the desktop package.
+main :: proc() {
+	counter := Counter{widget = ui.widget(counter_hash)}
+	if desktop.run({title = "Counter", width = 420, height = 260}, view, &amp;counter) != .SUCCESS {
+		os.exit(1)
+	}
+}</code></pre></div>
+        <p>Pass <code>&amp;counter</code> to <code>desktop.run</code>. The embedded <code>widget</code> supplies the ID. With <code>using</code>, a button can use <code>counter.id</code>, and a reset button can use <code>ui.sub(counter.id, "reset")</code>. Without <code>using</code>, read <code>counter.widget.id</code>.</p>
+        <p>Keep the counter at a stable address. Copying it also copies its ID, so initialize a fresh widget for each placement. A zero-initialized model with only <code>counter.widget.hash</code> set receives its ID on the first mount. Mounting without a hash panics. If you assign IDs by hand, leave the high-bit prefix <code>0xb1f1</code> to generated IDs.</p>
+
+        <h3>Reuse a component without a widget model</h3>
+        <p>Use <code>ui.component</code> when the model already has an ID or you want UI fields out of it. It shares the cache with <code>ui.mount</code>. Both build directly under the parent without adding a layout box or an input target.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">Job :: struct {
+	name: string,
+	done, total: int,
+}
+
+status :: proc(parent: ui.Element, job: ^Job) {
+	ui.label(parent, fmt.tprintf("%s   %d of %d", job.name, job.done, job.total))
+}
+
+status_key :: proc(job: ^Job) -> u64 {
+	return ui.hash_values(job.name, job.done, job.total)
+}
+
+view :: proc(root: ui.Element, model: rawptr) {
+	job := cast(^Job)model
+	ui.component(root, 20, status, job, status_key)
+}</code></pre></div>
+        <p>This panel rebuilds only when the filename or progress changes. When a job reports progress, <a href="#hosts">wake the desktop loop</a> and update the model on the UI thread. Bifröst checks the key on the next view.</p>
+
+        <h3>Find out why a component rebuilt</h3>
+        <p>Set <code>app.ui.on_component_rebuild</code> to a procedure with the signature below, and set <code>app.ui.on_component_rebuild_user</code> to your trace state. The callback runs synchronously during the build. Record the reason without changing the tree. Replays produce no callback. Leave it nil to skip diagnosis.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">log_rebuild :: proc(user: rawptr, id: u64, reason: ui.Rebuild_Reason) {
+	fmt.printf("component %x rebuilt: %v\n", id, reason)
+}
+
+setup_trace :: proc(app: ^desktop.App) {
+	app.ui.on_component_rebuild = log_rebuild
+}</code></pre></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Reason</th><th>Check first</th></tr></thead>
+          <tbody>
+            <tr><td><code>.Update</code></td><td>Explicit updates, dirty marks or invalidation</td></tr>
+            <tr><td><code>.Identity</code></td><td>First mount, or a change to the key, builder, model address or type</td></tr>
+            <tr><td><code>.Input</code></td><td>Hover, press or focus state queried by the builder</td></tr>
+            <tr><td><code>.Style_Viewport</code></td><td>Viewport size, pixel ratio, foreground, font size or disabled state</td></tr>
+            <tr><td><code>.Non_Cacheable</code></td><td>Dynamic output, or unavailable cache storage</td></tr>
+          </tbody>
+        </table></div>
+        <p>The <a href="https://github.com/hectormiguel1/bifrost/tree/next/examples/collection">collection example</a> counts rebuilds while it adds, reverses and removes rows. Each row keeps its own allocation and widget identity. Removal retires the model until the next completed build.</p>
+
+        <h3>Choose the key</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Model shape</th><th>Key</th></tr></thead>
+          <tbody>
+            <tr><td>A counter, or a flat struct of scalars without padding</td><td><code>ui.hash_bits</code>, which reads the stored bits, including the sign of a floating-point zero</td></tr>
+            <tr><td>A few scalar fields and strings</td><td><code>ui.hash_values</code>, which hashes string contents</td></tr>
+            <tr><td>A variable number of fields</td><td><code>ui.hash_init</code>, <code>ui.hash_add</code> for each field in order, then <code>ui.hash_finish</code></td></tr>
+            <tr><td>A large collection</td><td>A <code>u64</code> revision that increases on every change affecting the view. It avoids scanning the collection and avoids hash collisions.</td></tr>
+          </tbody>
+        </table></div>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">list_key :: proc(list: ^Items) -> u64 {
+	h := ui.hash_init()
+	ui.hash_add(&amp;h, list.filter)
+	ui.hash_add(&amp;h, list.revision)
+	return ui.hash_finish(h)
+}</code></pre></div>
+        <p>Equal keys promise equivalent builder output. Include changes to the theme, filters and any other external data the builder reads. A missing input or a hash collision can leave old content visible. <code>ui.set_state(&amp;app.ui, 20)</code> forces this builder to run on the next frame even when its key matches. Repeated requests before that frame coalesce.</p>
+
+        <h3>Keep ownership clear</h3>
+        <ul>
+          <li>Give each component a unique nonzero ID. Interactive controls use a separate ID namespace.</li>
+          <li>Bifröst copies label text and borrows the model. Finish the current build before you free its inputs.</li>
+          <li>A cached parent still holds pointers to its child models. When you add, remove or move a child, change the parent key too. Growing a dynamic array can move every model in it.</li>
+          <li>A builder can be skipped, so keep side effects in event handlers. A builder that drains a command queue can leave commands waiting indefinitely.</li>
+        </ul>
+
+        <h3>Pick the cache boundary</h3>
+        <p>In a property inspector, cache the group of names and descriptions. Put editable fields and scrolling lists beside that group, or in a separate child component, because they need fresh references on every build.</p>
+        <p>The builder runs on every visit if it allocates frame memory, reads kept state, calls <code>notify</code> or <code>released_from</code>, or passes a non-nil <code>Style.user</code> other than its model. Bifröst tracks reads of <code>hovered</code>, <code>pressed</code>, <code>captured</code> and <code>focused</code>. When the ID the builder read changes, the builder runs again even if its model key stays the same. Direct reads from <code>ui.state</code> bypass this tracking.</p>
+        <p>For a simple highlight, set <code>Style.hover</code> or <code>Style.pressed</code>. Paint applies those colors without calling the builder. The root view still runs on every requested frame. Check the memory cost of caching with the <a href="#performance">component benchmark</a>.</p>
+        <p class="see-also">API: <a href="../api/#pkg-hash">hash</a>, <a href="../api/#pkg-view">view</a>. Wiki: <a href="../wiki/#caching">caching</a>.</p>
+      </section>
+
+      <section id="updates">
+        <h2>State updates and worker threads</h2>
+        <p>A mounted model changes through a change procedure. On the UI thread between frames, the change runs immediately. During a build or paint, the change waits for the next batch. Five increments still add five, and the next frame builds the counter once.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">increment :: proc(user: rawptr, id: u64) {
+	c := cast(^Counter)user
+	c->set_state(proc(self: ^Counter) { self.count += 1 })
+}
+
+add_amount :: proc(self: ^Counter, amount: int) {
+	self.count += amount
+}
+
+// UI thread, in a callback that holds a mounted c: ^Counter
+bump :: proc(c: ^Counter) {
+	ui.set_state(c, 5, add_amount)
+}</code></pre></div>
+        <p>Writing directly to a stateful model bypasses the update, so a cached view can keep showing the old value. Use <code>ui.stateful(Counter)</code> when the widget owns its changes.</p>
+
+        <h3>Update from a worker thread</h3>
+        <p>On the UI thread, copy the widget's <code>target</code> while it is mounted. Give the worker that copy, and keep the model pointer on the UI thread. The worker never reads the live model to find its target.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">// UI thread, while c is mounted
+start_report :: proc(c: ^Counter) {
+	target := c.target
+	start_worker(target) // your thread start, passing target by value
+}
+
+// Worker thread
+report :: proc(target: ui.Target(Counter), amount: int) {
+	switch ui.set_state(target, amount, add_amount) {
+	case .Queued:
+		// Accepted. The UI thread applies it during the next drain.
+	case .Full, .Failed:
+		// Refused. Keep the latest value and retry on the next attempt.
+	case .Applied, .Stale:
+		// Immediate results only occur on the UI thread.
+	}
+}</code></pre></div>
+        <p>The first queued change wakes the <a href="#hosts">desktop loop</a>. The queue holds 64 pending changes. If the target disappears or the tree is invalidated before delivery, Bifröst drops the change without running the callback. Join all senders before destroying the UI.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Result</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>.Applied</code></td><td>UI thread, outside a frame. The change ran before the call returned.</td></tr>
+            <tr><td><code>.Queued</code></td><td>The queue accepted the change. It runs during a later drain.</td></tr>
+            <tr><td><code>.Stale</code></td><td>UI thread, outside a frame. The target was unmounted, remounted, mismatched or invalidated, so the change did not run.</td></tr>
+            <tr><td><code>.Full</code></td><td>The shared 64-item queue is full.</td></tr>
+            <tr><td><code>.Failed</code></td><td>The call was refused, for example because the UI is nil, destroyed, or a queue node could not be allocated.</td></tr>
+          </tbody>
+        </table></div>
+        <p>The queue copies values shallowly. Keep any referenced data alive until the change has run or been discarded.</p>
+
+        <h3>Transfer owned payloads</h3>
+        <p>Use <code>ui.set_state_owned(target, payload, apply)</code> when the submitted value owns heap memory or another resource. The apply procedure has the signature <code>proc(self: ^T, value: C, disposition: ui.Update_Disposition)</code>.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">import "core:mem"
+
+Title :: struct {
+	text:      string,
+	allocator: mem.Allocator,
+}
+
+set_title :: proc(self: ^Model, value: Title, disposition: ui.Update_Disposition) {
+	switch disposition {
+	case .Applied:
+		if len(self.title.text) > 0 do delete(self.title.text, self.title.allocator)
+		self.title = value
+	case .Stale, .Discard:
+		delete(value.text, value.allocator)
+	}
+}
+
+// Worker thread. Ownership of text moves to Bifröst when the call is accepted.
+worker_title :: proc(target: ui.Target(Model), text: string, allocator: mem.Allocator) {
+	ui.set_state_owned(target, Title{text = text, allocator = allocator}, set_title)
+}</code></pre></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Disposition</th><th>What <code>self</code> is, and what to do with <code>value</code></th></tr></thead>
+          <tbody>
+            <tr><td><code>.Applied</code></td><td>The live mounted <code>^T</code>. Move <code>value</code> into the model, free the replaced data, and rely on Bifröst marking the component dirty.</td></tr>
+            <tr><td><code>.Stale</code></td><td><code>nil</code>. The target was unmounted, remounted, mismatched or invalidated. Release <code>value</code>.</td></tr>
+            <tr><td><code>.Discard</code></td><td><code>nil</code>. <code>destroy</code> discarded the queued item before it drained. Release <code>value</code> and submit no new updates.</td></tr>
+          </tbody>
+        </table></div>
+        <p>Refusals return <code>.Full</code> or <code>.Failed</code>, never call <code>apply</code>, and leave ownership with the caller. Refusal happens when <code>target.ui</code> is nil, the UI is uninitialized or destroyed, <code>apply</code> is nil, the queue node allocation fails, or the shared queue is full. On the UI thread outside a frame, <code>set_state_owned</code> runs <code>apply</code> before it returns. On a worker thread or during a frame, an accepted call returns <code>.Queued</code>, and <code>apply</code> runs during a later <code>flush_updates</code>, <code>begin</code> or <code>destroy</code>. Because <code>apply</code> runs with the UI thread's context, carry the allocator inside <code>value</code> or free with a known allocator.</p>
+
+        <h3>Drive a custom event loop</h3>
+        <p>If you run your own loop, install <code>ui.updates.wake</code> before you start workers. Bifröst calls it on the sending thread, so it should only wake your loop. On the UI thread, call <code>flush_updates</code> before you check the dirty flag. <code>begin</code> also drains queued changes.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">// Runs on the sending thread. Wake the event loop here.
+setup_wake :: proc(app: ^desktop.App) {
+	app.ui.updates.wake = proc() {
+		my_event_loop_wake()
+	}
+}
+
+// UI thread, before checking the dirty flag.
+drain :: proc(app: ^desktop.App) {
+	ui.flush_updates(&amp;app.ui)
+}</code></pre></div>
+        <p class="see-also">API: <a href="../api/#pkg-view">view</a>. Wiki: <a href="../wiki/#threading">threading</a>.</p>
+      </section>
+
+      <section id="lists">
+        <h2>Lists, grids, custom drawing and backdrop blur</h2>
+        <p>A long list builds only the rows that cover its viewport. Grids wrap cells of known widths. Custom paint callbacks can draw lines, curves and gradients, and an image can sit behind a translucent panel.</p>
+
+        <h3>Virtual rows with ui.list</h3>
+        <p>Each row needs a stable ID, and the scroll position belongs in the model. The list builds the rows that cover the viewport, plus <code>flow.LIST_OVERSCAN</code> rows (2) on each edge.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">Rows :: struct {
+	scroll: ui.Scroll,
+	count:  int,
+}
+
+row :: proc(parent: ui.Element, index: int, user: rawptr) {
+	id := ui.sub(10, "row", u64(index))
+	ui.button(parent, id, fmt.tprintf("Row %d", index + 1))
+}
+
+rows_view :: proc(root: ui.Element, model: rawptr) {
+	rows := cast(^Rows)model
+	ui.list(root, 10, &amp;rows.scroll, rows.count, 32, 320, row, model, {width = 280})
+}</code></pre></div>
+        <p>Derive row IDs from a stable record key if rows can move. A row outside the built range loses hover, press and focus. Keep edits that must survive scrolling in the model. Layout uses <code>f32</code>, so precision starts to matter around 16 million pixels of content.</p>
+
+        <h3>Variable row heights</h3>
+        <p>For rows with different heights, pass <code>flow.variable_list</code> a cumulative offset array. It has one more entry than there are rows, starts at zero and ends at the total height. Three rows of heights 20, 30 and 10 use <code>{0, 20, 50, 60}</code>. Update the offsets when a height changes. The list locates visible rows by binary search.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">variable_view :: proc(root: ui.Element, rows: ^Rows, model: rawptr) {
+	// Rows of heights 20, 30 and 10.
+	offsets := []f32{0, 20, 50, 60}
+	ui.variable_list(root, 10, &amp;rows.scroll, 3, offsets, 320, row, model, {width = 280})
+}</code></pre></div>
+
+        <h3>Grids</h3>
+        <p><code>ui.grid</code> (from <code>flow.grid</code>) wraps cells of known widths inside a container of a given width. Pass the item count, container width, item widths, gap, row height and an optional render callback. Use <code>flow.variable_list</code> instead when rows differ in height.</p>
+
+        <h3>Custom drawing with ui.Canvas</h3>
+        <p>A paint callback can draw with <code>ui.Canvas</code> and its <code>drawing_*</code> helpers. The helpers cover lines, polylines, cubic curves, polygon fills, gradients and layered shadows. They emit ordinary quads, so long paths and large gradients add many quads to the draw list.</p>
+        <p>To move a marker inside a fixed box, sample the animated value in a paint callback and position the marker with it. Changing the box size would change layout on every frame. A paint callback must not call <code>ui.begin</code> or <code>ui.dispatch</code>.</p>
+
+        <h3>Backdrop blur</h3>
+        <p>A translucent panel can blur the image behind it. Image indices start at one, and <code>ui.image(root, 1, style)</code> binds the first image. Blur samples the nearest image ancestor and covers the content between them.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">glass_panel :: proc(root: ui.Element) {
+	art := ui.image(root, 1, {grow = 1})
+	glass := ui.div(art, {backdrop_blur = 3, bg = ui.rgba(0x10182099), radius = 8})
+	ui.label(glass, "Model controls")
+}</code></pre></div>
+        <div class="callout"><p>The radius is in logical pixels. Values above <code>BACKDROP_BLUR_MAX</code> (8) clamp to 8. Zero, negative and non-finite values disable the blur. The blur does not follow the image's rounded corners, so match the panel's corners to the image where it matters.</p></div>
+        <p class="see-also">API: <a href="../api/#pkg-flow">flow</a>, <a href="../api/#pkg-drawing">drawing</a>. Example: <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/studio/main.odin">color studio canvas</a>.</p>
+      </section>
+
+      <section id="input">
+        <h2>Input, focus, drag, semantics and text</h2>
+        <p>Give every interactive element a unique nonzero ID. <code>ui.sub</code> derives a child ID from a parent ID, a part name and an optional index.</p>
+
+        <h3>Read interactive state</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Query</th><th>Returns</th></tr></thead>
+          <tbody>
+            <tr><td><code>ui.hovered(&amp;app.ui)</code></td><td>The ID under the pointer, or zero</td></tr>
+            <tr><td><code>ui.pressed(&amp;app.ui)</code></td><td>The ID currently pressed, or zero</td></tr>
+            <tr><td><code>ui.focused(&amp;app.ui)</code></td><td>The focused ID, or zero</td></tr>
+            <tr><td><code>ui.captured(&amp;app.ui, id)</code></td><td>Whether <code>id</code> holds pointer capture</td></tr>
+            <tr><td><code>ui.released_from(&amp;app.ui)</code></td><td>The ID whose primary press was released during dispatch, or zero</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>Keyboard focus</h3>
+        <p>Tab and Shift+Tab move focus. Enter or Space activates a button. <code>ui.focus(&amp;app.ui, id)</code> scrolls the target into view, and ID zero clears focus.</p>
+        <p>Escape routes to the previously focused element. With no focus, Escape invalidates the tree. Set <code>app.ui.state.key_fallback</code> to a container's ID to send key events to that container while focus is empty. Page Up and Page Down page the focused scroll container. With nothing focused, they page the last container paged, or else the one under the pointer.</p>
+        <p>Limit keyboard navigation to one container with <code>interaction.focus_next</code> and <code>interaction.focus_direction</code>, passing that container's ID as the scope. Pass zero for the whole view.</p>
+
+        <h3>Finish a drag</h3>
+        <p>By the time the primary <code>.Up</code> handler runs, capture has cleared. Commit the drag when <code>ui.released_from(&amp;app.ui) == id</code>, even if the pointer ended outside the control. The call returns zero when capture was lost, and also outside primary release dispatch.</p>
+        <p>Keep a <code>ui.Drag(T)</code> on the model. Start it during the captured primary press, finish it on release, and take the payload once at the matching target.</p>
+        <p>For middle and secondary buttons, set <code>aux_buttons</code> on the target. A child without that flag lets its nearest enabled ancestor under the pointer capture the press. The ancestor's <code>on_event</code> receives those events directly. They neither bubble nor trigger a click.</p>
+        <p>Clear held keys and drags on <code>.Blur</code>, invalidation, removal or disable. A programmatic focus change can end an interaction without a blur callback. Return true from <code>on_event</code> to consume an event. Several events can arrive together, so guard one-shot actions and leave rebuilding to the next frame.</p>
+
+        <h3>Keep widget state across frames</h3>
+        <p>Use <code>ui.keep</code> to retain state for as long as a widget appears. Here the UI owns the editor. When the field disappears, Bifröst calls <code>drop_editor</code> to release the text, then frees the editor. Call <code>keep</code> on every build that still uses the pointer. <code>finish</code> drops any entry you skipped. Changing the type at the same ID drops the old value. <code>ui.kept</code> looks up a value without extending its lifetime, and <code>ui.keep_drop</code> invalidates the pointer immediately.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">drop_editor :: proc(data: rawptr) {
+	edit.destroy(cast(^edit.Edit)data)
+}
+
+search_box :: proc(parent: ui.Element, id: u64) {
+	editor, _ := ui.keep(parent.ui, id, edit.Edit, drop_editor)
+	ui.field(parent, id, editor, {width = 280, height = 36})
+}</code></pre></div>
+
+        <h3>Semantic tree</h3>
+        <p><code>interaction.visit_semantics</code> walks the finished tree in paint order. Call it while the frame's label strings are still alive. Pass a visitor, optional user data, and optional <code>labels</code> and <code>roles</code> maps. A visitor can inspect geometry, focus and roles, or supply names for icon buttons through <code>labels</code>. Editor contents are omitted unless you supply a label override. The call returns false during a build or after invalidation. Applications still need a platform adapter to reach screen readers.</p>
+
+        <h3>Text and fonts</h3>
+        <p>A zero-valued <code>edit.Edit</code> supports single-line UTF-8 selection and clipboard operations. Call <code>edit.destroy</code> when you finish with it. The default font covers Latin-1. Other runes load one CJK font on demand, with up to 2,048 cached glyphs. Native builds search the usual system paths for that font. Browser builds use the embedded fonts unless you pass trusted bytes to <code>text.cjk_load_data</code>. Missing glyphs, including glyphs past the cache, draw as a question mark. <code>mono</code> takes priority over <code>bold</code>, and both apply to the individual element.</p>
+        <p>Load only trusted font files. Measuring text can update the glyph atlas, so keep a font on one thread.</p>
+        <div class="callout"><p>Bifröst does not support complex text shaping, IME composition or platform accessibility APIs. The built-in <code>field</code> edits one line. For multiline text, use <a href="https://github.com/hectormiguel1/bifrost-ui/tree/next#text-and-input"><code>text_area</code></a> from the widget library.</p></div>
+        <p class="see-also">API: <a href="../api/#pkg-interaction">interaction</a>, <a href="../api/#pkg-edit">edit</a>, <a href="../api/#pkg-text">text</a>. Wiki: <a href="../wiki/#architecture">architecture</a>.</p>
+      </section>
+
+      <section id="animation">
+        <h2>Animation and motion</h2>
+        <p>Bifröst offers two animation tools. A <code>ui.Tween</code> moves toward a target value, and a <code>ui.Motion</code> plays a timed sequence you can pause, seek, reverse and repeat. Both request frames only while they move.</p>
+
+        <h3>Animate toward a target</h3>
+        <p>Leave the <code>ui.Tween</code> zero-initialized. The first call sets the starting value. Each later change to the target starts a new transition from the current value. The default is a 200 ms cubic ease-out. Pass a duration and a curve to change it. Curves are <code>.Linear</code>, <code>.Ease_In_Cubic</code>, <code>.Ease_Out_Cubic</code> and <code>.Ease_In_Out_Cubic</code>. A duration of zero jumps straight to the target.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">import "core:time"
+
+Panel :: struct {
+	width: ui.Tween,
+	open:  bool,
+}
+
+sidebar_view :: proc(root: ui.Element, panel: ^Panel) {
+	target: f32 = 280 if panel.open else 64
+	width := ui.animate(root.ui, &amp;panel.width, target, 180 * time.Millisecond, .Ease_In_Out_Cubic)
+	ui.div(root, {width = width, height = 320, bg = ui.rgb(0x293346)})
+}</code></pre></div>
+        <p>Hash the state that selects the target, such as <code>panel.open</code>. Leave the tween out of the hash. A mounted builder that calls <code>animate</code> with a tween pointer runs while the value moves, and it can be cached again once the value settles.</p>
+
+        <h3>Animate by ID</h3>
+        <p>When a control already has a stable ID, key the tween to it. Use a separate ID for each property. Bifröst keeps the tween until you omit the call for a frame. Like <code>ui.keep</code>, an ID-based animation makes the calling builder run on every visit, even at rest.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">id_width :: proc(root: ui.Element, id: u64, target: f32) -> f32 {
+	return ui.animate(root.ui, ui.sub(id, "width"), target)
+}</code></pre></div>
+
+        <h3>Drive a transition from your own clock</h3>
+        <p><code>ui.begin</code> samples a monotonic clock once per frame. To drive a tween from a different clock, call <code>ui.tween_at</code> with a <code>time.Tick</code>. It only samples the tween, so schedule the next frame yourself while <code>active</code> is true.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">drive :: proc(root: ui.Element, panel: ^Panel, target: f32, now: time.Tick) -> f32 {
+	value, active := ui.tween_at(&amp;panel.width, target, now)
+	if active {
+		ui.notify(root.ui)
+	}
+	return value
+}</code></pre></div>
+
+        <h3>Playback with Motion</h3>
+        <p>Keep a <code>ui.Motion</code> on the model. Start it with <code>motion_start</code>, then sample it in the view with <code>animate_motion</code>. Pause, seek, reverse and resume against the same clock, <code>ui.frame_time</code>. Paused and finished motions stop requesting frames. Enable <code>motion_repeat</code> only while the control is visible.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">import "core:time"
+
+Player :: struct {
+	using widget: ui.Widget(Player),
+	fade:         ui.Motion,
+}
+
+// Called from an event handler. Pass ui.frame_time from the UI that owns the player.
+start_fade :: proc(p: ^Player, now: time.Tick) {
+	ui.motion_start(&amp;p.fade, 0, 1, now, 240 * time.Millisecond, .Ease_Out_Cubic)
+}
+
+fade_view :: proc(root: ui.Element, p: ^Player) {
+	width := ui.animate_motion(root.ui, &amp;p.fade) * 240
+	ui.div(root, {width = width, height = 40, bg = ui.rgb(0x87acff)})
+}</code></pre></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Procedure</th><th>Effect</th></tr></thead>
+          <tbody>
+            <tr><td><code>motion_start(m, from, to, now, duration, curve)</code></td><td>Starts a transition. The defaults are 300 ms and <code>.Ease_Out_Cubic</code>.</td></tr>
+            <tr><td><code>motion_pause(m, now)</code> and <code>motion_resume(m, now)</code></td><td>Stop and continue playback from the same position.</td></tr>
+            <tr><td><code>motion_seek(m, position, now)</code></td><td>Moves playback to <code>position</code>.</td></tr>
+            <tr><td><code>motion_reverse(m, now)</code></td><td>Plays back toward the starting value from the current position.</td></tr>
+            <tr><td><code>motion_repeat(m, repeating)</code></td><td>Repeats the motion while <code>repeating</code> is true.</td></tr>
+            <tr><td><code>motion_spring(m, damping, frequency)</code></td><td>Sets the damping and frequency of a spring motion.</td></tr>
+            <tr><td><code>animate_motion(ui, m)</code></td><td>Returns the current value in the view, for layout or paint.</td></tr>
+          </tbody>
+        </table></div>
+        <p>Call <code>animate</code> while you build the view, not in a callback. Animating a width changes layout. For a marker that moves inside a fixed box, sample the value in a <a href="#lists">paint callback</a> instead.</p>
+        <p class="see-also">API: <a href="../api/#pkg-animation">animation</a>.</p>
+      </section>
+
+      <section id="hosts">
+        <h2>Desktop window hosts</h2>
+        <p>Each desktop host creates whatever your application does not already own: the window, the Vulkan instance and device, the swapchain and the renderer. Pick the host that matches who owns the event loop and the render thread.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Entry point</th><th>Use it when</th></tr></thead>
+          <tbody>
+            <tr><td><code>desktop.run</code></td><td>You want a blocking GLFW loop on the main thread with system decorations. This is the simplest host.</td></tr>
+            <tr><td><code>desktop.open</code>, <code>desktop.frame</code>, <code>desktop.close</code></td><td>You drive the loop. You poll GLFW events, then call <code>frame</code> each iteration.</td></tr>
+            <tr><td><code>desktop.attach</code></td><td>You already have a GLFW window and Vulkan surface. Bifröst installs callbacks on the window.</td></tr>
+            <tr><td><code>desktop.run_threaded</code>, <code>open_threaded</code>, <code>attach_threaded</code></td><td>Presentation stalls input on the main thread. The main thread builds and paints, and the render thread records and presents.</td></tr>
+            <tr><td><code>desktop/sdl</code> with <code>decorations = .Client</code></td><td>You want a client-drawn title bar, window controls and SDL3 drag and resize.</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>Run a blocking window</h3>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">run_app :: proc(model: ^Model) -> vk.Result {
+	return desktop.run({
+		title = "Project", width = 960, height = 640,
+		root = {bg = ui.rgb(0x141b28), align = .Stretch},
+	}, view, model)
+}</code></pre></div>
+
+        <h3>Drive the loop yourself</h3>
+        <p>Import <code>vendor:glfw</code> and poll its events on the main thread. Check <code>app.ui.close_requested</code> to exit.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">run_manual :: proc(view: desktop.View, counter: ^Counter) -> vk.Result {
+	app: desktop.App
+	if r := desktop.open(&amp;app, {title = "Manual loop", width = 420, height = 260}); r != .SUCCESS do return r
+	defer desktop.close(&amp;app)
+
+	for !app.ui.close_requested {
+		glfw.PollEvents()
+		if r := desktop.frame(&amp;app, view, counter); r != .SUCCESS do return r
+	}
+	return .SUCCESS
+}</code></pre></div>
+
+        <h3>Threaded rendering</h3>
+        <p>The threaded host keeps the UI and the render thread apart. The main thread builds and paints the view. The render thread takes the latest draw list, records Vulkan commands, and waits for presentation. A newer frame can replace an unread one, so do not rely on every intermediate frame reaching the screen.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">open_threaded   :: proc(app: ^App, options: Options, hooks := Render_Hooks{}) -> vk.Result
+attach_threaded :: proc(app: ^App, window: glfw.WindowHandle, destination: present.Handles,
+                        root := bifrost.Style{}, images: []vk.DescriptorImageInfo = nil,
+                        hooks := Render_Hooks{}) -> vk.Result
+attach_driver_threaded :: proc(app: ^App, driver: Driver, destination: present.Handles,
+                               root := bifrost.Style{}, hooks := Render_Hooks{}) -> vk.Result
+publish      :: proc(app: ^App, view: View, model: rawptr = nil) -> vk.Result
+pump         :: proc(app: ^App, view: View, model: rawptr = nil, timeout: f64 = -1) -> vk.Result
+run_threaded :: proc(options: Options, view: View, model: rawptr = nil,
+                     hooks := Render_Hooks{}) -> vk.Result
+close        :: proc(app: ^App) // both modes
+
+Render_Hooks :: struct {
+	user:  rawptr,
+	poll:  proc(render: ^Render, user: rawptr) -> time.Duration,
+	close: proc(render: ^Render, user: rawptr),
+}
+
+// Any thread. Pass a live app.render and stop callers before close.
+render_notify :: proc(r: ^Render) // ask main to repaint and publish
+render_wake   :: proc(r: ^Render) // run hooks.poll soon
+// Render thread only, from inside a hook.
+render_handles   :: proc(r: ^Render) -> gpu.Handles
+render_set_image :: proc(r: ^Render, index: u32, image: vk.DescriptorImageInfo) -> vk.Result
+render_redraw    :: proc(r: ^Render) // present the current packet again</code></pre></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>What changed</th><th>What to call</th></tr></thead>
+          <tbody>
+            <tr><td>A model changed on the UI thread</td><td><code>ui.notify(&amp;app.ui)</code>, then the next <code>pump</code> checks the model hashes. <code>ui.set_state(&amp;app.ui, model.id)</code> forces one builder to run.</td></tr>
+            <tr><td>A worker has data for the UI</td><td>Pass the result through a thread-safe queue, then call <code>render_notify(render)</code>. Read the queue on the main thread before building the affected widgets.</td></tr>
+            <tr><td>A worker has data for the render thread</td><td>Call <code>render_wake</code> to schedule <code>hooks.poll</code>.</td></tr>
+            <tr><td>Only an image's contents changed</td><td>From a render hook, call <code>render_redraw</code> to present the last draw list again without calling the view. Synchronize writes to the image before sampling it.</td></tr>
+          </tbody>
+        </table></div>
+        <p><code>publish</code> dispatches queued events, builds the view and hands off a draw list without waiting for the GPU. On a minimized window it publishes a zero-size packet and returns <code>.NOT_READY</code> without rebuilding. <code>pump</code> processes events and publishes when input or a repaint request arrives. A negative timeout waits for an event, zero polls, and a positive timeout bounds the wait in seconds. <code>pump</code> converts <code>.NOT_READY</code> into <code>.SUCCESS</code>.</p>
+        <p>Read <code>desktop.frame_status(&amp;app)</code> on the UI thread to compare frame generations. <code>built</code> advances after a successful build. <code>published</code> advances when the mailbox takes the packet, or when the synchronous renderer finishes recording. <code>submitted</code> advances when presentation returns success or suboptimal, which means queued for display and not yet shown.</p>
+        <p>The render thread calls <code>hooks.poll</code> at least once before <code>hooks.close</code>. Returning zero lets the thread sleep until something wakes it or a 16 ms retry is due. A positive duration limits that sleep. The hook can run while the window is minimized and during shutdown, so avoid blocking inside it. Stop and join every worker that calls <code>render_wake</code> or <code>render_notify</code> before you start <code>close</code>.</p>
+        <p>Keep GLFW, the model and <code>app.ui</code> on the main thread. Keep <code>app</code> at a stable address. If a threaded open or attach fails after it has started, Bifröst calls <code>close</code> for you. The caller still owns the borrowed handles.</p>
+
+        <h3>Client-drawn title bar with SDL3</h3>
+        <p>The SDL3 host draws a title bar with window controls, and the same Vulkan renderer draws the bar and your view in one pass. Select <code>.Client</code> when you open the window. The title bar takes the top 36 logical units, and SDL sets a minimum window size of 176 by 72. Double-click the empty part of the bar to maximize or restore. Dragging and edge resizing stay with the window manager.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">run_client :: proc(model: ^Model) -> vk.Result {
+	return desktop.run({
+		title = "Project", width = 960, height = 640,
+		decorations = .Client,
+		root = {align = .Stretch, bg = ui.rgb(0x141b28)},
+	}, view, model)
+}</code></pre></div>
+        <p>With <code>.Client</code>, the <code>root</code> element passed to <code>view</code> is the content container below the bar. Set <code>manual_bar = true</code> on <code>sdl.pump</code> when the view uses window-relative overlay anchors. Then start the overlay stack on the full root, call <code>sdl.title_bar(page, &amp;w)</code> once in its base layer, and subtract the returned height from the page content. Import <code>desktop/sdl</code> as <code>sdl</code>, and call <code>sdl.bar_height(&amp;w)</code> to subtract the bar for views that size from the full viewport.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">run_sdl :: proc(model: ^Model) -> (result: vk.Result) {
+	w: sdl.Window
+	app: desktop.App
+	sdl.create(&amp;w, {title = "Project", width = 960, height = 640, decorations = .Client}) or_return
+	defer sdl.destroy(&amp;w)
+	sdl.attach(&amp;w, &amp;app, {}, {}) or_return
+	defer desktop.close(&amp;app)
+	for !app.ui.close_requested {
+		sdl.pump(&amp;w, view, model) or_return
+	}
+	return .SUCCESS
+}</code></pre></div>
+        <p>An empty destination lets the window own the Vulkan device and surface. To share a device, create the Vulkan surface from <code>w.handle</code> after <code>create</code>, and pass a populated <code>present.Handles</code> to <code>attach</code>. Release borrowed resources after <code>desktop.close</code> and before <code>sdl.destroy</code>.</p>
+        <p>Enable fullscreen with <code>fullscreen = true</code> in the window options. Set <code>fullscreen_shortcut = true</code> to let F11 toggle fullscreen. Modified shortcuts such as Ctrl+F11 still reach your view. Call <code>sdl.toggle_fullscreen(&amp;w)</code> from a menu action, or use <code>sdl.set_fullscreen(&amp;w, enabled)</code> on the main thread. Read <code>sdl.is_fullscreen(w)</code> in your <code>resize</code> callback to update a menu checkmark.</p>
+        <div class="callout"><p>On Wayland, the double-click maximize needs <code>libwayland-client.so.0</code> with <code>wl_proxy_marshal_array_flags</code> and a pointer on the first supported seat (version 5 or newer). Without them, the maximize button still works. Select Wayland explicitly with <code>SDL_VIDEO_DRIVER=wayland</code>.</p></div>
+
+        <h3>Attach to a borrowed GLFW window</h3>
+        <p><code>desktop.attach</code> requires a GLFW window whose user pointer is nil. Otherwise it returns <code>.ERROR_INITIALIZATION_FAILED</code> without changing the app or installing callbacks. Do not set the window user pointer, the clipboard (<code>app.ui.clipboard</code>), or the cursor, enter, scroll, mouse, key, char, focus, refresh and framebuffer-size callbacks. Bifröst uses them. Pump GLFW events on the main thread and call <code>desktop.frame</code>. Keep the root state, image slice, queue callback data and Vulkan dispatch table alive until <code>desktop.close</code>. Close disconnects the callbacks and releases toolkit resources. The window, device and surface stay with the host.</p>
+        <p>A zero framebuffer size suspends presentation. When the window returns, the renderer recreates the swapchain if the size changed. For other failures, <code>publish</code> and <code>pump</code> keep returning the error, and you should call <code>close</code>.</p>
+        <p class="see-also">API: <a href="../api/#pkg-desktop">desktop</a>, <a href="../api/#pkg-desktop-sdl">desktop/sdl</a>. Wiki: <a href="../wiki/#threading">threading</a>. Example: <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/decorations/main.odin">decorations</a>.</p>
+      </section>
+
+      <section id="embedding">
+        <h2>Embedding in a Vulkan engine</h2>
+        <p>If your engine already draws the scene with Vulkan, draw the UI at the end of the same pass. Your engine keeps ownership of the window, device and queue. The desktop and SDL3 hosts use this renderer on every supported desktop platform, including macOS through MoltenVK.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Your application already has</th><th>Entry point</th><th>Bifröst owns</th></tr></thead>
+          <tbody>
+            <tr><td>No window or device</td><td><code>desktop.run</code>, <code>desktop.run_threaded</code>, <code>desktop.open</code> or <code>desktop.open_threaded</code></td><td>GLFW window, Vulkan instance, device, surface, presenter and renderer</td></tr>
+            <tr><td>A custom title bar</td><td><a href="#hosts">SDL3 host</a></td><td>SDL window, input and presentation, plus a Vulkan device when <code>destination</code> is empty</td></tr>
+            <tr><td>A GLFW window and Vulkan surface</td><td><code>desktop.attach</code> or <code>desktop.attach_threaded</code></td><td>GLFW callbacks, clipboard, UI, presenter and renderer</td></tr>
+            <tr><td>A native window, events and Vulkan surface</td><td><code>present.init</code> with <code>gpu.init</code></td><td>Swapchain, compatible pass, command resources and renderer</td></tr>
+            <tr><td>A render pass, framebuffer and command buffer</td><td><code>gpu.init</code> and <code>gpu.record</code></td><td>Renderer buffers, descriptors and pipelines</td></tr>
+            <tr><td>A renderer of its own</td><td><code>ui.init</code>, <code>ui.begin</code>, <code>ui.finish_checked</code></td><td>Font atlas, layout, input and draw-list storage</td></tr>
+          </tbody>
+        </table></div>
+        <p>Keep borrowed objects at stable addresses. Use <code>host.present_handles(&amp;h)</code> for the host window's Vulkan objects, or <code>desktop.handles(&amp;app)</code> to share a desktop device with another renderer. Start with a zeroed <code>ui.UI</code> and <code>gpu.Renderer</code>, and check that <code>ui.init</code> succeeds before you use the font.</p>
+
+        <h3>Record in an existing render pass</h3>
+        <p>The pass needs one single-sample color attachment in subpass zero. Set <code>srgb = true</code> for an sRGB attachment, and pass a slot count from 1 to 1,024 to <code>gpu.init</code>. Reserve one slot per concurrent recording, and number the slots from zero. Wait for the chosen slot's fence before you record into that slot.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">record_ui :: proc(
+	ctx: ^ui.UI, renderer: ^gpu.Renderer, cmd: vk.CommandBuffer,
+	extent: vk.Extent2D, w, h: f32, slot: int,
+) -> vk.Result {
+	stream := gpu.map_stream(renderer, 256, slot) or_return
+	root := ui.begin(ctx, w, h, {padding = ui.all(16)}, f32(extent.height) / h)
+	ui.label(root, "Bifröst", {font_size = 22})
+	quads, ok := ui.finish_checked(ctx, stream)
+	if !ok do return .ERROR_OUT_OF_HOST_MEMORY
+	return gpu.record(renderer, cmd, extent, w, h, quads, slot)
+}</code></pre></div>
+        <p>Pass a nonzero framebuffer size in pixels as <code>extent</code>, and positive logical units as <code>w</code> and <code>h</code>. The height ratio lets Bifröst choose a glyph mask and snap the text baseline. <code>gpu.record</code> changes the viewport, scissor, pipeline, vertex buffer, descriptor sets and push constants. It returns <code>.SUCCESS</code> immediately when there are no quads. Rebind state if you draw more geometry afterward. For a separate overlay pass, load the existing color attachment so the UI preserves the scene. Your engine ends and submits the pass.</p>
+        <p>On failure, ignore any partial writes to the mapped stream. If a frame outgrows the mapped stream, Bifröst finishes painting in CPU memory, enlarges the stream and copies that frame. <code>gpu.record</code> returns <code>.ERROR_INITIALIZATION_FAILED</code> if a quad references an image index past <code>len(images)</code> or if the dimensions are invalid. Leave each slot untouched until its last submission completes.</p>
+
+        <h3>Update the font atlas</h3>
+        <p>The label above fits in the initial atlas. For text outside Latin-1, compare <code>ctx.font.atlas_gen</code> after <code>ui.finish_checked</code> with the last generation you uploaded. If it changed, retire all submissions that use this atlas. Then call <code>gpu.update_atlas(renderer, ctx.font.pixels)</code> before recording, and save the new generation on <code>.SUCCESS</code>. The pixel slice length must match the dimensions you passed to <code>gpu.init</code>. A slot fence alone can leave other readers active. <a href="https://github.com/hectormiguel1/bifrost/blob/next/desktop/render.odin">Desktop rendering</a> handles this automatically.</p>
+        <p>After the last frame retires, call <code>gpu.destroy</code>, then <code>ui.destroy</code>.</p>
+
+        <h3>External images</h3>
+        <p>Pass <code>images</code> to <code>gpu.init</code>, <code>desktop.attach</code> or <code>desktop.attach_threaded</code>. The <code>open</code>, <code>open_threaded</code>, <code>attach_driver_threaded</code> and SDL3 <code>attach</code> procedures do not take images. Each <code>vk.DescriptorImageInfo</code> holds a live sampler, a 2D image view and the layout the image is sampled in, either <code>.GENERAL</code> or <code>.SHADER_READ_ONLY_OPTIMAL</code>. Zero is reserved for the UI pipeline, so <code>ui.image(root, 1, style)</code> binds the first image.</p>
+        <p>Supply straight-alpha, sRGB-encoded values in a UNORM view. The shader samples mip zero. Synchronize producer writes before fragment sampling, and protect readers before you write again. The toolkit performs no texture copy, readback or producer synchronization on this path. To change views, retire every recording that refers to the old descriptor, then call <code>gpu.set_image</code>. On the synchronous desktop loop, call <code>desktop.set_image</code> between frames. On a threaded app, call <code>render_set_image</code> from a render hook.</p>
+
+        <h3>Borrow a swapchain</h3>
+        <p>Pass a <code>present.Handles</code> with the instance, physical device, logical device, queue, queue family, surface, device table and the <code>vkGetInstanceProcAddr</code> resolver for that instance. Enable the platform surface extensions and <code>VK_KHR_swapchain</code>. Choose a queue family that supports graphics and presentation. Supply both queue lock callbacks when the queue is shared across threads.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">present_frame :: proc(p: ^present.Presenter, ctx: ^ui.UI, renderer: ^gpu.Renderer, w, h: f32, slot: int) -> vk.Result {
+	cmd, result := present.begin(p)
+	if result != .SUCCESS do return result
+
+	if record := record_ui(ctx, renderer, cmd, p.extent, w, h, slot); record != .SUCCESS {
+		present.destroy(p) // Abandons this frame. Recreate the presenter before the next one.
+		return record
+	}
+	return present.end(p)
+}
+
+// Pair with present.destroy. present.init needs nonzero framebuffer dimensions.
+init_presenter :: proc(p: ^present.Presenter, handles: present.Handles, w, h: u32) -> vk.Result {
+	return present.init(p, handles, w, h)
+}</code></pre></div>
+        <ol>
+          <li>Call <code>present.init</code> on a zero-initialized <code>present.Presenter</code> with a nonzero size. A zero size returns <code>.ERROR_OUT_OF_DATE_KHR</code>. Use the returned <code>pass</code>, <code>format</code> and <code>extent</code>. For <code>gpu.init</code>, set <code>srgb = p.format == .B8G8R8A8_SRGB || p.format == .R8G8B8A8_SRGB</code>.</li>
+          <li>Call <code>present.begin</code>. It waits for the previous graphics submission, acquires a swapchain image and starts the render pass. Record, then call <code>present.end</code> once. The presenter submits and presents on the queue you supplied.</li>
+          <li>Recreate the presenter on resize or <code>.ERROR_OUT_OF_DATE_KHR</code>. On <code>.SUBOPTIMAL_KHR</code> from <code>end</code>, rebuild before the next frame. Retry acquisition after <code>.TIMEOUT</code> or <code>.NOT_READY</code>. Any other failure from the present wait or <code>present.end</code> makes the presenter unusable, so destroy and recreate it. For a window with zero extent, wait for a resize event.</li>
+          <li>If recording fails after acquisition, destroy the presenter to abandon that frame. <code>present.destroy</code> drains the presentation queue when needed, and it takes the queue lock if you set one, so release that lock first. The host still owns its surface and device.</li>
+        </ol>
+
+        <h3>Frame pacing</h3>
+        <p>Bifröst uses FIFO presentation. The graphics fence tells <code>present.begin</code> when the command buffer and mapped draw stream can be reused, and the window system may still have frames queued for display. When the instance and device support <code>VK_KHR_present_id</code> and <code>VK_KHR_present_wait</code>, the standalone host enables both and falls back without them if device creation reports a missing extension or feature. The presenter then waits up to 16 ms for the frame two places back before it acquires another image. A timeout lets acquisition proceed.</p>
+        <p>If you supply the device, set <code>present.Handles.present_wait</code> only after you enable both extensions and their feature bits. Otherwise leave it false.</p>
+        <p>Call <code>host.open</code> on the main thread, one window at a time. It updates the SDK's global Vulkan loader and instance dispatch pointers. If your engine has its own loader, skip <code>host.open</code> and pass the handles directly.</p>
+        <figure class="diagram-card">
+          <img src="../figures/architecture.svg" alt="A Bifröst draw list goes to the desktop Vulkan presenter, to a Vulkan pass in your engine, or to your own renderer." data-zoom loading="lazy">
+          <figcaption>Views use input, layout and text. The draw list is consumed by the desktop presenter, a Vulkan pass in your engine, or a custom renderer.</figcaption>
+        </figure>
+        <p class="see-also">API: <a href="../api/#pkg-gpu">gpu</a>, <a href="../api/#pkg-present">present</a>, <a href="../api/#pkg-host">host</a>. Wiki: <a href="../wiki/#renderers">renderers</a>, <a href="../wiki/#threading">threading</a>. Source: <a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/embedding.md">embedding.md</a>.</p>
+      </section>
+
+      <section id="renderers">
+        <h2>Browser and macOS Metal renderers</h2>
+        <p>Use the Vulkan embedding for the desktop hosts or an existing Vulkan pass. For a browser or a native Mac app, you reuse the same Odin view and replace the window, event loop and GPU submission code. Switching renderers leaves the widget calls and the model unchanged.</p>
+
+        <h3>Run the browser counter</h3>
+        <p>From the repository root, run <code>tools/build-web.sh</code> with the SDK listed in the <a href="#quickstart">quick start</a>. The build places the SDK scripts and the Wasm module beside the generated page. Serve <code>build/web</code> over HTTPS or on localhost. Opening the HTML from disk stops the browser from fetching the Wasm module.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">tools/build-web.sh
+python3 -m http.server 8000 --directory build/web
+# Open http://localhost:8000/examples/web/ in a WebGPU browser, then click Add one.</code></pre></div>
+        <p>The <a href="https://hectormiguel1.github.io/bifrost-ui/">widget gallery</a> uses the same WebGPU renderer and includes a WebGL 2 fallback. The standalone counter requires WebGPU.</p>
+
+        <h3>Engine playground</h3>
+        <p>The <a href="../">playground</a> runs Odin in WebAssembly on a 900 by 520 canvas. It prefers WebGPU and falls back to WebGL 2. Frame time measures CPU time in the Wasm frame call. Quads count submitted rectangles, including glyphs. Nodes count layout elements in the frame. Memory shows the size of the Wasm linear memory. Neither GPU time nor GPU memory is included.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">tools/playground.sh check      # Check the browser target
+tools/playground.sh build      # Regenerate the browser assets
+node tests/webgpu/playground.mjs   # Exercise all five demos</code></pre></div>
+
+        <h3>Embed a view in WebGPU</h3>
+        <p>For an existing WebGPU render pass, create a renderer from the <a href="https://github.com/hectormiguel1/bifrost/blob/next/webgpu/renderer.mjs">renderer module</a>. Supply the tightly packed R8 atlas before you record, and refresh it whenever <code>font.atlas_gen</code> changes.</p>
+        <div class="code-wrap"><div class="code-bar"><span>JavaScript</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-js">const renderer = await createRenderer(device, format);
+
+renderer.updateAtlas(pixels, width, height);  // tightly packed R8 bytes
+renderer.setImages([imageView]);              // borrowed GPUTextureView list, IDs start at 1
+
+// Vertex buffer holds count * 92 bytes of scene.Quad records.
+renderer.record(pass, vertexBuffer, count, logicalWidth, logicalHeight, quadBytes);
+
+// After the last submission that reads the renderer:
+renderer.destroy();</code></pre></div>
+        <p>Each instance is one 92-byte <code>scene.Quad</code>. A zero count validates its arguments and returns without touching the pass. Each <code>record</code> call captures its viewport in an immutable uniform, so you can record different logical viewports before one submission. Submit a pass before you overwrite the vertex buffers it reads. The renderer owns its atlas textures and uniforms. The caller owns the device, the vertex buffer and any external textures.</p>
+        <p>The atlas is immutable once a draw binds it. The next update after a draw allocates a replacement texture, even at the same size, and invalidates only the atlas bind group. Repeated updates before any draw reuse one texture. Pass an empty array to <code>setImages</code> to clear the bindings. For textured draws, pass <code>quadBytes</code>, a <code>Uint8Array</code> of exactly <code>count * 92</code> bytes, as the sixth argument to <code>record</code>. Consecutive quads that use the same texture draw together in paint order.</p>
+        <p>Browser builds use the embedded fonts. To supply a fallback face, pass trusted bytes to <code>text.cjk_load_data</code>. The host owns text input, clipboard access and filesystem integration.</p>
+
+        <h3>Quad ABI</h3>
+        <p><code>scene.Quad</code> is version 1 of the draw wire format, exposed as <code>scene.QUAD_ABI_VERSION</code>. Each record is 92 bytes with 4-byte alignment. Consumers decode the fields as packed little-endian <code>f32</code> and <code>u32</code> values. Compile-time assertions in <a href="https://github.com/hectormiguel1/bifrost/blob/next/scene/scene.odin">scene.odin</a> check every offset and the stride.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Field</th><th>Offset</th><th>Bytes</th><th>Type</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>bounds</code></td><td>0</td><td>16</td><td>four <code>f32</code></td><td>x, y, width and height in logical pixels</td></tr>
+            <tr><td><code>clip</code></td><td>16</td><td>16</td><td>four <code>f32</code></td><td>Clip rectangle in logical pixels</td></tr>
+            <tr><td><code>color</code></td><td>32</td><td>16</td><td>four <code>f32</code></td><td>Straight-alpha sRGB fill</td></tr>
+            <tr><td><code>border_color</code></td><td>48</td><td>16</td><td>four <code>f32</code></td><td>Straight-alpha sRGB border</td></tr>
+            <tr><td><code>radius</code></td><td>64</td><td>4</td><td><code>f32</code></td><td>Corner radius in logical pixels</td></tr>
+            <tr><td><code>border_width</code></td><td>68</td><td>4</td><td><code>f32</code></td><td>Border width in logical pixels. A negative value marks a backdrop blur and holds its radius in logical pixels.</td></tr>
+            <tr><td><code>uv</code></td><td>72</td><td>16</td><td>four <code>f32</code></td><td>Normalized atlas corners <code>u0</code>, <code>v0</code>, <code>u1</code>, <code>v1</code>. All zero selects solid geometry.</td></tr>
+            <tr><td><code>image</code></td><td>88</td><td>4</td><td><code>u32</code></td><td>One-based image index. Zero selects the glyph atlas when <code>uv</code> is nonzero, and a solid fill otherwise.</td></tr>
+          </tbody>
+        </table></div>
+        <p>A change to the layout or to the meaning of a field requires a new <code>QUAD_ABI_VERSION</code>. The WebGPU renderer and the Metal shader mirror this layout.</p>
+
+        <h3>Renderer capabilities</h3>
+        <p>This table describes the local sources. WebGPU is the shared renderer behind the playground and the widget gallery. The gallery bridge and the WebGL 2 fallback both reject external images and backdrop blur, even though the shared WebGPU library supports them.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Capability</th><th>Vulkan (<code>gpu</code>)</th><th>WebGPU (<code>webgpu/renderer.mjs</code>)</th><th>Metal (<code>metal</code>, experimental)</th></tr></thead>
+          <tbody>
+            <tr><td>Samples</td><td>1</td><td>1</td><td>1. Multisampling is unsupported.</td></tr>
+            <tr><td>Color target</td><td>Caller-supplied single-sample pass. <code>srgb = true</code> linearizes fills, borders and glyphs.</td><td>Caller-supplied <code>GPUTextureFormat</code>. A <code>-srgb</code> suffix enables linearization and glyph stroke compensation.</td><td><code>BGRA8Unorm</code>, <code>RGBA8Unorm</code>, <code>BGRA8Unorm_sRGB</code> and <code>RGBA8Unorm_sRGB</code>. sRGB formats linearize and compensate glyphs.</td></tr>
+            <tr><td>Glyph atlas</td><td>Packed R8 bytes in a storage buffer. <code>update_atlas</code> requires a matching size.</td><td><code>r8unorm</code> texture with a linear clamp sampler. Immutable once bound.</td><td>R8 bytes in a Metal buffer. <code>update_atlas</code> reuses an unchanged size and generation.</td></tr>
+            <tr><td>External images</td><td>Yes. One-based descriptor sets, validated by <code>record</code>.</td><td>Yes. Borrowed texture views through <code>setImages</code>, with <code>quadBytes</code> on <code>record</code>.</td><td>Yes. Same-device single-sample 2D textures. <code>draw</code> rejects missing, foreign, non-2D, multisampled or non-shader-readable textures.</td></tr>
+            <tr><td>Backdrop blur</td><td>Image pipeline only. A negative <code>border_width</code> uses a 5 by 5 weighted blur.</td><td>Image shader uses a 5 by 5 weighted blur. <code>upload_quads</code> rejects negative width with <code>image == 0</code>.</td><td>Image shader uses a 5 by 5 weighted blur. <code>draw</code> rejects negative width with <code>image == 0</code>.</td></tr>
+            <tr><td>Viewport</td><td>Logical width and height passed to <code>record</code> per call, plus the target extent.</td><td>Logical width and height per <code>record</code> call. A changed size allocates a new 16-byte uniform.</td><td>Logical viewport passed to <code>draw</code> per call.</td></tr>
+            <tr><td>Ownership</td><td>Host owns device, pass, submission and synchronization. <code>update_atlas</code> and <code>set_image</code> require readers to finish first.</td><td>Caller owns device, vertex buffers and external views. Renderer owns atlas, bind groups and uniforms.</td><td>Host owns device, pass, encoder, textures and presentation. Wait for GPU completion before reusing or releasing the upload stream, atlas or images.</td></tr>
+          </tbody>
+        </table></div>
+        <p>The WebGL 2 fallback fixes the playground viewport at 900 by 520, and it creates its context with <code>antialias: false</code>. Browser presentation and the WebGL 2 fallback still need live browser checks. The <a href="https://github.com/hectormiguel1/bifrost/tree/next/tests/webgpu">WebGPU tests</a> cover Wasm uploads with a mock device, Dawn pixel readback, image order, blur and invalid bindings.</p>
+
+        <h3>Experimental Metal on macOS</h3>
+        <p>The Metal backend draws a normal Bifröst view into an existing Metal render pass. The <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/metal/main.odin">window example</a> attaches a <code>CAMetalLayer</code> to a GLFW window. It shares the counter view with the WebAssembly example, and it needs no Vulkan loader.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">mkdir -p build/metal/tmp
+export TMPDIR="$PWD/build/metal/tmp" TMP="$PWD/build/metal/tmp" TEMP="$PWD/build/metal/tmp"
+odin run tests/metal -vet -strict-style -out:build/metal/pixels
+odin run examples/metal -vet -strict-style -out:build/metal/counter</code></pre></div>
+        <p>The renderer embeds its shader source and compiles it at runtime on the device. Choose the pixel format when you create the pipeline. <code>BGRA8Unorm</code> is the default. The sRGB targets decode sRGB channels to linear before premultiplication, and they rely on hardware sRGB encoding on store. Multisampling is unsupported.</p>
+        <ol>
+          <li>Create the renderer with <code>renderer, ok := metal.init_renderer(device)</code> and check <code>ok</code>. Pass a supported format as the second argument when you need a non-default target. Pass <code>error_out = &amp;err</code> to read a pipeline error, and read it before you drain the autorelease pool. Create the upload stream with <code>upload := metal.init(device)</code>, and start with a zeroed <code>metal.Atlas</code>.</li>
+          <li>Build the view with logical window dimensions and the display pixel ratio. After <code>finish</code>, call <code>metal.update_atlas(&amp;atlas, device, font.pixels, size, u32(font.atlas_gen))</code> with <code>size</code> in <code>[2]i32</code> pixels. Skip the draw when it returns false.</li>
+          <li>Call <code>metal.draw(&amp;renderer, encoder, &amp;upload, quads, viewport, atlas.buffer, atlas.size)</code> with the encoder you borrow and <code>viewport</code> set to <code>[2]f32{width, height}</code> in logical units. Check the returned boolean before you present. For image quads, pass a slice of filterable 2D textures from the same device as the last argument. ID 1 selects the first texture.</li>
+          <li>End encoding, present and commit in the host. The example waits for completion before it reuses its buffers. To overlap frames, keep separate upload streams and atlas data for each frame in flight.</li>
+          <li>After the last GPU read, call <code>metal.release(&amp;upload)</code>, <code>metal.release_atlas(&amp;atlas)</code> and <code>metal.release_renderer(&amp;renderer)</code>. The host owns the device, encoder, textures and presentation surface.</li>
+        </ol>
+        <div class="callout"><p>The offscreen test checks shader compilation, sampling, compositing, sRGB pipeline creation, and readback for solids, blending, borders, textures and glyph stroke compensation. Cross-checks on Linux cover Odin types only. Runtime behavior, including sRGB attachment rendering, is not verified on macOS. Run both programs on a Mac before you rely on this backend. Native text editing and IME integration are outside the example's scope.</p></div>
+        <p class="see-also">API: <a href="../api/#pkg-metal">metal</a>, <a href="../api/#pkg-webgpu">webgpu</a>, <a href="../api/#pkg-scene">scene</a>. Wiki: <a href="../wiki/#renderers">renderers</a>. Source: <a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/renderers.md">renderers.md</a>.</p>
+      </section>
+
+      <section id="dxvk">
+        <h2>D3D9 and D3D11 interop with DXVK 3.x</h2>
+        <p>The D3D9 viewer draws a model into a texture through DXVK. Bifröst samples the same <code>VkImage</code>, draws the controls over it, and presents the window once. The model stays on the GPU. The D3D9 viewer and the <code>d3d9</code> package build on Windows and Linux only. On macOS, use the <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/viewport/main.odin">Vulkan viewer</a> with MoltenVK.</p>
+
+        <h3>Build DXVK Native on Linux</h3>
+        <p>Install Git, g++ with its static <code>libstdc++</code> and <code>libgcc</code> archives, GNU binutils (<code>ld</code>, <code>ar</code>, <code>objcopy</code>), Meson, Ninja, glslang, pkg-config, and the GLFW and SDL3 development files. The helper builds <a href="https://github.com/doitsujin/dxvk/tree/v3.2.1#dxvk-native">DXVK Native 3.2.1</a> under <code>build/</code> with both native window-system backends enabled.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">tools/build-dxvk.sh
+odin run examples/d3d9 -collection:shared=vendor -o:speed -out:build/d3d9</code></pre></div>
+        <p>The helper writes <code>build/libdxvk_d3d9_sdl3.a</code>, which has both the GLFW and SDL3 backends, and keeps the shared <code>build/libdxvk_d3d9.so.0</code>. It copies DXVK's license to <code>build/DXVK-LICENSE.txt</code>. Only the static archive enables <code>d3d9.SDL3_WSI</code> on Linux. An older <code>build/libdxvk_d3d9.a</code> still links statically, but <code>open_sdl</code> refuses with it. Without an archive, <code>d3d9</code> loads <code>libdxvk_d3d9.so.0</code> by name, so put <code>build/</code> on <code>LD_LIBRARY_PATH</code>.</p>
+        <p>Pair each opener with its driver. <code>d3d9.open</code> uses GLFW, and <code>d3d9.open_sdl</code> uses SDL3. If <code>DXVK_WSI_DRIVER</code> is unset or empty, each opener sets it for the process. A failed open restores the previous value. A conflicting explicit driver makes the open fail. Start SDL video before <code>open_sdl</code>, because it refuses otherwise. Do not change the variable while a device is live.</p>
+
+        <h3>Windows and Wine</h3>
+        <p>Use a Windows developer prompt with the Odin SDK and a Vulkan driver installed. Extract the matching architecture's files from the <a href="https://github.com/doitsujin/dxvk/releases/tag/v3.2.1">DXVK 3.2.1 release</a>. Put only that release's <code>d3d9.dll</code> beside the executable, and leave the system DLLs untouched.</p>
+        <div class="code-wrap"><div class="code-bar"><span>PowerShell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">New-Item -ItemType Directory -Force build/d3d9
+Copy-Item ./dxvk-3.2.1/x64/d3d9.dll build/d3d9/
+odin build examples/d3d9 -collection:shared=vendor -vet -strict-style -o:speed -out:build/d3d9/viewer.exe
+./build/d3d9/viewer.exe</code></pre></div>
+        <p>For a 32-bit client, use the x86 SDK libraries and the <code>x32</code> DLL. Under Wine, run <code>WINEDLLOVERRIDES='d3d9=n' wine build/d3d9/viewer.exe</code>. If <code>dxvk.open_d3d9</code> fails, check which <code>d3d9.dll</code> the process loaded. Microsoft's DLL does not expose <code>ID3D9VkInteropDevice</code>.</p>
+
+        <h3>Use the reusable d3d9 package</h3>
+        <p>For the GLFW path, initialize GLFW on the main thread with <code>host.acquire_glfw</code>. Open the device on that thread, and pair each <code>d3d9.open</code> with <code>d3d9.close</code> before <code>host.release_glfw</code>. Create targets with <code>target_init</code>, and bracket each scene with <code>begin</code> and <code>end</code>. Destroy every target before you close the device. With live targets, <code>close</code> returns false and releases nothing.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">draw_scene :: proc() {
+	if !host.acquire_glfw() do return
+	defer host.release_glfw()
+
+	device: d3d9.Device
+	if !d3d9.open(&amp;device) do return
+	defer { _ = d3d9.close(&amp;device) }
+
+	target: d3d9.Target
+	if !d3d9.target_init(&amp;target, &amp;device, 512, 512) do return
+	defer d3d9.target_destroy(&amp;target)
+
+	if d3d9.begin(&amp;target) {
+		// Draw the scene with the D3D9 device here.
+		_ = d3d9.end(&amp;target)
+	}
+}</code></pre></div>
+        <p>Check <code>Device.error</code> or <code>Target.error</code> when a call fails. The depth format is D24S8, with D16 as a fallback when the adapter rejects D24S8. On SDL3, follow the Linux setup and use <code>d3d9.open_sdl</code> on the SDL main thread. In both cases the device owns a hidden window and backbuffer.</p>
+        <p>On Linux, a dynamically loaded <code>libdxvk_d3d9.so.0</code> stays loaded for the life of the process, because unloading it leaves a libstdc++ emergency-pool allocation that LeakSanitizer reports. Windows unloads the DLL on close.</p>
+
+        <h3>Keep sampled images stable</h3>
+        <p>Before <code>Direct3DCreate9</code>, both openers prepend <code>dxvk.enableMemoryDefrag = False</code> to the process's <code>DXVK_CONFIG</code>. They skip the prepend only when a global entry before the first <code>[section]</code> header already sets that option. Entries after a section header apply to one executable, so they do not suppress the default. Windows builds reject a newly assembled value of 260 UTF-8 bytes or more.</p>
+        <p>A D3D9 device created outside this package needs the same setting in <code>DXVK_CONFIG</code> or <code>dxvk.conf</code> before its <code>Direct3DCreate9</code> call. <code>dxvk.open_d3d9</code> does not set it. Avoid sampling a D3D render target while it is still bound, because DXVK could replace its image under an existing Vulkan view.</p>
+
+        <h3>Connect an existing D3D9 client</h3>
+        <ol>
+          <li>Call <code>dxvk.open_d3d9(&amp;device, d3d9_device)</code> with a live in-process <code>IDirect3DDevice9</code> or <code>IDirect3DDevice9Ex</code>, and check the returned HRESULT. Use <code>dxvk.open</code> for a D3D11 device. Keep the structs at stable addresses.</li>
+          <li>Load a <code>vk.Device_VTable</code> for <code>device.device</code> through the same Vulkan loader as the client. To let Bifröst present, create the window surface on <code>device.instance</code>. The graphics queue family must support that surface, and the device must enable the swapchain extension.</li>
+          <li>Choose a single-sample, sampled 2D texture with RGBA8 or BGRA8 UNORM format. The example uses <code>D3DUSAGE_RENDERTARGET</code>, <code>D3DFMT_A8R8G8B8</code> and <code>D3DPOOL_DEFAULT</code>. Call <code>dxvk.open_sample(&amp;sample, &amp;device, &amp;api, texture)</code>.</li>
+          <li>Call <code>desktop.attach</code> with the GLFW window, <code>dxvk.present_handles(&amp;device, &amp;api, surface, resolve)</code>, a root <code>bifrost.Style</code>, and <code>images[:]</code> where <code>images := [?]vk.DescriptorImageInfo{sample.image}</code>. Keep the slice alive, and use <code>ui.image(root, 1, style)</code> where the client output should appear. An engine-owned renderer uses <code>dxvk.gpu_handles(&amp;device, &amp;api, memory)</code> with <code>gpu.init</code>.</li>
+          <li>Each frame, finish the client's D3D draws. Call <code>dxvk.begin_sample</code> before Vulkan uses the image. After the UI submission and the queue unlock, call <code>dxvk.end_sample</code>, including when the frame requests a swapchain rebuild. D3D can then use the image again.</li>
+        </ol>
+        <div class="code-wrap"><div class="code-bar"><span>Odin</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-odin">// Called after EndScene. Handle resize and retry results in the outer loop.
+draw_ui :: proc(app: ^desktop.App, sample: ^dxvk.Sample, view: desktop.View, model: rawptr) -> vk.Result {
+	dxvk.begin_sample(sample) or_return
+	result := desktop.frame(app, view, model)
+	dxvk.end_sample(sample) or_return
+	return result
+}</code></pre></div>
+        <p><code>begin_sample</code> changes the image layout and flushes pending D3D work. After submission, <code>end_sample</code> restores DXVK's layout and flushes again. Keep drawing and both handoff calls on one thread per device, or guard them with your application's device lock. The presenter locks the queue for submission, presentation and draining. For manual submissions, bracket only the queue operations with <code>dxvk.lock</code> and <code>dxvk.unlock</code>. Calling the presenter while you hold that same lock can deadlock.</p>
+        <p>To change targets between frames, open the new sample and call <code>desktop.set_image(&amp;app, 1, next.image)</code>. It waits for the previous UI submission. Close the old sample only after its other users finish. Before a D3D9 <code>Reset</code>, rebind the UI slot or close the app, wait for outstanding work, and close every <code>Sample</code> and <code>Texture</code>. Reopen them after a successful reset.</p>
+
+        <h3>Ownership</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Object</th><th>Owner and lifetime</th></tr></thead>
+          <tbody>
+            <tr><td>D3D9 device and texture</td><td>The client keeps both live. <code>dxvk.open_d3d9</code>, <code>open_texture</code> and <code>open_sample</code> each hold a COM reference, released by <code>dxvk.close</code>, <code>close_texture</code> and <code>close_sample</code>.</td></tr>
+            <tr><td>Vulkan instance, physical device, logical device and queue</td><td>DXVK owns these. <code>dxvk.open_d3d9</code> borrows them from the live D3D9 device.</td></tr>
+            <tr><td>Render-target <code>VkImage</code></td><td>The DXVK texture owns the backing storage. <code>dxvk.Sample</code> owns only its texture reference, Vulkan image view and sampler.</td></tr>
+            <tr><td>Window <code>VkSurfaceKHR</code></td><td>The host creates it on the borrowed instance. Destroy it after closing the presenter and before <code>dxvk.close</code>.</td></tr>
+            <tr><td>Window swapchain</td><td>Exactly one presenter. In the example, Bifröst owns it. When the application already presents, record into its pass with <a href="#embedding">gpu</a> instead.</td></tr>
+          </tbody>
+        </table></div>
+        <p>The device must come from <a href="https://github.com/doitsujin/dxvk/blob/v3.2.1/src/d3d9/d3d9_interfaces.h"><code>ID3D9VkInteropDevice</code></a>. Two logical devices on the same GPU still have separate handles. An engine with its own device needs explicit memory sharing and synchronization to use the image across devices.</p>
+
+        <h3>Draw into a D3D11 texture</h3>
+        <p>The <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/dxvk_probe/probe_test.odin">D3D11 example</a> reverses the handoff. D3D11 clears the texture, Vulkan writes a UI quad directly into it, and D3D11 checks both colors by reading a staging resource. It uses <a href="https://github.com/doitsujin/dxvk/blob/v3.2.1/src/dxgi/dxgi_interfaces.h">IDXGIVkInteropDevice and IDXGIVkInteropSurface</a>. Place the matching <code>d3d11.dll</code> and <code>dxgi.dll</code> beside the test executable.</p>
+        <div class="code-wrap"><div class="code-bar"><span>PowerShell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">odin test examples/dxvk_probe -vet -strict-style -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:build/d3d9/probe.exe</code></pre></div>
+        <p>Under Wine, set <code>WINEDLLOVERRIDES='d3d11,dxgi=n'</code> for this probe.</p>
+        <p class="see-also">API: <a href="../api/#pkg-dxvk">dxvk</a>, <a href="../api/#pkg-d3d9">d3d9</a>. Wiki: <a href="../wiki/#dxvk-interop">DXVK interop</a>. Source: <a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/dxvk.md">dxvk.md</a>.</p>
+      </section>
+
+      <section id="performance">
+        <h2>Benchmarks and performance</h2>
+        <p>The first table reports measurements from version 0.1.0. The desktop, model viewer and presentation measurements use Vulkan. For the Wasm playground, frame time covers the Odin frame call only. These measurements do not establish Metal or WebGPU rendering performance.</p>
+
+        <h3>Layout and paint</h3>
+        <figure class="diagram-card">
+          <img src="../figures/cpu.svg" alt="Median CPU times for the four workloads listed in the table below." data-zoom loading="lazy">
+          <figcaption>Median CPU time per workload, from version 0.1.0 on the reference machine.</figcaption>
+        </figure>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Workload</th><th>Median</th><th>Range across runs</th><th>Timed work</th></tr></thead>
+          <tbody>
+            <tr><td>Fixed rows</td><td>1.538 µs</td><td>1.455 to 1.631 µs</td><td>Lay out 256 fixed-height children</td></tr>
+            <tr><td>Growing rows</td><td>2.728 µs</td><td>2.637 to 2.849 µs</td><td>Lay out the same column with equal grow weights</td></tr>
+            <tr><td>256 labels</td><td>34.066 µs</td><td>32.757 to 38.62 µs</td><td>Build 256 labels with IDs, lay out and emit 2,304 quads</td></tr>
+            <tr><td>Color studio</td><td>42.1 µs</td><td>41.1 to 42.9 µs</td><td>Build 52 nodes and paint 2,987 quads</td></tr>
+          </tbody>
+        </table></div>
+        <p>The table shows the median and range of <a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/cpu.csv">nine process averages</a> per workload. The <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/bench/main.odin">CPU benchmark</a> measures two layouts and a label-heavy view. The <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/studio/main.odin">color studio</a> also exercises custom painting. These timings stop before GPU submission.</p>
+        <p>To reproduce the setup, check out <a href="https://github.com/hectormiguel1/bifrost/tree/v0.1.0">v0.1.0</a> and build with Odin <code>709b1cf</code>. The reference machine was an Intel Core Ultra 9 386H on Linux, pinned to CPU 0. The layout and label tests time 2,000 iterations each. The studio warms up for 60 frames and measures 5,000.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">mkdir -p build
+odin build examples/bench -o:speed -out:build/bench
+odin build examples/studio -collection:shared=vendor -build-mode:test -o:speed -vet -strict-style -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:BIFROST_BENCH_FRAMES=5000 -out:build/studio-cpu
+for run in 1 2 3 4 5 6 7 8 9; do
+    taskset -c 0 ./build/bench
+    taskset -c 0 ./build/studio-cpu
+done</code></pre></div>
+
+        <h3>Component builds</h3>
+        <p>The <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/components_bench/main.odin">component benchmark</a> changes one group out of 100, and each group has 100 visible labels. A full rebuild calls every group builder. With caching, only the changed group runs. The benchmark compares every quad to catch stale or missing updates. The build time includes formatting, text measurement and cache lookup or replay. The finish time includes checking or recomputing layout and painting all 120,000 quads.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">mkdir -p build
+odin run examples/components_bench -o:speed -out:build/components-bench</code></pre></div>
+
+        <h3>First frame and single updates</h3>
+        <p>The <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/frame_bench/main.odin">frame benchmark</a> changes a two-digit counter above a static grid of 10,000 labels in a 1600 by 1024 window. Both variants draw 20,002 quads. The immediate version rebuilds the grid each frame, and the cached version builds it once. Run the command from the repository root with <code>ODIN</code> set, or with <code>odin</code> on your path. The desktop run needs a display and a Vulkan device.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">python3 -I examples/frame_bench/run.py --pairs 10 --out build/frames.csv
+python3 -I examples/frame_bench/run.py --pairs 10 --present DESKTOP --out build/frames-present.csv</code></pre></div>
+        <p>Read frame 0 separately, because it includes building the grid and saving the cache. Frame 1 changes the counter and saves the layout for reuse. Frames 2 through 30 show the ongoing cost of a counter update. Both timers start at <code>bf.notify</code>. The CPU run stops at <code>bf.finish</code>. On the desktop, the first column stops when <code>desktop.frame</code> returns, and the second waits for the graphics fence. Neither measures when the image appeared on screen.</p>
+        <p>The <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/frame_bench/run.py">runner</a> alternates run order, compares quad counts and digests, and reports the median of each process's update medians. Positive paired savings mean the cached version finished sooner. The CSV stores nanoseconds. To compare an older version, pass <code>--baseline PATH</code> with a disposable source export that contains <code>bifrost.odin</code> and <code>examples/</code>.</p>
+
+        <h3>Model viewer</h3>
+        <p>The <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/viewer/viewer.odin">viewer</a> renders the same icosphere with Vulkan or D3D9. Both runs include event polling, scene rendering, UI construction and submission. D3D9 also includes the DXVK image handoff. Set <code>BIFROST_BENCH_OFFSCREEN=true</code> to wait for the composition fence without presenting. Omit it to include image acquisition and FIFO presentation. A display refresh interval can dominate the timing of a cheap frame.</p>
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">mkdir -p build
+odin run examples/viewport -collection:shared=vendor -o:speed -out:build/bench-vk -define:BIFROST_BENCH_FRAMES=5000 -define:BIFROST_BENCH_OFFSCREEN=true
+odin run examples/d3d9 -collection:shared=vendor -o:speed -out:build/bench-d3d9 -define:BIFROST_BENCH_FRAMES=5000 -define:BIFROST_BENCH_OFFSCREEN=true
+odin run examples/viewport -collection:shared=vendor -o:speed -out:build/bench-vk -define:BIFROST_BENCH_FRAMES=300
+odin run examples/d3d9 -collection:shared=vendor -o:speed -out:build/bench-d3d9 -define:BIFROST_BENCH_FRAMES=300</code></pre></div>
+        <p>Run with a display and with validation disabled. The D3D9 commands require <a href="#dxvk">DXVK</a>. For Wine, build the Windows D3D9 example with the same defines, then run it with the local DXVK DLL as described in the <a href="#dxvk">Windows instructions</a>. The <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/viewer/measure.odin">reporter</a> prints mean and percentile times for each run.</p>
+        <p class="see-also">API: <a href="../api/#pkg-view">view</a>. Source: <a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/performance.md">performance.md</a>.</p>
+      </section>
+    </article>
+  </main>
+</div>
+
+<footer class="footer">
+  <span>Odin and Bifröst engine</span>
+  <nav aria-label="Site">
+    <a href="../">Playground</a>
+    <a href="../guide/">Docs</a>
+    <a href="../wiki/">Wiki</a>
+    <a href="../api/">API</a>
+  </nav>
+  <nav class="licenses" aria-label="Licenses">
+    <a href="../ODIN-LICENSE">ODIN-LICENSE</a>
+    <a href="../Bifrost-LICENSE.txt">Bifrost-LICENSE.txt</a>
+    <a href="../LiberationSans-LICENSE.txt">LiberationSans-LICENSE.txt</a>
+  </nav>
+</footer>
+
+<script type="module" src="../site/site.js"></script>
+</body>
+</html>
