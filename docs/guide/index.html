@@ -94,7 +94,7 @@
 
         <h3>Clone and set the scratch directory</h3>
         <p>Point Odin's temporary files into <code>build/</code>. This keeps compiler intermediates inside the checkout and off the system temporary directory.</p>
-        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">git clone --branch next https://github.com/hectormiguel1/bifrost.git
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">git clone --branch next --recurse-submodules https://github.com/hectormiguel1/bifrost.git
 cd bifrost
 mkdir -p build/tmp
 export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"</code></pre></div>
@@ -181,7 +181,7 @@ main :: proc() {
 	}
 }</code></pre></div>
         <p>Click <strong>Increment</strong>, then press Enter a few times. The label changes, but the button keeps focus because its ID belongs to the counter and stays the same. Each click moves the meter by 18 units, and the tween changes course from its current width when a click lands mid-transition.</p>
-        <p>If your app and <code>bifrost</code> are sibling directories, import them as <code>import ui "../bifrost"</code> and <code>import "../bifrost/desktop"</code>.</p>
+        <p>If your app and <code>bifrost</code> are sibling directories, import them as <code>import ui "../bifrost"</code> and <code>import "../bifrost/desktop"</code>. Bifröst imports HOCON as <code>shared:hocon</code>, so keep HOCON beside Bifröst in one <code>shared</code> folder and build with <code>-collection:shared=&lt;that folder&gt;</code>. A program that already has HOCON there needs nothing more.</p>
 
         <h3>Packages</h3>
         <p>The root package exports the view API and its helpers. You can import any subpackage directly. For example, <code>import flow "../bifrost/flow"</code> lets you call <code>flow.grid</code> with the same <code>ui.Element</code> that <code>ui.grid</code> takes.</p>
