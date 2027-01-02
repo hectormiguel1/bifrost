@@ -11,7 +11,7 @@ import vk "vendor:vulkan"
 import "../gpu"
 import "../scene"
 import "../text"
-import "../vendor/hocon"
+import "shared:hocon"
 
 @(private)
 HUD_REFRESH :: 250 * time.Millisecond

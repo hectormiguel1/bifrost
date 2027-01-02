@@ -12,6 +12,7 @@ Breaking: SDL3 replaces GLFW as the default window system, and GLFW moves to opt
 - Migration: change `bifrost/desktop/sdl` imports to `bifrost/desktop`. Change `d3d9.open_sdl` calls to `d3d9.open`. Callers that stay on GLFW import `bifrost/host/glfw`, `bifrost/desktop/glfw` and `bifrost/d3d9/glfw`.
 - Added `tools/check-warnings.sh`, which fails on any Odin compiler warning on every target, and runs it in `tools/verify.sh`.
 - Added the `BIFROST_HUD=1` debug HUD with `bifrost.conf` options for frame stats, frame graph, tree, process, rebuilds, bounds and inspect, plus `bifrost.canvas_text` and `UI.on_paint_end`.
+- `desktop` imports HOCON as `shared:hocon`, so programs that build it need `-collection:shared=<folder>` with HOCON beside Bifröst; see the [README](README.md#vulkan-desktop-counter).
 
 ## 0.2.0 · 2026-12-30
 

@@ -10,7 +10,7 @@ Install Git, g++ with its static `libstdc++` and `libgcc` archives, GNU binutils
 
 ```sh
 tools/build-dxvk.sh
-odin run examples/d3d9 -o:speed -out:build/d3d9
+odin run examples/d3d9 -collection:shared=vendor -o:speed -out:build/d3d9
 ```
 
 The helper writes `build/libdxvk_d3d9_sdl3.a` with both GLFW and SDL3 backends, keeps the shared `build/libdxvk_d3d9.so.0`, and copies DXVK's license to `build/DXVK-LICENSE.txt`. On Linux, `d3d9.SDL3_WSI` is false only when the legacy `build/libdxvk_d3d9.a` archive is linked. The SDL3 archive and the shared library both take SDL3 WSI. With the legacy archive, the app still links statically, but `d3d9.open` refuses. Either static archive lets the app run without the DXVK shared library. Without an archive, `d3d9` loads `libdxvk_d3d9.so.0` by name, so put `build/` on `LD_LIBRARY_PATH`.
@@ -24,7 +24,7 @@ Use a Windows developer prompt with the Odin SDK and Vulkan driver installed. Ex
 ```powershell
 New-Item -ItemType Directory -Force build/d3d9
 Copy-Item ./dxvk-3.2.1/x64/d3d9.dll build/d3d9/
-odin build examples/d3d9 -vet -strict-style -o:speed -out:build/d3d9/viewer.exe
+odin build examples/d3d9 -collection:shared=vendor -vet -strict-style -o:speed -out:build/d3d9/viewer.exe
 ./build/d3d9/viewer.exe
 ```
 
