@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 mkdir -p build/tmp
 export TMPDIR="$PWD/build/tmp" TEMP="$PWD/build/tmp" TMP="$PWD/build/tmp"
 odin=${ODIN:-odin}
-flags=(-vet -strict-style -build-mode:obj)
+flags=(-vet -strict-style -warnings-as-errors -ignore-unused-defineables -build-mode:obj)
 tests=(-define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true)
 targets=(darwin_arm64 darwin_amd64 windows_amd64 windows_i386)
 if (( $# )); then targets=("$@"); fi

@@ -1,3 +1,4 @@
+#+test
 package viewer
 
 import "core:testing"

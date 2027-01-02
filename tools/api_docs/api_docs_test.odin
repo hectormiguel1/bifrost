@@ -1,3 +1,4 @@
+#+test
 package api_docs
 
 import "core:mem/virtual"

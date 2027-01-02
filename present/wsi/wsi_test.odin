@@ -1,3 +1,4 @@
+#+test
 package present_wsi
 
 @(require) import "../../host"

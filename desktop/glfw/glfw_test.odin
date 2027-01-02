@@ -1,3 +1,4 @@
+#+test
 package desktop_glfw
 
 import "core:c"

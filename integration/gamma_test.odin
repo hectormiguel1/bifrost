@@ -1,3 +1,4 @@
+#+test
 package integration
 @(require) import "../gpu"
 @(require) import "../scene"

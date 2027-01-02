@@ -1,3 +1,4 @@
+#+test
 package gpu
 
 import "../scene"

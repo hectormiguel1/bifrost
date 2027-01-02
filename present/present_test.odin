@@ -1,3 +1,4 @@
+#+test
 package present
 
 import "core:log"
