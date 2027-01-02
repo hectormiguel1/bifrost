@@ -39,7 +39,7 @@ Both examples use the same [counter view](examples/counter_view/). Click **Add o
 The walkthrough below uses the SDL3 desktop host and adds a meter to the counter.
 
 ```sh
-odin run examples/counter -o:speed -out:build/counter
+odin run examples/counter -collection:shared=vendor -o:speed -out:build/counter
 ```
 
 Click **Increment**, then press Enter a few times. The label changes, but the button keeps focus because its ID belongs to the counter and stays the same.
@@ -95,6 +95,8 @@ main :: proc() {
 ```
 
 The [counter](examples/counter/main.odin) lives two directories below the repository root. If your app and `bifrost` are siblings, use `import ui "../bifrost"` and `import "../bifrost/desktop"`.
+
+Bifröst imports HOCON as `shared:hocon`, so keep HOCON beside Bifröst in one `shared` folder and build with `-collection:shared=<that folder>`; add it with `git submodule add https://github.com/hectormiguel1/odin-hocon.git shared/hocon`. A program that already has HOCON there needs nothing more.
 
 ## Packages
 
@@ -174,8 +176,8 @@ For an editor that needs to handle input while the GPU finishes a frame, see [th
 | [D3D9 viewer](examples/d3d9/main.odin) | Render the same geometry through DXVK and sample the resulting Vulkan image in the UI. |
 
 ```sh
-odin run examples/studio -o:speed -out:build/studio
-odin run examples/viewport -o:speed -out:build/viewport
+odin run examples/studio -collection:shared=vendor -o:speed -out:build/studio
+odin run examples/viewport -collection:shared=vendor -o:speed -out:build/viewport
 ```
 
 ![D3D9 viewer with a blue icosphere and Bifröst controls in one Vulkan window](docs/d3d9.png)

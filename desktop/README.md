@@ -44,7 +44,7 @@ Set `decorations = .Client` to draw a title bar and window controls inside Bifr√
 
 ```sh
 mkdir -p build
-odin run examples/decorations -o:speed -out:build/decorations
+odin run examples/decorations -collection:shared=vendor -o:speed -out:build/decorations
 ```
 
 To select Wayland explicitly, run `SDL_VIDEO_DRIVER=wayland ./build/decorations`.

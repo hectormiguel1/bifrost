@@ -11,6 +11,8 @@ targets=(linux_amd64 darwin_arm64 darwin_amd64 windows_amd64 windows_i386)
 if (( $# )); then targets=("$@"); fi
 flags=(-no-entry-point -vet -strict-style -warnings-as-errors -ignore-unused-defineables -thread-count:2)
 live=(-define:BIFROST_GPU=true -define:BIFROST_WSI=true -define:BIFROST_X11=true -define:BIFROST_D3D9_LIVE=true -define:BIFROST_D3D9_GLFW_LIVE=true)
+# Packages that reach desktop, which imports shared:hocon.
+shared_pkgs=" desktop desktop/glfw examples/collection examples/counter examples/d3d9 examples/decorations examples/frame_bench examples/studio examples/updates examples/viewer examples/viewport tests "
 # Tracked and untracked sources on disk; a tracked file deleted from disk is skipped. bash 3.2 has no mapfile.
 pkgs=()
 while IFS= read -r pkg; do pkgs+=("$pkg"); done < <(
@@ -31,8 +33,11 @@ run() {
 }
 for target in "${targets[@]}"; do
     for pkg in "${pkgs[@]}"; do
-        run "$pkg target=$target mode=default" "$pkg" "-target:$target" "${flags[@]}"
-        run "$pkg target=$target mode=live" "$pkg" "-target:$target" "${flags[@]}" "${live[@]}"
+        # desktop imports shared:hocon; only the packages that reach desktop get its collection.
+        coll=""
+        if [[ $shared_pkgs == *" $pkg "* ]]; then coll=-collection:shared=vendor; fi
+        run "$pkg target=$target mode=default" "$pkg" "-target:$target" "${flags[@]}" ${coll:+"$coll"}
+        run "$pkg target=$target mode=live" "$pkg" "-target:$target" "${flags[@]}" "${live[@]}" ${coll:+"$coll"}
     done
 done
 if (( $# == 0 )); then

@@ -94,7 +94,7 @@
 
         <h3>Clone and set the scratch directory</h3>
         <p>Point Odin's temporary files into <code>build/</code>. This keeps compiler intermediates inside the checkout and off the system temporary directory.</p>
-        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">git clone --branch next https://github.com/hectormiguel1/bifrost.git
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">git clone --branch next --recurse-submodules https://github.com/hectormiguel1/bifrost.git
 cd bifrost
 mkdir -p build/tmp
 export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"</code></pre></div>
@@ -108,7 +108,7 @@ export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"</code>
             <tr><td><a href="https://github.com/hectormiguel1/bifrost/tree/next/examples/web">Browser counter</a></td><td>A WebGPU browser and a local or HTTPS server. See <a href="#renderers">Browser and macOS Metal</a>.</td></tr>
           </tbody>
         </table></div>
-        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">odin run examples/counter -o:speed -out:build/counter     # Desktop counter, Vulkan
+        <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">odin run examples/counter -collection:shared=vendor -o:speed -out:build/counter     # Desktop counter, Vulkan
 odin run examples/metal -out:build/metal-counter        # Native macOS Metal, experimental
 tools/build-web.sh                                      # Browser counter, output in build/web</code></pre></div>
 
@@ -181,7 +181,7 @@ main :: proc() {
 	}
 }</code></pre></div>
         <p>Click <strong>Increment</strong>, then press Enter a few times. The label changes, but the button keeps focus because its ID belongs to the counter and stays the same. Each click moves the meter by 18 units, and the tween changes course from its current width when a click lands mid-transition.</p>
-        <p>If your app and <code>bifrost</code> are sibling directories, import them as <code>import ui "../bifrost"</code> and <code>import "../bifrost/desktop"</code>.</p>
+        <p>If your app and <code>bifrost</code> are sibling directories, import them as <code>import ui "../bifrost"</code> and <code>import "../bifrost/desktop"</code>. Bifröst imports HOCON as <code>shared:hocon</code>, so keep HOCON beside Bifröst in one <code>shared</code> folder and build with <code>-collection:shared=&lt;that folder&gt;</code>. A program that already has HOCON there needs nothing more.</p>
 
         <h3>Packages</h3>
         <p>The root package exports the view API and its helpers. You can import any subpackage directly. For example, <code>import flow "../bifrost/flow"</code> lets you call <code>flow.grid</code> with the same <code>ui.Element</code> that <code>ui.grid</code> takes.</p>
@@ -924,7 +924,7 @@ odin run examples/metal -vet -strict-style -out:build/metal/counter</code></pre>
         <h3>Build DXVK Native on Linux</h3>
         <p>Install Git, g++ with its static <code>libstdc++</code> and <code>libgcc</code> archives, GNU binutils (<code>ld</code>, <code>ar</code>, <code>objcopy</code>), Meson, Ninja, glslang, pkg-config, and the GLFW and SDL3 development files. The helper builds <a href="https://github.com/doitsujin/dxvk/tree/v3.2.1#dxvk-native">DXVK Native 3.2.1</a> under <code>build/</code> with both native window-system backends enabled.</p>
         <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">tools/build-dxvk.sh
-odin run examples/d3d9 -o:speed -out:build/d3d9</code></pre></div>
+odin run examples/d3d9 -collection:shared=vendor -o:speed -out:build/d3d9</code></pre></div>
         <p>The helper writes <code>build/libdxvk_d3d9_sdl3.a</code>, which has both the GLFW and SDL3 backends, and keeps the shared <code>build/libdxvk_d3d9.so.0</code>. It copies DXVK's license to <code>build/DXVK-LICENSE.txt</code>. Only the static archive enables <code>d3d9.SDL3_WSI</code> on Linux. An older <code>build/libdxvk_d3d9.a</code> still links statically, but <code>open_sdl</code> refuses with it. Without an archive, <code>d3d9</code> loads <code>libdxvk_d3d9.so.0</code> by name, so put <code>build/</code> on <code>LD_LIBRARY_PATH</code>.</p>
         <p>Pair each opener with its driver. <code>d3d9.open</code> uses GLFW, and <code>d3d9.open_sdl</code> uses SDL3. If <code>DXVK_WSI_DRIVER</code> is unset or empty, each opener sets it for the process. A failed open restores the previous value. A conflicting explicit driver makes the open fail. Start SDL video before <code>open_sdl</code>, because it refuses otherwise. Do not change the variable while a device is live.</p>
 
@@ -932,7 +932,7 @@ odin run examples/d3d9 -o:speed -out:build/d3d9</code></pre></div>
         <p>Use a Windows developer prompt with the Odin SDK and a Vulkan driver installed. Extract the matching architecture's files from the <a href="https://github.com/doitsujin/dxvk/releases/tag/v3.2.1">DXVK 3.2.1 release</a>. Put only that release's <code>d3d9.dll</code> beside the executable, and leave the system DLLs untouched.</p>
         <div class="code-wrap"><div class="code-bar"><span>PowerShell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">New-Item -ItemType Directory -Force build/d3d9
 Copy-Item ./dxvk-3.2.1/x64/d3d9.dll build/d3d9/
-odin build examples/d3d9 -vet -strict-style -o:speed -out:build/d3d9/viewer.exe
+odin build examples/d3d9 -collection:shared=vendor -vet -strict-style -o:speed -out:build/d3d9/viewer.exe
 ./build/d3d9/viewer.exe</code></pre></div>
         <p>For a 32-bit client, use the x86 SDK libraries and the <code>x32</code> DLL. Under Wine, run <code>WINEDLLOVERRIDES='d3d9=n' wine build/d3d9/viewer.exe</code>. If <code>dxvk.open_d3d9</code> fails, check which <code>d3d9.dll</code> the process loaded. Microsoft's DLL does not expose <code>ID3D9VkInteropDevice</code>.</p>
 
@@ -1022,7 +1022,7 @@ draw_ui :: proc(app: ^desktop.App, sample: ^dxvk.Sample, view: desktop.View, mod
         <p>To reproduce the setup, check out <a href="https://github.com/hectormiguel1/bifrost/tree/v0.1.0">v0.1.0</a> and build with Odin <code>709b1cf</code>. The reference machine was an Intel Core Ultra 9 386H on Linux, pinned to CPU 0. The layout and label tests time 2,000 iterations each. The studio warms up for 60 frames and measures 5,000.</p>
         <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">mkdir -p build
 odin build examples/bench -o:speed -out:build/bench
-odin build examples/studio -build-mode:test -o:speed -vet -strict-style -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:BIFROST_BENCH_FRAMES=5000 -out:build/studio-cpu
+odin build examples/studio -collection:shared=vendor -build-mode:test -o:speed -vet -strict-style -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:BIFROST_BENCH_FRAMES=5000 -out:build/studio-cpu
 for run in 1 2 3 4 5 6 7 8 9; do
     taskset -c 0 ./build/bench
     taskset -c 0 ./build/studio-cpu
@@ -1043,10 +1043,10 @@ python3 -I examples/frame_bench/run.py --pairs 10 --present DESKTOP --out build/
         <h3>Model viewer</h3>
         <p>The <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/viewer/viewer.odin">viewer</a> renders the same icosphere with Vulkan or D3D9. Both runs include event polling, scene rendering, UI construction and submission. D3D9 also includes the DXVK image handoff. Set <code>BIFROST_BENCH_OFFSCREEN=true</code> to wait for the composition fence without presenting. Omit it to include image acquisition and FIFO presentation. A display refresh interval can dominate the timing of a cheap frame.</p>
         <div class="code-wrap"><div class="code-bar"><span>Shell</span><button type="button" class="copy-btn">Copy</button></div><pre><code class="lang-sh">mkdir -p build
-odin run examples/viewport -o:speed -out:build/bench-vk -define:BIFROST_BENCH_FRAMES=5000 -define:BIFROST_BENCH_OFFSCREEN=true
-odin run examples/d3d9 -o:speed -out:build/bench-d3d9 -define:BIFROST_BENCH_FRAMES=5000 -define:BIFROST_BENCH_OFFSCREEN=true
-odin run examples/viewport -o:speed -out:build/bench-vk -define:BIFROST_BENCH_FRAMES=300
-odin run examples/d3d9 -o:speed -out:build/bench-d3d9 -define:BIFROST_BENCH_FRAMES=300</code></pre></div>
+odin run examples/viewport -collection:shared=vendor -o:speed -out:build/bench-vk -define:BIFROST_BENCH_FRAMES=5000 -define:BIFROST_BENCH_OFFSCREEN=true
+odin run examples/d3d9 -collection:shared=vendor -o:speed -out:build/bench-d3d9 -define:BIFROST_BENCH_FRAMES=5000 -define:BIFROST_BENCH_OFFSCREEN=true
+odin run examples/viewport -collection:shared=vendor -o:speed -out:build/bench-vk -define:BIFROST_BENCH_FRAMES=300
+odin run examples/d3d9 -collection:shared=vendor -o:speed -out:build/bench-d3d9 -define:BIFROST_BENCH_FRAMES=300</code></pre></div>
         <p>Run with a display and with validation disabled. The D3D9 commands require <a href="#dxvk">DXVK</a>. For Wine, build the Windows D3D9 example with the same defines, then run it with the local DXVK DLL as described in the <a href="#dxvk">Windows instructions</a>. The <a href="https://github.com/hectormiguel1/bifrost/blob/next/examples/viewer/measure.odin">reporter</a> prints mean and percentile times for each run.</p>
         <p class="see-also">API: <a href="../api/#pkg-view">view</a>. Source: <a href="https://github.com/hectormiguel1/bifrost/blob/next/docs/performance.md">performance.md</a>.</p>
       </section>

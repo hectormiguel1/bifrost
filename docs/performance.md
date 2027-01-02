@@ -25,7 +25,7 @@ To reproduce the benchmark setup, check out [v0.1.0](https://github.com/hectormi
 ```sh
 mkdir -p build
 odin build examples/bench -o:speed -out:build/bench
-odin build examples/studio -build-mode:test -o:speed -vet -strict-style -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:BIFROST_BENCH_FRAMES=5000 -out:build/studio-cpu
+odin build examples/studio -collection:shared=vendor -build-mode:test -o:speed -vet -strict-style -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:BIFROST_BENCH_FRAMES=5000 -out:build/studio-cpu
 for run in 1 2 3 4 5 6 7 8 9; do
     taskset -c 0 ./build/bench
     taskset -c 0 ./build/studio-cpu
@@ -72,10 +72,10 @@ Run with a display and validation disabled. The D3D9 commands require [DXVK](dxv
 
 ```sh
 mkdir -p build
-odin run examples/viewport -o:speed -out:build/bench-vk -define:BIFROST_BENCH_FRAMES=5000 -define:BIFROST_BENCH_OFFSCREEN=true
-odin run examples/d3d9 -o:speed -out:build/bench-d3d9 -define:BIFROST_BENCH_FRAMES=5000 -define:BIFROST_BENCH_OFFSCREEN=true
-odin run examples/viewport -o:speed -out:build/bench-vk -define:BIFROST_BENCH_FRAMES=300
-odin run examples/d3d9 -o:speed -out:build/bench-d3d9 -define:BIFROST_BENCH_FRAMES=300
+odin run examples/viewport -collection:shared=vendor -o:speed -out:build/bench-vk -define:BIFROST_BENCH_FRAMES=5000 -define:BIFROST_BENCH_OFFSCREEN=true
+odin run examples/d3d9 -collection:shared=vendor -o:speed -out:build/bench-d3d9 -define:BIFROST_BENCH_FRAMES=5000 -define:BIFROST_BENCH_OFFSCREEN=true
+odin run examples/viewport -collection:shared=vendor -o:speed -out:build/bench-vk -define:BIFROST_BENCH_FRAMES=300
+odin run examples/d3d9 -collection:shared=vendor -o:speed -out:build/bench-d3d9 -define:BIFROST_BENCH_FRAMES=300
 ```
 
 For Wine, build the Windows D3D9 example with the same defines, then run it with the local DXVK DLL as in the [Windows instructions](dxvk.md#windows-and-wine). The [viewer](../examples/viewer/viewer.odin) records wall times. The [reporter](../examples/viewer/measure.odin) prints mean and percentile times per run.

@@ -69,7 +69,7 @@ def measure(unit):
         if live and os.uname().sysname == "Linux":
             defs.append("-define:BIFROST_X11=true")
             os.environ["SDL_VIDEODRIVER"] = "x11"
-        subprocess.run([os.environ.get("ODIN", "odin"), "build", "tests",
+        subprocess.run([os.environ.get("ODIN", "odin"), "build", "tests", "-collection:shared=vendor",
                         "-build-mode:test", "-all-packages", "-debug", "-o:none",
                         "-thread-count:2", *defs,
                         "-out:" + str(binary)], cwd=tree, check=True)

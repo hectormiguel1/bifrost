@@ -283,6 +283,8 @@ if [[ -n ${BIFROST_GPU_ICD+x} ]]; then
 fi
 "$ODIN" version
 flags=(-vet -strict-style -thread-count:2 -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true)
+# desktop imports shared:hocon. Every package that reaches desktop passes this collection.
+shared=(-collection:shared=vendor)
 live=(-define:BIFROST_GPU=true -define:BIFROST_WSI=true)
 # Private display for every non-unit Linux run that verify.sh owns: a private Xvfb here, or the nested Xwayland
 # that the Intel lane's session already started (inner_run). The caller's DISPLAY, WAYLAND_DISPLAY and XAUTHORITY
@@ -479,24 +481,24 @@ lsan_sentinel() {
 }
 
 bounded tools/check-warnings.sh
-suite unit tests -all-packages
-suite studio-tests examples/studio
-suite viewer-tests examples/viewer
+suite unit tests -all-packages "${shared[@]}"
+suite studio-tests examples/studio "${shared[@]}"
+suite viewer-tests examples/viewer "${shared[@]}"
 suite mesh-tests examples/mesh
-suite counter-tests examples/counter
-suite updates-tests examples/updates
-bounded "$ODIN" check examples/viewport -vet -strict-style -thread-count:2
+suite counter-tests examples/counter "${shared[@]}"
+suite updates-tests examples/updates "${shared[@]}"
+bounded "$ODIN" check examples/viewport -vet -strict-style -thread-count:2 "${shared[@]}"
 bounded "$ODIN" check examples/bench -vet -strict-style -thread-count:2
 bounded "$ODIN" check examples/components_bench -vet -strict-style -thread-count:2
-bounded "$ODIN" check examples/frame_bench -vet -strict-style -thread-count:2
-bounded "$ODIN" check examples/frame_bench -vet -strict-style -thread-count:2 -define:BIFROST_BENCH_CACHE=true -define:BIFROST_BENCH_PRESENT=true
-bounded "$ODIN" check examples/decorations -vet -strict-style -thread-count:2
+bounded "$ODIN" check examples/frame_bench -vet -strict-style -thread-count:2 "${shared[@]}"
+bounded "$ODIN" check examples/frame_bench -vet -strict-style -thread-count:2 -define:BIFROST_BENCH_CACHE=true -define:BIFROST_BENCH_PRESENT=true "${shared[@]}"
+bounded "$ODIN" check examples/decorations -vet -strict-style -thread-count:2 "${shared[@]}"
 bounded "$ODIN" check host/glfw -no-entry-point -vet -strict-style -thread-count:2
-bounded "$ODIN" check desktop/glfw -no-entry-point -vet -strict-style -thread-count:2
+bounded "$ODIN" check desktop/glfw -no-entry-point -vet -strict-style -thread-count:2 "${shared[@]}"
 dxvk=0
 dxvk_reason=""
 if [[ $(uname -s) == Linux ]]; then
-    bounded "$ODIN" check examples/d3d9 -vet -strict-style -thread-count:2
+    bounded "$ODIN" check examples/d3d9 -vet -strict-style -thread-count:2 "${shared[@]}"
     bounded "$ODIN" check d3d9/glfw -no-entry-point -vet -strict-style -thread-count:2
     lib_present=0
     if [[ -f build/libdxvk_d3d9.so.0 ]]; then lib_present=1; fi
@@ -548,21 +550,21 @@ if [[ $mode == full ]]; then
     esac
     export VK_LAYER_VALIDATE_SYNC=1
 fi
-suite live tests -all-packages "${live[@]}" "${d3d9_live[@]}"
+suite live tests -all-packages "${live[@]}" "${d3d9_live[@]}" "${shared[@]}"
 suite model-tests examples/viewport/model -define:BIFROST_GPU=true
 if [[ $dxvk == 1 ]]; then
-    suite dxvk-tests examples/d3d9 -define:BIFROST_D3D9_LIVE=true
+    suite dxvk-tests examples/d3d9 -define:BIFROST_D3D9_LIVE=true "${shared[@]}"
     suite dxvk-model examples/d3d9/model -define:BIFROST_D3D9_LIVE=true
     suite dxvk-producer examples/d3d9/producer -define:BIFROST_D3D9_LIVE=true
     DXVK_WSI_DRIVER=GLFW suite d3d9-glfw-tests d3d9/glfw -define:BIFROST_D3D9_GLFW_LIVE=true "${d3d9_hints[@]}"
 fi
 if [[ $mode == live ]]; then
-    suite viewport-tests examples/viewport
+    suite viewport-tests examples/viewport "${shared[@]}"
     finish_note
     exit 0
 fi
 # The Vulkan loader can ignore a missing layer. Verify actual activation.
-VK_LOADER_DEBUG=layer suite viewport-tests examples/viewport >build/viewport-loader.log || {
+VK_LOADER_DEBUG=layer suite viewport-tests examples/viewport "${shared[@]}" >build/viewport-loader.log || {
     cat build/viewport-loader.log >&2
     exit 1
 }
@@ -578,14 +580,14 @@ if [[ $(uname -s) == Linux ]]; then
     lsan_build || exit 1
     lsan_sentinel || exit 1
 fi
-asan_suite asan tests -all-packages "${live[@]}" "${d3d9_live[@]}"
-asan_suite asan-studio examples/studio
-asan_suite asan-counter examples/counter
-asan_suite asan-updates examples/updates
+asan_suite asan tests -all-packages "${live[@]}" "${d3d9_live[@]}" "${shared[@]}"
+asan_suite asan-studio examples/studio "${shared[@]}"
+asan_suite asan-counter examples/counter "${shared[@]}"
+asan_suite asan-updates examples/updates "${shared[@]}"
 asan_suite asan-model examples/viewport/model -define:BIFROST_GPU=true
-asan_suite asan-viewport examples/viewport
+asan_suite asan-viewport examples/viewport "${shared[@]}"
 if [[ $dxvk == 1 ]]; then
-    asan_suite asan-dxvk examples/d3d9 -define:BIFROST_D3D9_LIVE=true
+    asan_suite asan-dxvk examples/d3d9 -define:BIFROST_D3D9_LIVE=true "${shared[@]}"
     asan_suite asan-dxvk-model examples/d3d9/model -define:BIFROST_D3D9_LIVE=true
     asan_suite asan-dxvk-producer examples/d3d9/producer -define:BIFROST_D3D9_LIVE=true
     DXVK_WSI_DRIVER=GLFW asan_suite asan-d3d9-glfw d3d9/glfw -define:BIFROST_D3D9_GLFW_LIVE=true "${d3d9_hints[@]}"
