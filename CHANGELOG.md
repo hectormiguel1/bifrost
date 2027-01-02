@@ -4,6 +4,7 @@
 
 Breaking: SDL3 replaces GLFW as the default window system, and GLFW moves to opt-in packages.
 
+- Bifröst builds with Odin [dev-2026-12a](https://github.com/odin-lang/Odin/releases/tag/dev-2026-12a). That release changes the `odin` calling convention, so rebuild any object or library an older compiler produced before you link it.
 - SDL3 is the default window system in `desktop`, `d3d9` and all examples. SDL builds no longer require or link `libglfw`.
 - Merged `desktop/sdl` into `desktop` and removed `desktop/sdl`. `desktop.open`, `desktop.run`, `desktop.attach`, `desktop.attach_threaded`, `desktop.pump`, `desktop.frame`, `desktop.wait` and the client-side decoration helpers live in `desktop`.
 - `host` holds Vulkan objects only: `open_vulkan`, `close_vulkan` and `present_handles`.

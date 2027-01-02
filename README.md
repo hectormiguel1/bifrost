@@ -10,7 +10,7 @@ Bifröst is a declarative UI toolkit for Odin. The same view can run on differen
 
 ## Quick start
 
-To try Bifröst without installing anything, open the [playground](https://hectormiguel1.github.io/bifrost/). To build locally, use Odin [709b1cf](https://github.com/odin-lang/Odin/tree/709b1cf510c95f4890976aae2f57e06e2efde230) with its matching SDK. Choose an example for your renderer.
+To try Bifröst without installing anything, open the [playground](https://hectormiguel1.github.io/bifrost/). To build locally, use Odin [dev-2026-12a](https://github.com/odin-lang/Odin/releases/tag/dev-2026-12a) with its matching SDK. Choose an example for your renderer.
 
 | Example | What you need |
 | --- | --- |
